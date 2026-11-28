@@ -96,7 +96,7 @@ export declare const protocols: {
   openai_image?: {decodeRequest(ctx: ProtocolDecodeContext): SubmitIntent; render(ctx: unknown, task: TaskView): {created?: number; data: readonly ImageResponseEntry[]} & Record<string, unknown>};
 };
 /** The LecAPI JSON hooks can return private, same-usage fallback request bodies. */
-export declare function buildSubmitRequest(ctx: DriverContext): RequestDescriptor & { lecapiImageAlternatives?: readonly Readonly<Record<string, unknown>>[]; lecapiKeepRouteOrder?: boolean; lecapiRouteAlternatives?: readonly Readonly<Record<string, unknown>>[]; lecapiRouteCosts?: Readonly<Record<string, {outputSecond: number; referenceSecond: number; durations: readonly number[]}>> };
+export declare function buildSubmitRequest(ctx: DriverContext): RequestDescriptor & { lecapiImageAlternatives?: readonly Readonly<Record<string, unknown>>[]; lecapiKeepRouteOrder?: boolean; lecapiRouteAlternatives?: readonly Readonly<Record<string, unknown>>[]; lecapiRouteCosts?: Readonly<Record<string, {outputSecond: number; referenceSecond: number; durations: readonly number[]}>>; lecapiDispatch?: {spec: string; costs: Readonly<Record<string, number>>} };
 export interface SubmitEvent {event: string; id: string; data: string}
 export type JSONPath = readonly (string | number)[];
 export type JSONChange =

@@ -40,6 +40,7 @@ services:
       DEFAULT_LANGUAGE: zh-CN
       ERROR_LOG_ENABLED: "true"
       BATCH_UPDATE_ENABLED: "false"
+      LECAPI_ADAPTIVE_ROUTING: ${LECAPI_ADAPTIVE_ROUTING:-true}
       SHUTDOWN_TIMEOUT_SECONDS: "120"
       GOMEMLIMIT: 768MiB
       NODE_NAME: new-api-stolas-1

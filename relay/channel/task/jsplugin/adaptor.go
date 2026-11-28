@@ -29,6 +29,7 @@ import (
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/pkg/billingexpr"
 	pluginruntime "github.com/QuantumNous/new-api/pkg/jsplugin"
+	"github.com/QuantumNous/new-api/pkg/lecapirouting"
 	"github.com/QuantumNous/new-api/relay/channel"
 	"github.com/QuantumNous/new-api/relay/channel/task/taskcommon"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
@@ -52,6 +53,7 @@ type requestDescriptor struct {
 	Parts          []requestPart     `json:"parts"`
 	// Used only by the LecAPI JSON video submission contract.
 	LecAPIKeepRouteOrder    bool                       `json:"lecapiKeepRouteOrder"`
+	LecAPIDispatch          *lecapirouting.Plan        `json:"lecapiDispatch"`
 	LecAPIRouteAlternatives []map[string]any           `json:"lecapiRouteAlternatives"`
 	LecAPIRouteCosts        map[string]lecapiRouteCost `json:"lecapiRouteCosts"`
 	LecAPIImageAlternatives []map[string]any           `json:"lecapiImageAlternatives"`
@@ -160,6 +162,7 @@ type TaskAdaptor struct {
 	// task then settles at the reserved quota.
 	keepReservation             bool
 	lecapiSubmitRoute           string
+	lecapiTracked               bool
 	lecapiSubmitOutcomeRecorded bool
 	lecapiSubmitPoll            model.LecAPIPollState
 	lecapiRetryURL              string
@@ -809,6 +812,9 @@ func (a *TaskAdaptor) ParseResponse(c *gin.Context, resp *http.Response, info *r
 	logger.LogDebug(c, "task_plugin subsystem=adaptor event=parse_submit_complete plugin=%q status=%d task_data_bytes=%d immediate=%t elapsed_ms=%d",
 		a.plugin.Meta.Key, resp.StatusCode, len(taskData), parsed.Immediate != nil, time.Since(started).Milliseconds())
 	if parsed.Immediate == nil {
+		if a.lecapiTracked {
+			lecapirouting.Observe(info.ChannelId, info.PublicTaskID, a.lecapiSubmitRoute, "accepted", 0)
+		}
 		return response, nil
 	}
 	immediate := &relaycommon.TaskInfo{
@@ -819,6 +825,13 @@ func (a *TaskAdaptor) ParseResponse(c *gin.Context, resp *http.Response, info *r
 		CompletionTokens: positiveInt(parsed.Immediate.CompletionTokens), TotalTokens: positiveInt(parsed.Immediate.TotalTokens),
 	}
 	response.Immediate = immediate
+	if a.lecapiTracked {
+		outcome := "unknown"
+		if immediate.Status == model.TaskStatusSuccess {
+			outcome = "immediate"
+		}
+		lecapirouting.Observe(info.ChannelId, info.PublicTaskID, a.lecapiSubmitRoute, outcome, 0)
+	}
 	if a.lecapiSubmitRoute != "" && !a.lecapiSubmitOutcomeRecorded && (immediate.Status == model.TaskStatusSuccess || immediate.Status == model.TaskStatusFailure) {
 		if err := model.RecordLecAPIRouteOutcome(info.ChannelId, a.lecapiSubmitRoute, immediate.Status == model.TaskStatusSuccess); err != nil {
 			logger.LogWarn(c, common.LogText("could not record LecAPI route outcome: %s", err.Error()))

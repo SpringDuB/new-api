@@ -20,6 +20,7 @@ import (
 	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/model"
 	pluginruntime "github.com/QuantumNous/new-api/pkg/jsplugin"
+	"github.com/QuantumNous/new-api/pkg/lecapirouting"
 	"github.com/QuantumNous/new-api/relay/channel"
 	"github.com/QuantumNous/new-api/relay/channel/task/taskcommon"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
@@ -166,7 +167,22 @@ func (a *TaskAdaptor) submitLecAPIVideoPool(c *gin.Context, info *relaycommon.Re
 		candidates = append(candidates, lecapiRouteCandidate{Route: name, Body: value})
 	}
 	keepOrder := a.submit.LecAPIKeepRouteOrder && slices.Contains(a.plugin.Meta.RequiredCapabilities, pluginruntime.CapabilityLecAPIVideoOrder)
-	if !keepOrder && len(candidates) > 1 && info.ChannelId > 0 {
+	adaptive := !keepOrder && a.plugin.IsFactory() && a.submit.LecAPIDispatch != nil && info.TaskRelayInfo != nil
+	if adaptive {
+		chosen, err := lecapirouting.Reserve(c.Request.Context(), info.ChannelId, info.PublicTaskID, a.submit.LecAPIDispatch, names)
+		if err != nil {
+			logger.LogWarn(c, "LecAPI adaptive route selection unavailable: "+err.Error())
+		}
+		adaptive = chosen >= 0
+		if adaptive {
+			first := candidates[chosen]
+			candidates[0], candidates[chosen] = first, candidates[0]
+			slices.SortStableFunc(candidates[1:], func(l, r lecapiRouteCandidate) int {
+				return cmp.Compare(a.submit.LecAPIDispatch.Costs[l.Route], a.submit.LecAPIDispatch.Costs[r.Route])
+			})
+		}
+	}
+	if !adaptive && !keepOrder && len(candidates) > 1 && info.ChannelId > 0 {
 		stats, err := model.LecAPIRouteStats(info.ChannelId, names)
 		if err != nil {
 			logger.LogWarn(c, "could not load LecAPI route statistics: "+err.Error())
@@ -185,15 +201,29 @@ func (a *TaskAdaptor) submitLecAPIVideoPool(c *gin.Context, info *relaycommon.Re
 	}
 	candidates = candidates[:min(len(candidates), maxAttempts)]
 	for i, route := range candidates {
+		a.lecapiTracked = adaptive
+		if adaptive && i > 0 {
+			picked, err := lecapirouting.Reserve(c.Request.Context(), info.ChannelId, info.PublicTaskID, a.submit.LecAPIDispatch, []string{route.Route})
+			if err != nil {
+				logger.LogWarn(c, "LecAPI fallback load tracking unavailable: "+err.Error())
+			}
+			a.lecapiTracked = picked >= 0
+		}
 		a.lecapiSubmitOutcomeRecorded = false
 		requestBody := body
 		if route.Route != names[0] {
 			value, err := inlineJSONFilePlaceholders(c, route.Body)
 			if err != nil {
+				if a.lecapiTracked {
+					lecapirouting.Observe(info.ChannelId, info.PublicTaskID, route.Route, "unknown", 0)
+				}
 				return nil, err
 			}
 			encoded, err := common.Marshal(value)
 			if err != nil {
+				if a.lecapiTracked {
+					lecapirouting.Observe(info.ChannelId, info.PublicTaskID, route.Route, "unknown", 0)
+				}
 				return nil, err
 			}
 			requestBody = bytes.NewReader(encoded)
@@ -211,6 +241,9 @@ func (a *TaskAdaptor) submitLecAPIVideoPool(c *gin.Context, info *relaycommon.Re
 		}
 		mayRetry := lecapiDefinitiveRouteRejection(resp)
 		if mayRetry {
+			if a.lecapiTracked {
+				lecapirouting.Observe(info.ChannelId, info.PublicTaskID, route.Route, "refused", 0)
+			}
 			if err = model.RecordLecAPIRouteOutcome(info.ChannelId, route.Route, false); err != nil {
 				logger.LogWarn(c, common.LogText("could not record LecAPI route outcome: %s", err.Error()))
 			} else {
@@ -467,6 +500,7 @@ func (a *TaskAdaptor) RetryTaskAfterFailure(ctx context.Context, task *model.Tas
 	if a.info == nil || !a.info.HasChannelMeta() || a.info.ChannelType == constant.ChannelTypeNewAPI || result == nil {
 		return false, nil
 	}
+	lecapirouting.Observe(task.ChannelId, task.TaskID, currentRoute, "failure", 0)
 	key, baseURL, proxy := a.queryCredentials()
 	if task.PrivateData.Key != "" {
 		key = task.PrivateData.Key
@@ -558,6 +592,10 @@ func (a *TaskAdaptor) RetryTaskAfterFailure(ctx context.Context, task *model.Tas
 		}
 		req.Header.Set("Content-Type", "application/json")
 		c := &gin.Context{Request: req, Keys: make(map[string]any)}
+		_, loadErr := lecapirouting.Reserve(submitCtx, task.ChannelId, task.TaskID, nil, []string{candidate.Route})
+		if loadErr != nil {
+			logger.LogWarn(ctx, "LecAPI retry load tracking unavailable: "+loadErr.Error())
+		}
 		resp, requestErr := channel.DoTaskApiRequest(a, c, &requestInfo, bytes.NewReader(encodedBody))
 		if requestErr != nil || resp == nil {
 			if requestErr == nil {
@@ -568,6 +606,7 @@ func (a *TaskAdaptor) RetryTaskAfterFailure(ctx context.Context, task *model.Tas
 		}
 
 		if lecapiDefinitiveRouteRejection(resp) {
+			lecapirouting.Observe(task.ChannelId, task.TaskID, candidate.Route, "refused", 0)
 			_ = resp.Body.Close()
 			if err = model.RecordLecAPIRouteOutcome(task.ChannelId, candidate.Route, false); err != nil {
 				logger.LogWarn(ctx, common.LogText("could not record LecAPI route outcome: %s", err.Error()))
@@ -657,6 +696,7 @@ func (a *TaskAdaptor) RetryTaskAfterFailure(ctx context.Context, task *model.Tas
 			}
 		}
 		if parsed.Immediate != nil && parsed.Immediate.Status == model.TaskStatusFailure {
+			lecapirouting.Observe(task.ChannelId, task.TaskID, candidate.Route, "unknown", 0)
 			if err = model.RecordLecAPIRouteOutcome(task.ChannelId, candidate.Route, false); err != nil {
 				logger.LogWarn(ctx, common.LogText("could not record LecAPI route outcome: %s", err.Error()))
 			}
@@ -701,6 +741,7 @@ func (a *TaskAdaptor) RetryTaskAfterFailure(ctx context.Context, task *model.Tas
 		task.FailReason = ""
 		task.PrivateData.PollFailures = 0
 		if parsed.Immediate == nil {
+			lecapirouting.Observe(task.ChannelId, task.TaskID, candidate.Route, "accepted", 0)
 			task.Status = model.TaskStatusSubmitted
 			task.Progress = taskcommon.ProgressSubmitted
 			result.Status = string(model.TaskStatusSubmitted)

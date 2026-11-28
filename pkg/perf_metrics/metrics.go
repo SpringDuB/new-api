@@ -11,9 +11,11 @@ import (
 	"sync"
 	"time"
 
+	"github.com/MoeForge/moego/ojson"
 	"github.com/QuantumNous/new-api/common"
 	taskdto "github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/pkg/lecapirouting"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/relaykit/types"
@@ -86,6 +88,18 @@ func RecordTaskResult(task *model.Task, result *relaycommon.TaskInfo) {
 			Route string `json:"lecapiSubmitRoute"`
 		}
 		if len(task.PrivateData.PluginState) > 0 && common.Unmarshal(task.PrivateData.PluginState, &state) == nil && state.Route != "" {
+			if lecapirouting.Enabled() {
+				outcome := "terminal_failure"
+				var completed int64
+				if task.Status == model.TaskStatusSuccess {
+					outcome = "success"
+					completed = ojson.GetBytesNoCopy(task.Data, "completed_at").Int()
+					if completed == 0 {
+						completed = ojson.GetBytesNoCopy(task.Data, "data.completed_at").Int()
+					}
+				}
+				lecapirouting.Observe(task.ChannelId, task.TaskID, state.Route, outcome, completed)
+			}
 			if err := model.RecordLecAPIRouteOutcome(task.ChannelId, state.Route, task.Status == model.TaskStatusSuccess); err != nil {
 				common.SysError(common.LogText("could not record LecAPI route outcome: %s", err.Error()))
 			}

@@ -4095,7 +4095,7 @@ export const meta = {
   key: "lecapi",
   name: "LecAPI",
   icon: "text:LE",
-  version: "1.23.2",
+  version: "1.24.0",
   author: { name: "QuantumNous" },
   website: "https://api.lecapi.net/docs",
   baseUrl: "https://api.lecapi.net",
@@ -4549,6 +4549,8 @@ function videoPoolSubmission(ctx, profile, includeAlternatives) {
   const resolutionParameter = profile.parameters.resolution;
   let selected;
   const routeAlternatives = [];
+  const dispatchCosts = includeAlternatives && ctx.upstream?.kind !== "new_api" &&
+    profile.uniformVideoPool && profile.billing.billing_unit === "request" && !profile.keepRouteOrder ? {} : undefined;
   const routeCosts = includeAlternatives && ctx.upstream?.kind !== "new_api" && profile.enforceSecondRouteCost ? {} : undefined;
   for (const vendorModel of profile.routes) {
     const candidate = MODELS[vendorModel];
@@ -4601,11 +4603,20 @@ function videoPoolSubmission(ctx, profile, includeAlternatives) {
           durations: duration.values || Array.from({ length: duration.max - duration.min + 1 }, (_, index) => duration.min + index),
         };
       }
+      if (dispatchCosts) dispatchCosts[vendorModel] = videoOutputRate(candidate.billing, resolution, request.videoCount > 0);
     } catch {
       // A candidate can be excluded before submit, never by downgrading its input.
     }
   }
-  if (selected) return { ...selected, routeAlternatives, routeCosts };
+  if (selected) {
+    const references = [];
+    if (selected.videoCount) references.push("video");
+    if (selected.imageCount || selected.body.start_image || selected.body.first_frame) references.push("image");
+    if (selected.body.audios?.length) references.push("audio");
+    const media = references.join("+") || "text";
+    const spec = [profile.vendorModel, selected.resolution, selected.seconds, media].join("/");
+    return { ...selected, routeAlternatives, routeCosts, dispatch: dispatchCosts && { spec, costs: dispatchCosts } };
+  }
   throw new Error("No LecAPI route supports this combination of resolution, duration and reference materials");
 }
 
@@ -4689,6 +4700,7 @@ export function buildSubmitRequest(ctx) {
     ...(request.routeAlternatives ? { lecapiRouteAlternatives: request.routeAlternatives } : {}),
     ...(request.routeAlternatives?.length && request.profile.keepRouteOrder ? { lecapiKeepRouteOrder: true } : {}),
     ...(request.routeCosts ? { lecapiRouteCosts: request.routeCosts } : {}),
+    ...(request.dispatch ? { lecapiDispatch: request.dispatch } : {}),
     ...(request.imageAlternatives?.length ? { lecapiImageAlternatives: request.imageAlternatives } : {}),
   };
 }
