@@ -30,6 +30,7 @@ For commercial licensing, please contact support@quantumnous.com
 @import './theme.css';
 @import './theme-presets.css';
 @import './stolas.css';
+@import './stolas-request-routing.css';
 
 @layer base {
   :root {

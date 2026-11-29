@@ -1,0 +1,253 @@
+/*
+Copyright (C) 2023-2026 QuantumNous
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU Affero General Public License as
+published by the Free Software Foundation, either version 3 of the
+License, or (at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+GNU Affero General Public License for more details.
+
+You should have received a copy of the GNU Affero General Public License
+along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+For commercial licensing, please contact support@quantumnous.com
+*/
+.stolas-routing {
+  --routing-ground: #f4f2ec;
+  --routing-shine: #fbf9f3;
+  --routing-ink: #25241f;
+  --routing-muted: #625e53;
+  --routing-line: #d7d2c5;
+  --routing-trace: #958f80;
+  --routing-request: #84501b;
+  --routing-response: #2f665c;
+  --routing-frame: #cbc6b9;
+  container-type: inline-size;
+  padding: clamp(1rem, 3.5vw, 2.125rem) clamp(1rem, 3.5vw, 2.125rem) 0.75rem;
+  color: var(--routing-ink);
+  background:
+    radial-gradient(
+      ellipse at 45% 46%,
+      var(--routing-shine) 4%,
+      transparent 67%
+    ),
+    var(--routing-ground);
+}
+
+.dark .stolas-routing {
+  --routing-ground: #1e1e1b;
+  --routing-shine: #2c2c27;
+  --routing-ink: #efeee6;
+  --routing-muted: #bbb6a9;
+  --routing-line: #454239;
+  --routing-trace: #878378;
+  --routing-request: #f0c180;
+  --routing-response: #94c7bb;
+  --routing-frame: #565247;
+}
+
+.stolas-routing-scene {
+  --routing-stacked: 0;
+  --routing-center-x: 46%;
+  --routing-center-y: 47%;
+  --routing-frame-size: clamp(104px, 20cqi, 132px);
+  position: relative;
+  height: clamp(274px, 48cqi, 342px);
+}
+
+.stolas-routing-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+}
+
+.stolas-routing-client,
+.stolas-routing-gateway {
+  position: absolute;
+  translate: -50% -50%;
+}
+
+.stolas-routing-client {
+  top: var(--routing-center-y);
+  left: 9%;
+}
+
+.stolas-routing-client-icon {
+  display: grid;
+  width: 36px;
+  aspect-ratio: 1;
+  place-items: center;
+  border: 1px solid var(--routing-line);
+  border-radius: 50%;
+  background: var(--routing-shine);
+}
+
+.stolas-routing-client-icon[data-phase='intake'] {
+  color: var(--routing-request);
+  border-color: currentColor;
+}
+
+.stolas-routing-client-icon[data-phase='complete'] {
+  color: var(--routing-response);
+  border-color: currentColor;
+}
+
+.stolas-routing-client-label,
+.stolas-routing-gateway-label {
+  position: absolute;
+  top: calc(100% + 8px);
+  left: 50%;
+  translate: -50% 0;
+  white-space: nowrap;
+}
+
+.stolas-routing-client-label {
+  color: var(--routing-muted);
+  font-size: 0.75rem;
+}
+
+.stolas-routing-gateway {
+  top: var(--routing-center-y);
+  left: var(--routing-center-x);
+}
+
+.stolas-routing-frame {
+  display: grid;
+  width: var(--routing-frame-size);
+  aspect-ratio: 1;
+  place-items: center;
+  border: 1px solid var(--routing-frame);
+  border-radius: 22%;
+  background: linear-gradient(
+    145deg,
+    var(--routing-shine),
+    var(--routing-ground)
+  );
+  box-shadow: 0 5px 16px color-mix(in srgb, var(--routing-ink) 6%, transparent);
+}
+
+.stolas-routing-frame .stolas-routing-mark {
+  width: 63%;
+  height: auto;
+}
+
+.stolas-routing-gateway-label {
+  font-size: 1.0625rem;
+  letter-spacing: 0.1em;
+}
+
+.stolas-routing-providers {
+  position: absolute;
+  top: var(--routing-center-y);
+  left: 75%;
+  display: grid;
+  translate: 0 -50%;
+  gap: clamp(12px, 3cqi, 22px);
+  padding-inline-start: 16px;
+  color: var(--routing-muted);
+  font-size: 0.875rem;
+  line-height: 1.25rem;
+}
+
+.stolas-routing-providers li {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  white-space: nowrap;
+}
+
+.stolas-routing-providers [aria-current='true'] {
+  color: var(--routing-request);
+  font-weight: 650;
+}
+
+.stolas-routing-providers [aria-current='true'][data-returning] {
+  color: var(--routing-response);
+}
+
+.stolas-routing-provider-icon {
+  display: grid;
+  width: 16px;
+  place-content: center;
+}
+
+.stolas-routing-footer {
+  display: flex;
+  min-height: 3rem;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  color: var(--routing-muted);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .stolas-routing-frame[data-processing] {
+    animation: stolas-routing-process 730ms ease-in-out;
+  }
+
+  .stolas-routing-scene[data-paused] .stolas-routing-frame[data-processing] {
+    animation-play-state: paused;
+  }
+}
+
+@keyframes stolas-routing-process {
+  50% {
+    border-color: color-mix(
+      in srgb,
+      var(--routing-request) 55%,
+      var(--routing-frame)
+    );
+    box-shadow: 0 4px 22px
+      color-mix(in srgb, var(--routing-request) 21%, transparent);
+  }
+}
+
+@container (max-width: 490px) {
+  .stolas-routing-scene {
+    --routing-stacked: 1;
+    --routing-center-x: 32%;
+    --routing-center-y: 55%;
+    --routing-frame-size: clamp(72px, 30cqi, 100px);
+    height: 270px;
+  }
+
+  .stolas-routing-client {
+    top: 21%;
+    left: var(--routing-center-x);
+  }
+
+  .stolas-routing-client-icon {
+    width: 30px;
+  }
+
+  .stolas-routing-client-label {
+    top: auto;
+    bottom: calc(100% + 6px);
+  }
+
+  .stolas-routing-providers {
+    left: 60%;
+    gap: 12px;
+    padding-inline-start: 10px;
+    font-size: 0.75rem;
+  }
+
+  .stolas-routing-providers li {
+    gap: 6px;
+  }
+
+  .stolas-routing-provider-icon {
+    width: 14px;
+  }
+
+  .stolas-routing-provider-icon svg {
+    width: 14px;
+    height: 14px;
+  }
+}

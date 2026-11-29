@@ -72,8 +72,15 @@ describe('home canvas recommendation', () => {
       const heading = screen.getByRole('heading', {
         name: 'What would you like to make?',
       })
+      const requestRouting = screen.getByRole('region', {
+        name: 'The journey of a request',
+      })
       expect(
-        action.compareDocumentPosition(heading) &
+        action.compareDocumentPosition(requestRouting) &
+          Node.DOCUMENT_POSITION_FOLLOWING
+      ).not.toBe(0)
+      expect(
+        requestRouting.compareDocumentPosition(heading) &
           Node.DOCUMENT_POSITION_FOLLOWING
       ).not.toBe(0)
       expect(action).toHaveAttribute(

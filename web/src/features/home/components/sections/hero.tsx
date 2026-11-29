@@ -31,6 +31,7 @@ import { Separator } from '@/components/ui/separator'
 import { cn } from '@/lib/utils'
 
 import { StoryArt } from '../story-art'
+import { RequestRouting } from './request-routing'
 
 interface HeroProps {
   className?: string
@@ -90,6 +91,7 @@ export function Hero(props: HeroProps) {
         </div>
         <StoryArt />
       </section>
+      <RequestRouting />
       <Separator />
       <section aria-labelledby='stolas-workspaces' className='py-14 sm:py-20'>
         <div className='mb-10 flex flex-col justify-between gap-5 sm:flex-row sm:items-end'>
