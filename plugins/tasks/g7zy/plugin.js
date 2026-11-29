@@ -1,24 +1,48 @@
 // The video catalog returned by GET /v1/models for the integration key.
-// Every listed model offers per-video billing. Retail prices are set by the gateway.
+// Per-video default prices use the same 1:1 CNY setup as the LecAPI catalog.
+const SPECIAL = "g7zy-seedance-2-5-special";
 const MODELS = {
-  "fh-magi2": { name: "Magi 2 FH", min: 4, max: 30, seconds: 5, resolution: "1080p", media: [9, 3, 3], videoSeconds: 30 },
-  "vm-magi2": { name: "Magi 2", min: 4, max: 12, seconds: 5, resolution: "1080p", media: [10, 3, 3], videoSeconds: 90 },
-  "seedance_v2.0_fast": { name: "dd 2.0 快速", min: 4, max: 15, seconds: 15, resolution: "720p", media: [9, 0, 0], videoSeconds: 0 },
-  "seedance_v2.5": { name: "dd 2.5", min: 4, max: 30, seconds: 30, resolution: "720p", media: [30, 10, 10], videoSeconds: 30 },
-  "seedance_v2.5_full": { name: "dd 2.5 满参", min: 5, max: 30, seconds: 30, resolution: "720p", media: [30, 10, 10], videoSeconds: 30 },
+  "fh-magi2": { name: "Magi-2 · FH", price: 3, min: 4, max: 30, seconds: 5, resolution: "1080p", media: [9, 3, 3], videoSeconds: 30 },
+  "vm-magi2": { name: "Magi-2 · VM", price: 1.5, min: 4, max: 12, seconds: 5, resolution: "1080p", media: [10, 3, 3], videoSeconds: 90 },
+  "seedance_v2.0_fast": { name: "Seedance 2.0 Fast · 见微", price: 0.8, min: 4, max: 15, seconds: 15, resolution: "720p", media: [9, 0, 0], videoSeconds: 0 },
+  [SPECIAL]: { name: "Seedance 2.5 · 见微特价", price: 4.5, audioOnly: true, min: 4, max: 30, seconds: 30, resolution: "720p", media: [30, 10, 10], videoSeconds: 30 },
 };
 
+const RATIOS = ["auto", "1:1", "3:4", "4:3", "9:16", "16:9", "21:9"];
 const modelDefaults = {};
 for (const [id, spec] of Object.entries(MODELS)) {
   const [images, videos, audios] = spec.media;
   const limits = { maxima: spec.media, total: images + videos + audios, videoTotalSeconds: spec.videoSeconds };
   // Magi accepts audio only alongside an image or video.
-  const combinations = id.endsWith("magi2") ? [
+  const magi = id.endsWith("magi2");
+  const combinations = magi ? [
     { ...limits, minima: [0, 0, 0], maxima: [images, videos, 0] },
     { ...limits, minima: [1, 0, 1] },
     { ...limits, minima: [0, 1, 1] },
   ] : [{ ...limits, minima: [0, 0, 0] }];
-  modelDefaults[id] = { displayName: spec.name, videoSpecs: [{ resolution: spec.resolution, combinations }] };
+  const en = [spec.name.split(" · ")[0] + " video generation through Jianwei Lingju."];
+  const zh = ["通过见微灵矩生成 " + spec.name.split(" · ")[0] + " 视频。"];
+  en.push("duration: " + spec.min + "–" + spec.max + " seconds, default " + spec.seconds);
+  zh.push("duration：支持 " + spec.min + "–" + spec.max + " 秒，默认 " + spec.seconds + " 秒");
+  en.push("resolution: options: " + spec.resolution + ", default " + spec.resolution, "aspect_ratio: options: " + RATIOS.join(" / ") + ", default auto");
+  zh.push("resolution：可选 " + spec.resolution + "，默认 " + spec.resolution, "aspect_ratio：可选 " + RATIOS.join(" / ") + "，默认 auto");
+  en.push("images: up to " + images + " images");
+  zh.push("images：最多 " + images + " 张参考图");
+  if (videos) {
+    en.push("videos: up to " + videos + " clips, " + spec.videoSeconds + " seconds combined");
+    zh.push("videos：最多 " + videos + " 段参考视频，合计最长 " + spec.videoSeconds + " 秒");
+    en.push("audios: up to " + audios + " clips, " + spec.videoSeconds + " seconds combined" + (magi ? ", requires an image or video" : ""));
+    zh.push("audios：最多 " + audios + " 段参考音频，合计最长 " + spec.videoSeconds + " 秒" + (magi ? "，须搭配图片或视频" : ""));
+  }
+  en.push("documents: up to 4 TXT or MD files, 16 KiB each");
+  zh.push("documents：最多 4 份 TXT 或 MD 文本，每份最多 16 KiB");
+  modelDefaults[id] = {
+    displayName: spec.name, vendor: magi ? "Sand AI" : "ByteDance", icon: magi ? "Magi-2" : "Doubao.Color",
+    description: { en: en.join("; "), zh: zh.join("；") },
+    tags: ["video", "image", ...(videos ? ["audio"] : []), "per_request", spec.resolution],
+    billingExpr: 'tier("' + spec.resolution + '", u("requests") * ' + spec.price + ')',
+    videoSpecs: [{ resolution: spec.resolution, preferred: true, combinations }],
+  };
 }
 
 export const meta = {
@@ -26,7 +50,7 @@ export const meta = {
   key: "g7zy",
   name: "见微灵矩",
   icon: "text:见微",
-  version: "1.0.0",
+  version: "1.1.0",
   author: { name: "QuantumNous" },
   description: { en: "Seedance and Magi video generation through Jianwei Lingju", zh: "通过见微灵矩生成 Seedance 和 Magi 视频" },
   website: "https://transefr.api.g7zy.com/docs/videos",
@@ -41,24 +65,46 @@ export const meta = {
   },
 };
 
-const RATIOS = ["auto", "1:1", "3:4", "4:3", "9:16", "16:9", "21:9"];
-const FIELDS = new Set(["model", "prompt", "seconds", "duration", "size", "ratio", "aspect_ratio", "billing_mode", "max_cost", "face_privacy", "files", "images", "input_reference", "n"]);
+const FIELDS = new Set(["model", "prompt", "seconds", "duration", "size", "ratio", "aspect_ratio", "billing_mode", "max_cost", "face_privacy", "files", "images", "videos", "audios", "documents", "resolution", "resolution_name", "input_reference", "n"]);
 const UPLOAD_FIELDS = ["files[]", "files", "input_reference"];
 
-function vendorReferences(req) {
+const MEDIA_EXTENSIONS = {
+  image: ["png", "jpg", "jpeg", "webp", "gif", "bmp", "tif", "tiff", "avif", "heic"],
+  video: ["mp4", "mov", "m4v", "webm", "mkv", "avi"],
+  audio: ["mp3", "wav"],
+  document: ["txt", "md"],
+};
+
+function referenceKind(name) {
+  const extension = /\.([a-z0-9]+)$/i.exec((name || "").split(/[?#]/, 1)[0])?.[1]?.toLowerCase();
+  for (const [kind, extensions] of Object.entries(MEDIA_EXTENSIONS)) {
+    if (extensions.includes(extension)) return kind;
+  }
+  return "unknown";
+}
+
+function vendorReferences(req, spec, uploads) {
   const references = [];
-  for (const name of ["files", "images", "input_reference"]) {
+  const counts = { image: 0, video: 0, audio: 0, document: 0, unknown: 0 };
+  const fieldKinds = { videos: "video", audios: "audio", documents: "document" };
+  for (const name of ["files", "images", "input_reference", ...Object.keys(fieldKinds)]) {
     const value = req[name];
     if (value === undefined) continue;
     const items = name === "input_reference" && !Array.isArray(value) ? [value] : value;
     if (!Array.isArray(items)) throw new Error(name + " must be an array");
     if (!items.length) continue;
-    if (references.length) throw new Error("use only one reference field");
+    if (references.length && (req.files?.length || req.input_reference !== undefined && name === "input_reference")) throw new Error("use only one reference field with files or input_reference");
     if (items.length > 54) throw new Error("too many reference files");
     for (const item of items) {
       const ref = typeof item === "string" ? { url: item } : item;
       if (!ref || typeof ref !== "object" || Array.isArray(ref)) throw new Error("invalid reference file");
       if (ref.name !== undefined && (typeof ref.name !== "string" || !ref.name.trim() || /[/\\]/.test(ref.name))) throw new Error("invalid reference filename");
+      const kind = referenceKind(ref.name || (typeof ref.url === "string" ? ref.url : ""));
+      const expected = fieldKinds[name];
+      if (expected && kind !== "unknown" && expected !== kind) throw new Error("unexpected reference type in " + name);
+      // Legacy images[] accepts mixed vendor files. Do not guess the type of an
+      // opaque upload id or extensionless URL; the vendor inspects those.
+      counts[expected || kind]++;
       const filename = ref.name === undefined ? {} : { name: ref.name };
       if (ref.url !== undefined && typeof ref.url === "string" && /^https?:\/\/[^\s]+$/i.test(ref.url) && ref.data === undefined && ref.file_id === undefined) {
         references.push({ ...filename, url: ref.url });
@@ -71,7 +117,18 @@ function vendorReferences(req) {
       }
     }
   }
-  return references;
+  if (uploads.length && references.length) throw new Error("uploaded files cannot be combined with JSON references");
+  for (const file of uploads) {
+    if (!UPLOAD_FIELDS.includes(file.field)) throw new Error("unexpected upload field: " + file.field);
+    counts[referenceKind(file.filename)]++;
+  }
+  const [images, videos, audios] = spec.media;
+  if (counts.image > images || counts.video > videos || counts.audio > audios || counts.document > 4 ||
+      references.length + uploads.length > images + videos + audios + 4)
+    throw new Error("reference files exceed the model's supported types or counts");
+  if (!spec.audioOnly && counts.audio && !counts.image && !counts.video && !counts.unknown)
+    throw new Error("Magi-2 audio references require an image or video");
+  return { references, preferFull: counts.video + counts.audio > 0 };
 }
 
 function vendorBody(ctx) {
@@ -90,7 +147,7 @@ function vendorBody(ctx) {
   // OpenAI video clients may send a string; the vendor JSON endpoint requires a number.
   if (typeof seconds === "string" && /^\d+$/.test(seconds)) seconds = Number(seconds);
   if (!Number.isInteger(seconds) || seconds < spec.min || seconds > spec.max) throw new Error("seconds must be an integer between " + spec.min + " and " + spec.max);
-  const body = { model, prompt: req.prompt, seconds, billing_mode: "per_video" };
+  const body = { model: model === SPECIAL ? "seedance_v2.5" : model, prompt: req.prompt, seconds, billing_mode: "per_video" };
   const ratioFields = ["ratio", "aspect_ratio", "size"].filter((name) => req[name] !== undefined);
   if (ratioFields.length > 1) throw new Error("use only one aspect ratio or size field");
   if (ratioFields.length) {
@@ -108,17 +165,17 @@ function vendorBody(ctx) {
     if (!Number.isFinite(req.max_cost) || req.max_cost < 0) throw new Error("max_cost must be a non-negative number");
     body.max_cost = req.max_cost;
   }
-  const refs = vendorReferences(req);
-  const uploads = ctx.files || [];
-  if (uploads.length && refs.length) throw new Error("uploaded files cannot be combined with JSON references");
-  // Up to four extra text documents. Upstream identifies the actual media type
-  // and validates its model-specific count, size and combined duration.
-  const [images, videos, audios] = spec.media;
-  if (uploads.length + refs.length > images + videos + audios + 4) throw new Error("too many reference files for this model");
-  for (const file of uploads) {
-    if (!UPLOAD_FIELDS.includes(file.field)) throw new Error("unexpected upload field: " + file.field);
+  for (const field of ["resolution", "resolution_name"]) {
+    if (req[field] !== undefined && (typeof req[field] !== "string" || req[field].toLowerCase() !== spec.resolution))
+      throw new Error("this model outputs " + spec.resolution);
   }
-  if (refs.length) body.files = refs;
+  const { references, preferFull } = vendorReferences(req, spec, ctx.files || []);
+  if (references.length) body.files = references;
+  // Both routes cost the same. A task ID is random and stable across builds of
+  // the same submission. The full-reference route starts at five seconds.
+  if (model === SPECIAL && seconds >= 5 && ctx.publicTaskId &&
+      (preferFull || ctx.publicTaskId.charCodeAt(ctx.publicTaskId.length - 1) % 2 === 1))
+    body.model = "seedance_v2.5_full";
   return body;
 }
 
@@ -206,7 +263,7 @@ export const protocols = {
       const model = ctx.upstreamModel || ctx.model;
       if (Object.hasOwn(MODELS, model)) vendorBody({ model, requestBody: req, files: body.files });
       const inputReference = Array.isArray(req.input_reference) ? req.input_reference.length : req.input_reference;
-      const hasReferences = body.files?.length || req.files?.length || req.images?.length || inputReference;
+      const hasReferences = body.files?.length || req.files?.length || req.images?.length || req.videos?.length || req.audios?.length || req.documents?.length || inputReference;
       return { kind: "submit", model: ctx.model, action: hasReferences ? "image_to_video" : "text_to_video", requestBody: req };
     },
     render(_ctx, task) {

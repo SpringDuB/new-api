@@ -309,15 +309,15 @@ func TestCanvasLecAPIVideoFramesFollowUpstreamModel(t *testing.T) {
 	plugin, err := jsplugin.NewRegistry().RegisterFactory(source, jsplugin.Options{Key: "lecapi"})
 	require.NoError(t, err)
 	for _, name := range []string{"seedance-2-5-per-token", "ap-muse-video-720-10s", "am-minimax-h3-official", "wan-3-0-per-second", "ms-minimax-h3"} {
-		_, frames := canvasLecAPIVideoContract(plugin.Meta, name, &model.Channel{})
+		_, frames := canvasPluginVideoContract(plugin.Meta, name, &model.Channel{})
 		assert.Equal(t, 2, frames, name)
 	}
 	mapping := `{"custom":"route","route":"lec-wan-3-0-per-second","wan-3-0-per-second":"wan-3-0-per-request"}`
 	channel := &model.Channel{ModelMapping: &mapping}
-	_, frames := canvasLecAPIVideoContract(plugin.Meta, "custom", channel)
+	_, frames := canvasPluginVideoContract(plugin.Meta, "custom", channel)
 	assert.Equal(t, 2, frames)
 	for _, name := range []string{"wan-3-0-per-second", "seedance-2-5-01"} {
-		_, frames := canvasLecAPIVideoContract(plugin.Meta, name, channel)
+		_, frames := canvasPluginVideoContract(plugin.Meta, name, channel)
 		assert.Zero(t, frames, name)
 	}
 }
@@ -544,6 +544,8 @@ func TestCanvasModelFamilies(t *testing.T) {
 		{"ms-minimax-h3", "MiniMax H3 · Generate", "", "MiniMax H3"},
 		{"mf-magi-2", "Magi-2 · MF", "", "Magi-2"},
 		{"mg-magi-2", "Magi-2", "", "Magi-2"},
+		{"vm-magi2", "Magi-2 · VM", "", "Magi-2"},
+		{"fh-magi2", "Magi-2 · FH", "", "Magi-2"},
 		{"magi-2-per-second", "Magi-2 · 按秒", "", "Magi-2"},
 		{"mf-magi-2", "Magi-2 · MF", "自定义系列", "自定义系列"},
 		{"mf-gemini-omni", "Gemini Omni Flash", "", "Gemini Omni"},

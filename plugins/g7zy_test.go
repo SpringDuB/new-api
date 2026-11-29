@@ -6,9 +6,11 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"testing"
 
 	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/pkg/billingexpr"
 	"github.com/QuantumNous/new-api/pkg/jsplugin"
 	taskplugin "github.com/QuantumNous/new-api/relay/channel/task/jsplugin"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
@@ -27,16 +29,17 @@ func TestG7ZYVideoSubmission(t *testing.T) {
 	for _, tc := range []struct {
 		model                    string
 		min, max, defaultSeconds int
+		price                    float64
 	}{
-		{"fh-magi2", 4, 30, 5}, {"vm-magi2", 4, 12, 5}, {"seedance_v2.0_fast", 4, 15, 15},
-		{"seedance_v2.5", 4, 30, 30}, {"seedance_v2.5_full", 5, 30, 30},
+		{"fh-magi2", 4, 30, 5, 3}, {"vm-magi2", 4, 12, 5, 1.5}, {"seedance_v2.0_fast", 4, 15, 15, 0.8},
+		{"g7zy-seedance-2-5-special", 4, 30, 30, 4.5},
 	} {
 		t.Run(tc.model, func(t *testing.T) {
 			binding, ok := generation.LookupEndpoint(http.MethodPost, "/v1/videos", tc.model)
 			require.True(t, ok)
 			assert.Same(t, plugin, binding.Plugin)
 			body := map[string]any{"model": "channel-alias", "prompt": "a boat", "face_privacy": false, "max_cost": 0.5, "input_reference": "https://cdn.example/ref.png"}
-			driver := map[string]any{"model": "channel-alias", "upstreamModel": tc.model, "baseUrl": base, "apiKey": "fixture", "publicTaskId": "task_public_1", "requestBody": body}
+			driver := map[string]any{"model": "channel-alias", "upstreamModel": tc.model, "baseUrl": base, "apiKey": "fixture", "publicTaskId": "task_public_0", "requestBody": body}
 			var req struct {
 				URL     string
 				Headers map[string]string
@@ -45,8 +48,12 @@ func TestG7ZYVideoSubmission(t *testing.T) {
 			require.NoError(t, plugin.Engine.CallInto(t.Context(), &req, "buildSubmitRequest", driver))
 			assert.Equal(t, base+"videos", req.URL)
 			assert.Equal(t, "Bearer fixture", req.Headers["Authorization"])
-			assert.Equal(t, "task_public_1", req.Headers["Idempotency-Key"])
-			assert.Equal(t, map[string]any{"model": tc.model, "prompt": "a boat", "face_privacy": false, "max_cost": 0.5,
+			assert.Equal(t, "task_public_0", req.Headers["Idempotency-Key"])
+			wireModel := tc.model
+			if wireModel == "g7zy-seedance-2-5-special" {
+				wireModel = "seedance_v2.5"
+			}
+			assert.Equal(t, map[string]any{"model": wireModel, "prompt": "a boat", "face_privacy": false, "max_cost": 0.5,
 				"billing_mode": "per_video", "seconds": float64(tc.defaultSeconds), "files": []any{map[string]any{"url": "https://cdn.example/ref.png"}}}, req.Body)
 			for _, seconds := range []int{tc.min, tc.max} {
 				body["seconds"] = seconds
@@ -55,6 +62,11 @@ func TestG7ZYVideoSubmission(t *testing.T) {
 				var usage map[string]float64
 				require.NoError(t, plugin.Engine.CallInto(t.Context(), &usage, "extractUsage", driver))
 				assert.Equal(t, map[string]float64{"requests": 1}, usage)
+				expr, priced := adaptor.ResolveBillingExpression(tc.model, tc.model)
+				require.True(t, priced)
+				amount, _, err := billingexpr.RunExprWithRequest(expr, billingexpr.TokenParams{}, billingexpr.RequestInput{Usage: map[string]any{"requests": usage["requests"]}})
+				require.NoError(t, err)
+				assert.InDelta(t, tc.price, amount, 1e-9)
 			}
 			for _, invalid := range []any{nil, 4.5, tc.min - 1, tc.max + 1} {
 				body["seconds"] = invalid
@@ -81,10 +93,64 @@ func TestG7ZYVideoSubmission(t *testing.T) {
 	}
 }
 
+func TestG7ZYPooledRoutesAndReferenceLimits(t *testing.T) {
+	gen := jsplugin.DefaultRegistry.Generation()
+	plugin, ok := gen.Get("g7zy")
+	require.True(t, ok)
+	assert.NotContains(t, plugin.Meta.Models, "seedance_v2.5_full")
+	const pool = "g7zy-seedance-2-5-special"
+	const base = "seedance_v2.5"
+	assert.NotContains(t, plugin.Meta.Models, base)
+	for _, tc := range []struct {
+		id      string
+		seconds int
+		media   map[string]any
+		want    string
+	}{
+		{"task_a", 4, nil, base}, {"task_a", 5, nil, base + "_full"}, {"task_b", 5, nil, base},
+		{"task_b", 4, map[string]any{"files": []string{"https://cdn.example/clip.mp4"}}, base},
+		{"task_b", 5, map[string]any{"audios": []string{"https://cdn.example/audio"}}, base + "_full"},
+	} {
+		req := map[string]any{"prompt": "sea", "resolution": "720p", "seconds": tc.seconds}
+		for k, v := range tc.media {
+			req[k] = v
+		}
+		ctx := map[string]any{"model": pool, "requestBody": req, "baseUrl": "https://vendor.example", "publicTaskId": tc.id}
+		for range 2 {
+			var submit struct {
+				Body struct {
+					Model   string
+					Seconds int
+				}
+				Headers map[string]string
+			}
+			require.NoError(t, plugin.Engine.CallInto(t.Context(), &submit, "buildSubmitRequest", ctx))
+			assert.Equal(t, tc.want, submit.Body.Model)
+			assert.Equal(t, tc.seconds, submit.Body.Seconds)
+			assert.Equal(t, tc.id, submit.Headers["Idempotency-Key"])
+		}
+	}
+	for _, tc := range []struct {
+		model  string
+		fields map[string]any
+		want   string
+	}{
+		{"vm-magi2", map[string]any{"audios": []string{"https://cdn.example/clip.wav"}}, "require an image or video"},
+		{"fh-magi2", map[string]any{"images": slices.Repeat([]string{"https://cdn.example/image.png"}, 10)}, "counts"},
+		{"seedance_v2.0_fast", map[string]any{"videos": []string{"https://cdn.example/video"}}, "types"},
+		{pool, map[string]any{"documents": slices.Repeat([]string{"https://cdn.example/text.md"}, 5)}, "counts"},
+		{pool, map[string]any{"resolution": "1080p"}, "outputs 720p"},
+	} {
+		tc.fields["prompt"] = "sea"
+		_, err := plugin.Engine.Call(t.Context(), "buildSubmitRequest", map[string]any{"model": tc.model, "requestBody": tc.fields})
+		require.ErrorContains(t, err, tc.want)
+	}
+}
+
 func TestG7ZYMultipartThroughAdaptor(t *testing.T) {
 	plugin, found := jsplugin.DefaultRegistry.Generation().Get("g7zy")
 	require.True(t, found)
-	const model = "seedance_v2.5_full"
+	const model = "g7zy-seedance-2-5-special"
 	var input bytes.Buffer
 	writer := multipart.NewWriter(&input)
 	fields := map[string][]string{"model": {model}, "prompt": {"harbor"}, "seconds": {"6"}, "face_privacy": {"false"}, "max_cost": {"3.75"}, "size": {"1280x720"}}
@@ -119,7 +185,7 @@ func TestG7ZYMultipartThroughAdaptor(t *testing.T) {
 	require.Nil(t, adaptor.ValidateRequestAndSetAction(c, info))
 	url, err := adaptor.BuildRequestURL(info)
 	require.NoError(t, err)
-	assert.Equal(t, "https://vendor.example/v1/videos/with-references/"+model, url)
+	assert.Equal(t, "https://vendor.example/v1/videos/with-references/seedance_v2.5_full", url)
 	body, err := adaptor.BuildRequestBody(c, info)
 	require.NoError(t, err)
 	upstream := httptest.NewRequest(http.MethodPost, url, body)
@@ -127,7 +193,7 @@ func TestG7ZYMultipartThroughAdaptor(t *testing.T) {
 	assert.Equal(t, "task_pricing_test", upstream.Header.Get("Idempotency-Key"))
 	require.NoError(t, upstream.ParseMultipartForm(1<<20))
 	t.Cleanup(func() { _ = upstream.MultipartForm.RemoveAll() })
-	for name, value := range map[string]string{"seconds": "6", "face_privacy": "false", "max_cost": "3.75", "size": "1280x720", "billing_mode": "per_video", "model": model} {
+	for name, value := range map[string]string{"seconds": "6", "face_privacy": "false", "max_cost": "3.75", "size": "1280x720", "billing_mode": "per_video", "model": "seedance_v2.5_full"} {
 		assert.Equal(t, value, upstream.FormValue(name), name)
 	}
 	files := upstream.MultipartForm.File["files[]"]

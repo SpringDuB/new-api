@@ -70,6 +70,7 @@ var defaultVendorIcons = map[string]string{
 	"Wan":        "AlibabaCloud.Color",
 	"ByteDance":  "Doubao.Color",
 	"Midjourney": "Midjourney",
+	"Sand AI":    "Magi-2",
 }
 
 // initDefaultVendorMapping 简化的默认供应商映射
@@ -140,6 +141,7 @@ var defaultVendorDisplayIDs = map[string]int{
 	"Wan":        -1024,
 	"ByteDance":  -1025,
 	"Midjourney": -1026,
+	"Sand AI":    -1027,
 }
 
 func getDisplayVendor(vendorName string, vendorMap map[int]*Vendor) int {

@@ -168,7 +168,7 @@ func canvasModelFamily(id, name, series string) string {
 	}
 	if series == "" {
 		switch strings.ToLower(id) {
-		case "mf-magi-2", "mg-magi-2", "magi-2-per-second":
+		case "mf-magi-2", "mg-magi-2", "magi-2-per-second", "vm-magi2", "fh-magi2":
 			return "Magi-2"
 		}
 	}
@@ -191,7 +191,7 @@ func canvasMediaCapabilities(generation *jsplugin.RoutingGeneration, name, descr
 	var capabilities []string
 	documented := true
 	maxFrames := 2
-	var lecAPIVideoDescription string
+	var videoDescription string
 	var tokenEstimate *jsplugin.VideoTokenEstimate
 	sameVideoContract := true
 	plugins := make(map[string]bool)
@@ -221,15 +221,15 @@ func canvasMediaCapabilities(generation *jsplugin.RoutingGeneration, name, descr
 				if ok && (priced || helper.HasTaskModelBillingConfig(name, []*model.Channel{route})) {
 					plugins[meta.Key] = true
 					pluginRoute, supported = true, true
-					documented = documented && meta.Key == "lecapi"
+					documented = documented && (meta.Key == "lecapi" || meta.Key == "g7zy")
 					if documented && media.kind == "video" {
-						defaults, frames := canvasLecAPIVideoContract(meta, name, route)
+						defaults, frames := canvasPluginVideoContract(meta, name, route)
 						note := defaults.Description["en"]
 						maxFrames = min(maxFrames, frames)
-						if note == "" || (lecAPIVideoDescription != "" && (note != lecAPIVideoDescription || !reflect.DeepEqual(tokenEstimate, defaults.VideoTokenEstimate))) {
+						if note == "" || (videoDescription != "" && (note != videoDescription || !reflect.DeepEqual(tokenEstimate, defaults.VideoTokenEstimate))) {
 							sameVideoContract = false
 						}
-						lecAPIVideoDescription = note
+						videoDescription = note
 						tokenEstimate = defaults.VideoTokenEstimate
 					}
 				}
@@ -248,8 +248,8 @@ func canvasMediaCapabilities(generation *jsplugin.RoutingGeneration, name, descr
 		params = canvasDocumentedParameters(description, capabilities[0])
 		if capabilities[0] == "video" {
 			// An edited display description may omit the active plugin's controls.
-			if sameVideoContract && lecAPIVideoDescription != description {
-				defaults := canvasDocumentedParameters(lecAPIVideoDescription, "video")
+			if sameVideoContract && videoDescription != description {
+				defaults := canvasDocumentedParameters(videoDescription, "video")
 				for _, field := range []string{"aspect_ratio", "resolution", "duration"} {
 					if param, ok := defaults[field]; ok {
 						if _, documented := params[field]; !documented {
@@ -276,7 +276,7 @@ func canvasMediaCapabilities(generation *jsplugin.RoutingGeneration, name, descr
 	return capabilities, params, plugins, tokenEstimate
 }
 
-func canvasLecAPIVideoContract(meta jsplugin.Meta, name string, route *model.Channel) (jsplugin.ModelDefaults, int) {
+func canvasPluginVideoContract(meta jsplugin.Meta, name string, route *model.Channel) (jsplugin.ModelDefaults, int) {
 	if raw := route.GetModelMapping(); raw != "" && raw != "{}" {
 		var mapping map[string]string
 		if common.UnmarshalJsonStr(raw, &mapping) != nil {
