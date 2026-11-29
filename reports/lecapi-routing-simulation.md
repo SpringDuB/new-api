@@ -44,3 +44,25 @@ go test ./model -run '^TestLecAPIRouteReplacementDatabaseMatrix$' -v -count=1
 ```
 
 HTTP 测试默认启动隔离的内存 Redis 实例；设置 `LECAPI_TEST_REDIS_ADDR` 指向专用临时 Redis 可运行真实 Redis 集成用例。离散事件测试使用内存 Redis 控制时间。数据库矩阵命令需通过 `TEST_MYSQL_DSN`、`TEST_POSTGRES_DSN` 指向临时测试库。本次实际通过 SQLite 3.50.4、MySQL 8.0.46、PostgreSQL 16.15 的任务替换及并发状态更新测试。Go 运行环境为 1.27.3，darwin/arm64。
+
+## 2026-11-29 审查修复回归
+
+| 场景 | 观察结果 |
+|---|---|
+| 上游用 HTTP 200 返回业务拒绝或生成故障 | 两次内容审核拒绝后仍选 HJ；随后两次技术故障触发冷却，下一笔选 MF。每笔立即失败只发出一次提交。 |
+| 720p 有两条便宜线路在冷却，首选 MF 返回 429 | 下一次提交跳过冷却线路并选择 JW，收到 202。所有线路明确拒绝时，第三次提交后返回 429。 |
+| 已受理的视频随后失败，每次由新轮询器重读数据库 | 首次提交和两次替换累计三次，三个上游各试一次，下一轮没有可领取的尝试。 |
+| Redis 连接在终态回报时关闭 | 从最后一次有效续期算起，占用在 15 分钟后到期。模拟推进到第 16 分钟时，新任务已选回便宜线路。仍运行的任务可通过后续轮询恢复占用；成功终态处理后的过时轮询无法重新占位。 |
+
+这里的 15 分钟是线路在途计数的租期。长任务依赖有效的非终态轮询续期。如果轮询中断超过租期，网关可能暂时低估真实负载，直至重新观察到任务。Redis 断连期间遗漏的耗时或成功样本不会自动补录。
+
+以下为本轮执行的命令。SQL 与 Redis 连接指向本机临时实例。SQLite 3.50.4、MySQL 8.0.46、PostgreSQL 16.15 均通过重试预算与任务替换验证。Redis 7.4.12 的 HTTP 集成用例以及可控时钟的故障用例通过竞态检测。
+
+```sh
+# 缺省使用临时 SQLite；另分别把 LECAPI_TEST_SQL_DSN 设为临时 MySQL、PostgreSQL 的 DSN 重跑
+go test ./plugins -run '^TestLecAPIAdaptiveRetryBudget$' -count=1 -v
+# 设置 TEST_MYSQL_DSN 与 TEST_POSTGRES_DSN 后运行全部三种数据库
+go test ./model -run '^TestLecAPIRouteReplacementDatabaseMatrix$' -count=1 -v
+# 设置 LECAPI_TEST_REDIS_ADDR 指向专用临时 Redis
+go test -race ./plugins -run '^TestLecAPIAdaptive' -count=1 -v
+```

@@ -4095,7 +4095,7 @@ export const meta = {
   key: "lecapi",
   name: "LecAPI",
   icon: "text:LE",
-  version: "1.24.0",
+  version: "1.24.1",
   author: { name: "QuantumNous" },
   website: "https://api.lecapi.net/docs",
   baseUrl: "https://api.lecapi.net",
@@ -4899,6 +4899,7 @@ export function parseSubmitResponse(ctx, response) {
     if (typeof ctx.lecapiRetryURL === "string" && Array.isArray(ctx.lecapiRetryCandidates)) {
       state.lecapiRetryURL = ctx.lecapiRetryURL;
       state.lecapiRetryCandidates = ctx.lecapiRetryCandidates;
+      if (Number.isInteger(ctx.lecapiRetryAttemptsLeft)) state.lecapiRetryAttemptsLeft = ctx.lecapiRetryAttemptsLeft;
       if (ctx.lecapiRetryInFlight) state.lecapiRetryInFlight = ctx.lecapiRetryInFlight;
     }
   }

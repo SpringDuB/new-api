@@ -160,7 +160,7 @@ func RecordImmediateTaskResult(info *relaycommon.RelayInfo, result *relaycommon.
 	if info == nil || info.PerformanceBusinessRejection || result == nil || (result.Status != model.TaskStatusSuccess && result.Status != model.TaskStatusFailure) {
 		return
 	}
-	if result.Status == model.TaskStatusFailure && classifyFailure(false, result.UpstreamErrorCode, result.UpstreamErrorType, 0) == OutcomeIgnored {
+	if result.Status == model.TaskStatusFailure && IsTaskBusinessRejection(result.UpstreamErrorCode, result.UpstreamErrorType) {
 		return
 	}
 	sample := Sample{

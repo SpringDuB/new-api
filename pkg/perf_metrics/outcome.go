@@ -92,6 +92,11 @@ func rootAPIError(apiErr *types.NewAPIError) *types.NewAPIError {
 	}
 }
 
+// IsTaskBusinessRejection classifies structured provider errors from task submissions.
+func IsTaskBusinessRejection(code, errorType string) bool {
+	return classifyFailure(false, code, errorType, 0) == OutcomeIgnored
+}
+
 func classifyFailure(local bool, code, errorType string, status int) Outcome {
 	code, errorType = strings.ToLower(code), strings.ToLower(errorType)
 	if local {

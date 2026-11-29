@@ -4,8 +4,8 @@ local receipt = prefix .. 'task:' .. task
 -- A client can retry EVAL after losing the Redis reply. Reuse that choice.
 local leased = redis.call('HGET', receipt, 'leased')
 if leased and redis.call('ZSCORE', prefix .. 'active:' .. leased, task) then
-    for i = 4, #ARGV, 2 do
-        if ARGV[i] == leased then return (i - 2) / 2 end
+    for i = 5, #ARGV, 2 do
+        if ARGV[i] == leased then return (i - 3) / 2 end
     end
 end
 if spec == '' then
@@ -18,7 +18,7 @@ local cycle = prefix .. 'sequence:' .. spec
 local seq = redis.call('INCR', cycle)
 redis.call('EXPIRE', cycle, 604800)
 local best, bestClass, bestLoad, bestPrice, bestLast
-for i = 4, #ARGV, 2 do
+for i = 5, #ARGV, 2 do
     local route, price = ARGV[i], tonumber(ARGV[i+1])
     if price == 0 then price = tonumber(redis.call('HGET', receipt, route)) end
     if not price then return 0 end
@@ -46,10 +46,10 @@ local active = prefix .. 'active:' .. route
 local stats = prefix .. spec .. ':' .. route
 -- A lost HTTP response or a failed parse will never deliver a terminal event.
 -- Use a short provisional lease until the host has a pollable task.
-redis.call('ZADD', active, now + math.min(ttl, 900) * 1000, task)
+redis.call('ZADD', active, now + tonumber(ARGV[4]) * 1000, task)
 redis.call('EXPIRE', active, ttl)
 redis.call('HSET', stats, 'last', seq)
 redis.call('EXPIRE', stats, 604800)
 redis.call('HSET', receipt, 'spec', spec, 'leased', route, 'start:' .. route, now, 'load:' .. route, redis.call('ZCARD', active))
 redis.call('EXPIRE', receipt, ttl)
-return (best - 2) / 2
+return (best - 3) / 2

@@ -16,6 +16,7 @@ import (
 	taskdto "github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/pkg/lecapirouting"
 	perfmetrics "github.com/QuantumNous/new-api/pkg/perf_metrics"
 	"github.com/QuantumNous/new-api/relay/channel/task/taskcommon"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
@@ -623,6 +624,10 @@ func updateVideoSingleTask(ctx context.Context, adaptor TaskPollingAdaptor, ch *
 	}
 	if isNonTerminalPollStatus(parsedStatus) {
 		task.PrivateData.PollFailures = 0
+		if lecapiVideo && lecapirouting.Enabled() {
+			route := ojson.GetBytesNoCopy(task.PrivateData.PluginState, "lecapiSubmitRoute").String()
+			lecapirouting.Observe(task.ChannelId, task.TaskID, route, "accepted", 0)
+		}
 	}
 	if parsedStatus == model.TaskStatusFailure {
 		return finishOrRetryVideoTask(ctx, adaptor, task, snap.Status, taskResult)

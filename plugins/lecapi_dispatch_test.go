@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -188,6 +189,152 @@ func TestLecAPIAdaptiveHTTP(t *testing.T) {
 	}
 }
 
+func TestLecAPIAdaptiveRetryBudget(t *testing.T) {
+	dispatchRedis(t, "")
+	plugin := loadLecAPIPlugin(t)
+	t.Setenv("SQL_DSN", os.Getenv("LECAPI_TEST_SQL_DSN"))
+	oldDB, oldPath, oldMaster := model.DB, common.SQLitePath, common.IsMasterNode
+	oldMain, oldLog := common.MainDatabaseType(), common.LogDatabaseType()
+	common.SQLitePath, common.IsMasterNode = filepath.Join(t.TempDir(), "retry.db"), false
+	require.NoError(t, model.InitDB())
+	db, err := model.DB.DB()
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		model.DB, common.SQLitePath, common.IsMasterNode = oldDB, oldPath, oldMaster
+		common.SetDatabaseTypes(oldMain, oldLog)
+		require.NoError(t, db.Close())
+	})
+	require.NoError(t, model.DB.AutoMigrate(&model.Task{}, &model.PerfMetric{}))
+	service.InitHttpClient()
+
+	const public = "seedance-2-5-per-request"
+	const cheap = "lec-hj-seedance-2-5-2"
+	const mf = "lec-mf-seedance-2-5-std"
+	const am = "lec-am-seedance-2-5-nn"
+	const jw = "lec-jw-seedance-2-5-full"
+	var attempts []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var wire struct{ Model, Prompt string }
+		if err := common.DecodeJson(r.Body, &wire); err != nil {
+			t.Error(err)
+			return
+		}
+		attempts = append(attempts, wire.Model)
+		w.Header().Set("Content-Type", "application/json")
+		switch wire.Prompt {
+		case "business":
+			fmt.Fprint(w, `{"success":false,"error":{"code":"content_policy_violation"}}`)
+		case "technical":
+			fmt.Fprint(w, `{"success":false,"error":{"code":"upstream_error"}}`)
+		case "skip cooling", "refused":
+			if wire.Prompt == "skip cooling" && wire.Model == jw {
+				w.WriteHeader(202)
+				fmt.Fprint(w, `{"id":"healthy","status":"queued"}`)
+				return
+			}
+			w.WriteHeader(429)
+			fmt.Fprint(w, `{"error":{"code":"rate_limit_exceeded"}}`)
+		default:
+			w.WriteHeader(202)
+			fmt.Fprint(w, `{"id":"accepted","status":"queued"}`)
+		}
+	}))
+	defer server.Close()
+	send := func(ch int, id, prompt string) (*model.Task, int) {
+		t.Helper()
+		info := &relaycommon.RelayInfo{IsChannelTest: true, OriginModelName: public,
+			TaskRelayInfo: &relaycommon.TaskRelayInfo{PublicTaskID: id},
+			ChannelMeta:   &relaycommon.ChannelMeta{ChannelId: ch, ChannelBaseUrl: server.URL, ApiKey: "fixture", UpstreamModelName: public}}
+		a := taskplugin.New(plugin)
+		a.Init(info)
+		c, _ := gin.CreateTestContext(httptest.NewRecorder())
+		c.Request = httptest.NewRequest(http.MethodPost, "/v1/videos", nil)
+		c.Set("task_request", map[string]any{"prompt": prompt, "duration": 5, "resolution": "720p"})
+		body, err := a.BuildRequestBody(c, info)
+		require.NoError(t, err)
+		resp, err := a.DoRequest(c, info, body)
+		require.NoError(t, err)
+		defer resp.Body.Close()
+		if resp.StatusCode/100 != 2 {
+			return nil, resp.StatusCode
+		}
+		parsed, taskErr := a.ParseResponse(c, resp, info)
+		require.Nil(t, taskErr)
+		return &model.Task{TaskID: id, Status: model.TaskStatusSubmitted, Platform: "lecapi", ChannelId: ch,
+			Properties: model.Properties{OriginModelName: public, UpstreamModelName: public},
+			PrivateData: model.TaskPrivateData{UpstreamTaskID: parsed.UpstreamTaskID, PluginState: parsed.PluginState, LecAPIRetryPayload: parsed.LecAPIRetryPayload,
+				Execution: &model.TaskExecutionSnapshot{TaskPlugin: &model.TaskPluginSnapshot{Key: "lecapi"}}}}, resp.StatusCode
+	}
+	t.Run("technical failures cool the route while business rejections do not", func(t *testing.T) {
+		attempts = nil
+		for i, prompt := range []string{"business", "business", "technical", "technical", "queued"} {
+			_, status := send(51, strconv.Itoa(i), prompt)
+			require.Contains(t, []int{200, 202}, status)
+		}
+		require.Equal(t, []string{cheap, cheap, cheap, cheap, mf}, attempts)
+	})
+	for offset, scenario := range []string{"skip cooling", "refused", "delayed"} {
+		t.Run(scenario, func(t *testing.T) {
+			attempts = nil
+			ch := 52 + offset
+			plan := &lecapirouting.Plan{Spec: public + "/720p/5/text", Costs: map[string]float64{cheap: 2.5, am: 4.5}}
+			for route := range plan.Costs {
+				_, err := lecapirouting.Reserve(t.Context(), ch, "seed-"+route, plan, []string{route})
+				require.NoError(t, err)
+				lecapirouting.Observe(ch, "seed-"+route, route, "refused", 0)
+			}
+			if scenario == "skip cooling" {
+				_, status := send(ch, "sync-recovered", scenario)
+				require.Equal(t, 202, status)
+				require.Equal(t, []string{mf, jw}, attempts)
+				return
+			}
+			if scenario == "refused" {
+				_, status := send(ch, "sync-failed", scenario)
+				require.Equal(t, 429, status)
+				require.Len(t, attempts, 3)
+				assert.Equal(t, mf, attempts[0])
+				assert.Equal(t, jw, attempts[1])
+				assert.NotContains(t, attempts, cheap)
+				assert.NotContains(t, attempts, am)
+				return
+			}
+			task, status := send(ch, model.GenerateTaskID(), "queued")
+			require.Equal(t, 202, status)
+			require.NoError(t, model.DB.Create(task).Error)
+			// Finish two replacements on separate pollers, reloading the budget from SQL each time.
+			for round := range 3 {
+				var persisted model.Task
+				require.NoError(t, model.DB.First(&persisted, task.ID).Error)
+				a := taskplugin.New(plugin)
+				a.Init(&relaycommon.RelayInfo{ChannelMeta: &relaycommon.ChannelMeta{ChannelId: ch, ChannelBaseUrl: server.URL, ApiKey: "fixture"}})
+				ready, _ := a.PrepareTaskFailureRetry(&persisted, false)
+				if round == 2 {
+					require.False(t, ready)
+					break
+				}
+				require.True(t, ready)
+				persisted.PrivateData.LecAPIPoll.RetryInFlight = true
+				won, err := persisted.UpdateWithStatus(model.TaskStatusSubmitted)
+				require.NoError(t, err)
+				require.True(t, won)
+				retried, err := a.RetryTaskAfterFailure(t.Context(), &persisted, relaycommon.FailTaskInfo("upstream failure"))
+				require.NoError(t, err)
+				require.True(t, retried)
+				won, err = persisted.UpdateWithStatus(model.TaskStatusSubmitted)
+				require.NoError(t, err)
+				require.True(t, won)
+			}
+			require.Len(t, attempts, 3)
+			assert.Equal(t, mf, attempts[0])
+			assert.Equal(t, jw, attempts[1])
+			assert.NotContains(t, attempts, cheap)
+			assert.NotContains(t, attempts, am)
+			assert.NotEqual(t, attempts[1], attempts[2])
+		})
+	}
+}
+
 func TestLecAPIAdaptiveFeedback(t *testing.T) {
 	clock := dispatchRedis(t, "")
 	ctx := t.Context()
@@ -225,9 +372,10 @@ func TestLecAPIAdaptiveFeedback(t *testing.T) {
 	assert.Equal(t, "12000", stats["latency_ms"])
 	assert.Equal(t, "28000", stats["observation_lag_ms"])
 	require.Equal(t, "cheap", pick("recovered", routes))
-	// An ambiguous send has a short advisory lease. A confirmed queued task
-	// remains outstanding after that deadline. The unfunded body never enters.
+	// Polls keep live tasks counted while ambiguous sends expire.
 	require.Equal(t, "spare", pick("accepted", []string{"spare"}))
+	lecapirouting.Observe(ch, "accepted", "spare", "accepted", 0)
+	clock.SetTime(start.Add(10 * time.Minute))
 	lecapirouting.Observe(ch, "accepted", "spare", "accepted", 0)
 	clock.SetTime(start.Add(20 * time.Minute))
 	require.Equal(t, "cheap", pick("new", routes))
@@ -237,6 +385,39 @@ func TestLecAPIAdaptiveFeedback(t *testing.T) {
 	i, err = lecapirouting.Reserve(ctx, ch, "off", plan, routes)
 	require.NoError(t, err)
 	assert.Equal(t, -1, i)
+}
+
+func TestLecAPIAdaptiveTerminalFeedbackOutage(t *testing.T) {
+	clock := dispatchRedis(t, "")
+	clock.SetTime(time.Unix(1800000000, 0))
+	const channel = 53
+	plan := &lecapirouting.Plan{Spec: "sd25/480p/5/text", Costs: map[string]float64{"cheap": 1, "other": 3}}
+	routes := []string{"cheap", "other"}
+	for _, id := range []string{"finished", "running"} {
+		index, err := lecapirouting.Reserve(t.Context(), channel, id, plan, routes)
+		require.NoError(t, err)
+		require.Zero(t, index)
+		lecapirouting.Observe(channel, id, "cheap", "accepted", 0)
+	}
+	healthy := common.RDB
+	closed := redis.NewClient(&redis.Options{Addr: "127.0.0.1:1"})
+	require.NoError(t, closed.Close())
+	common.RDB = closed
+	lecapirouting.Observe(channel, "finished", "cheap", "success", 1800000012)
+	common.RDB = healthy
+	clock.SetTime(time.Unix(1800000000, 0).Add(16 * time.Minute))
+	clock.FastForward(16 * time.Minute)
+	index, err := lecapirouting.Reserve(t.Context(), channel, "next", plan, routes)
+	require.NoError(t, err)
+	require.Zero(t, index)
+	// The poller can restore a still-running job even after selection pruned
+	// its expired score. A stale poll can never resurrect a finished attempt.
+	const active = "lecapi:dispatch:{53}:active:cheap"
+	lecapirouting.Observe(channel, "running", "cheap", "accepted", 0)
+	assert.ElementsMatch(t, []string{"running", "next"}, healthy.ZRange(t.Context(), active, 0, -1).Val())
+	lecapirouting.Observe(channel, "running", "cheap", "success", 1800000900)
+	lecapirouting.Observe(channel, "running", "cheap", "accepted", 0)
+	assert.Equal(t, []string{"next"}, healthy.ZRange(t.Context(), active, 0, -1).Val())
 }
 
 func TestLecAPIAdaptiveTargetFollowsGenerationTime(t *testing.T) {

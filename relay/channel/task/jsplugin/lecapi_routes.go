@@ -21,6 +21,7 @@ import (
 	"github.com/QuantumNous/new-api/model"
 	pluginruntime "github.com/QuantumNous/new-api/pkg/jsplugin"
 	"github.com/QuantumNous/new-api/pkg/lecapirouting"
+	perfmetrics "github.com/QuantumNous/new-api/pkg/perf_metrics"
 	"github.com/QuantumNous/new-api/relay/channel"
 	"github.com/QuantumNous/new-api/relay/channel/task/taskcommon"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
@@ -31,7 +32,10 @@ import (
 
 // Keep persistence bounded independently of the plugin's small state limit.
 // A single reference clip can be 20 MiB before encoding.
-const maxLecAPIRetryPayloadBytes = 32 << 20
+const (
+	maxLecAPIRetryPayloadBytes = 32 << 20
+	maxLecAPIAttempts          = 3
+)
 
 type lecapiRetryPayload struct {
 	Shared map[string]any            `json:"shared"`
@@ -151,7 +155,6 @@ func (a *TaskAdaptor) submitLecAPIImagePool(c *gin.Context, info *relaycommon.Re
 // The plugin validates each body before quota reservation. All alternatives use
 // the same descriptor and reservation, and only an explicit refusal can advance.
 func (a *TaskAdaptor) submitLecAPIVideoPool(c *gin.Context, info *relaycommon.RelayInfo, body io.Reader) (*http.Response, error) {
-	const maxAttempts = 3
 	primary, ok := a.submit.Body.(map[string]any)
 	if !ok || a.submit.ResponseType != "json" || a.submit.BodyType == "multipart" || c.Request.Method != http.MethodPost {
 		return nil, fmt.Errorf("invalid LecAPI video pool submission")
@@ -168,47 +171,25 @@ func (a *TaskAdaptor) submitLecAPIVideoPool(c *gin.Context, info *relaycommon.Re
 	}
 	keepOrder := a.submit.LecAPIKeepRouteOrder && slices.Contains(a.plugin.Meta.RequiredCapabilities, pluginruntime.CapabilityLecAPIVideoOrder)
 	adaptive := !keepOrder && a.plugin.IsFactory() && a.submit.LecAPIDispatch != nil && info.TaskRelayInfo != nil
-	if adaptive {
-		chosen, err := lecapirouting.Reserve(c.Request.Context(), info.ChannelId, info.PublicTaskID, a.submit.LecAPIDispatch, names)
-		if err != nil {
-			logger.LogWarn(c, "LecAPI adaptive route selection unavailable: "+err.Error())
-		}
-		adaptive = chosen >= 0
+	for attempt := 1; attempt <= maxLecAPIAttempts && len(candidates) > 0; attempt++ {
+		chosen := -1
 		if adaptive {
-			first := candidates[chosen]
-			candidates[0], candidates[chosen] = first, candidates[0]
-			slices.SortStableFunc(candidates[1:], func(l, r lecapiRouteCandidate) int {
-				return cmp.Compare(a.submit.LecAPIDispatch.Costs[l.Route], a.submit.LecAPIDispatch.Costs[r.Route])
-			})
+			chosen = reserveLecAPICandidate(c.Request.Context(), info.ChannelId, info.PublicTaskID, a.submit.LecAPIDispatch, candidates)
 		}
-	}
-	if !adaptive && !keepOrder && len(candidates) > 1 && info.ChannelId > 0 {
-		stats, err := model.LecAPIRouteStats(info.ChannelId, names)
-		if err != nil {
-			logger.LogWarn(c, "could not load LecAPI route statistics: "+err.Error())
-		}
-		// A small neutral prior prevents a single success from dominating.
-		scores := make(map[string]float64, len(stats))
-		for _, stat := range stats {
-			scores[stat.Route] = float64(stat.SuccessCount+2) / float64(stat.RequestCount+4)
-		}
-		for _, name := range names {
-			if _, known := scores[name]; !known {
-				scores[name] = 0.5
+		a.lecapiTracked = chosen >= 0
+		if chosen < 0 {
+			if attempt == 1 {
+				if !keepOrder {
+					orderLecAPIByHistory(c, info.ChannelId, candidates)
+				}
+				candidates = candidates[:min(len(candidates), maxLecAPIAttempts)]
+				adaptive = false
 			}
+			chosen = 0
 		}
-		slices.SortStableFunc(candidates, func(l, r lecapiRouteCandidate) int { return cmp.Compare(scores[r.Route], scores[l.Route]) })
-	}
-	candidates = candidates[:min(len(candidates), maxAttempts)]
-	for i, route := range candidates {
-		a.lecapiTracked = adaptive
-		if adaptive && i > 0 {
-			picked, err := lecapirouting.Reserve(c.Request.Context(), info.ChannelId, info.PublicTaskID, a.submit.LecAPIDispatch, []string{route.Route})
-			if err != nil {
-				logger.LogWarn(c, "LecAPI fallback load tracking unavailable: "+err.Error())
-			}
-			a.lecapiTracked = picked >= 0
-		}
+		route := candidates[chosen]
+		candidates = slices.Delete(candidates, chosen, chosen+1)
+		left := maxLecAPIAttempts - attempt
 		a.lecapiSubmitOutcomeRecorded = false
 		requestBody := body
 		if route.Route != names[0] {
@@ -236,7 +217,7 @@ func (a *TaskAdaptor) submitLecAPIVideoPool(c *gin.Context, info *relaycommon.Re
 		if a.plugin.IsFactory() && a.plugin.Meta.Key == "lecapi" && lecapiGatewayError(resp.StatusCode) {
 			reply, poll := lecapiGatewaySubmission(resp, info.PublicTaskID)
 			a.lecapiSubmitPoll = poll
-			a.storeLecAPIRetryCandidates(c, a.submit.URL, candidates[i+1:])
+			a.storeLecAPIRetryCandidates(c, a.submit.URL, candidates, left)
 			return reply, nil
 		}
 		mayRetry := lecapiDefinitiveRouteRejection(resp)
@@ -251,10 +232,10 @@ func (a *TaskAdaptor) submitLecAPIVideoPool(c *gin.Context, info *relaycommon.Re
 			}
 		}
 		if !mayRetry {
-			a.storeLecAPIRetryCandidates(c, a.submit.URL, candidates[i+1:])
+			a.storeLecAPIRetryCandidates(c, a.submit.URL, candidates, left)
 			return resp, nil
 		}
-		if i == len(candidates)-1 || c.Request.Context().Err() != nil {
+		if left == 0 || len(candidates) == 0 || c.Request.Context().Err() != nil {
 			return resp, nil
 		}
 		resp.Body.Close()
@@ -262,47 +243,84 @@ func (a *TaskAdaptor) submitLecAPIVideoPool(c *gin.Context, info *relaycommon.Re
 	return nil, fmt.Errorf("no LecAPI video pool route")
 }
 
-func (a *TaskAdaptor) storeLecAPIRetryCandidates(c *gin.Context, url string, candidates []lecapiRouteCandidate) {
+func reserveLecAPICandidate(ctx context.Context, channelID int, taskID string, plan *lecapirouting.Plan, candidates []lecapiRouteCandidate) int {
+	names := make([]string, len(candidates))
+	for i, candidate := range candidates {
+		names[i] = candidate.Route
+	}
+	chosen, err := lecapirouting.Reserve(ctx, channelID, taskID, plan, names)
+	if err != nil {
+		logger.LogWarn(ctx, "LecAPI adaptive route selection unavailable: "+err.Error())
+	}
+	return chosen
+}
+
+func orderLecAPIByHistory(ctx context.Context, channelID int, candidates []lecapiRouteCandidate) {
+	if channelID <= 0 || len(candidates) < 2 {
+		return
+	}
+	names := make([]string, len(candidates))
+	for i, candidate := range candidates {
+		names[i] = candidate.Route
+	}
+	stats, err := model.LecAPIRouteStats(channelID, names)
+	if err != nil {
+		logger.LogWarn(ctx, "could not load LecAPI route statistics: "+err.Error())
+	}
+	scores := make(map[string]float64, len(names))
+	for _, name := range names {
+		scores[name] = 0.5
+	}
+	for _, stat := range stats {
+		scores[stat.Route] = float64(stat.SuccessCount+2) / float64(stat.RequestCount+4)
+	}
+	slices.SortStableFunc(candidates, func(l, r lecapiRouteCandidate) int { return cmp.Compare(scores[r.Route], scores[l.Route]) })
+}
+
+func (a *TaskAdaptor) storeLecAPIRetryCandidates(c *gin.Context, url string, candidates []lecapiRouteCandidate, left int) {
 	a.lecapiRetryURL = ""
 	a.lecapiRetryCandidates = nil
 	a.lecapiRetryPayload = nil
-	if len(candidates) == 0 {
+	a.lecapiRetryAttemptsLeft = left
+	if left == 0 || len(candidates) == 0 {
 		return
 	}
 
 	stored := make([]lecapiRouteCandidate, 0, len(candidates))
 	materialized := make(map[string]map[string]any, len(candidates))
+	// Factor out identical inputs before expanding file references. A single
+	// uploaded video can be shared by every route in the price-checked pool.
+	shared := maps.Clone(candidates[0].Body)
+	delete(shared, "model")
+	for _, candidate := range candidates[1:] {
+		for field, value := range shared {
+			other, exists := candidate.Body[field]
+			if !exists || !reflect.DeepEqual(other, value) {
+				delete(shared, field)
+			}
+		}
+	}
+	var sharedFileBytes int64
+	expanded, err := inlineJSONFilesWithTotal(c, shared, &sharedFileBytes)
+	if err != nil {
+		logger.LogWarn(c, common.LogText("could not retain LecAPI route for delayed retry: %s", err.Error()))
+		return
+	}
 	for _, candidate := range candidates {
-		body, err := inlineJSONFilePlaceholders(c, candidate.Body)
+		fields := maps.Clone(candidate.Body)
+		for name := range shared {
+			delete(fields, name)
+		}
+		total := sharedFileBytes
+		body, err := inlineJSONFilesWithTotal(c, fields, &total)
 		if err != nil {
 			logger.LogWarn(c, common.LogText("could not retain LecAPI route for delayed retry: %s", err.Error()))
 			return
 		}
-		bodyObject, ok := body.(map[string]any)
-		if !ok {
-			return
-		}
-		materialized[candidate.Route] = bodyObject
+		materialized[candidate.Route] = body.(map[string]any)
 		stored = append(stored, lecapiRouteCandidate{Route: candidate.Route, Body: map[string]any{"model": candidate.Route}})
 	}
-	shared := make(map[string]any)
-	for name, value := range materialized[candidates[0].Route] {
-		if name == "model" {
-			continue
-		}
-		if !slices.ContainsFunc(candidates[1:], func(candidate lecapiRouteCandidate) bool {
-			other, ok := materialized[candidate.Route][name]
-			return !ok || !reflect.DeepEqual(other, value)
-		}) {
-			shared[name] = value
-		}
-	}
-	for _, body := range materialized {
-		for name := range shared {
-			delete(body, name)
-		}
-	}
-	encoded, err := common.Marshal(lecapiRetryPayload{Shared: shared, Routes: materialized})
+	encoded, err := common.Marshal(lecapiRetryPayload{Shared: expanded.(map[string]any), Routes: materialized})
 	if err != nil || len(encoded) > maxLecAPIRetryPayloadBytes {
 		logger.LogWarn(c, common.LogText("LecAPI route candidates exceed the delayed retry payload limit"))
 		return
@@ -344,6 +362,7 @@ func withoutLecAPIRetryState(pluginState []byte) []byte {
 	}
 	delete(state, "lecapiRetryURL")
 	delete(state, "lecapiRetryCandidates")
+	delete(state, "lecapiRetryAttemptsLeft")
 	delete(state, "lecapiRetryInFlight")
 	encoded, err := common.Marshal(state)
 	if err != nil {
@@ -374,6 +393,16 @@ func decodeLecAPIRetryState(task *model.Task) (map[string]any, string, string, [
 		}
 		inFlight = &decoded
 	}
+	// Older tasks froze only the remaining candidates. New tasks freeze the
+	// full pool and persist the independent budget with each dispatched claim.
+	if value, present := state["lecapiRetryAttemptsLeft"]; present {
+		left, ok := value.(float64)
+		if !ok || left < 0 || left >= maxLecAPIAttempts || math.Trunc(left) != left || (left == 0 && len(candidates) != 0) {
+			return nil, "", "", nil, nil, errors.New("invalid LecAPI retry budget")
+		}
+	} else if len(candidates) > maxLecAPIAttempts {
+		return nil, "", "", nil, nil, errors.New("too many legacy LecAPI retry candidates")
+	}
 	return state, currentRoute, url, candidates, inFlight, nil
 }
 
@@ -388,9 +417,6 @@ func decodeLecAPIRouteCandidates(value any) ([]lecapiRouteCandidate, error) {
 	var candidates []lecapiRouteCandidate
 	if err = common.Unmarshal(encoded, &candidates); err != nil {
 		return nil, fmt.Errorf("LecAPI route retry candidates are invalid")
-	}
-	if len(candidates) > 3 {
-		return nil, fmt.Errorf("too many LecAPI route retry candidates")
 	}
 	for _, candidate := range candidates {
 		if !validLecAPIRouteCandidate(candidate) {
@@ -456,26 +482,7 @@ func (a *TaskAdaptor) PrepareTaskFailureRetry(task *model.Task, recoverExpired b
 		return false, false
 	}
 
-	names := make([]string, 0, len(candidates))
-	for _, candidate := range candidates {
-		names = append(names, candidate.Route)
-	}
-	stats, err := model.LecAPIRouteStats(a.info.ChannelId, names)
-	if err != nil {
-		logger.LogWarn(context.Background(), common.LogText("could not load LecAPI route statistics for delayed retry: %s", err.Error()))
-	}
-	scores := make(map[string]float64, len(candidates))
-	for _, stat := range stats {
-		scores[stat.Route] = float64(stat.SuccessCount+2) / float64(stat.RequestCount+4)
-	}
-	for _, route := range names {
-		if _, known := scores[route]; !known {
-			scores[route] = 0.5
-		}
-	}
-	slices.SortStableFunc(candidates, func(left, right lecapiRouteCandidate) int {
-		return cmp.Compare(scores[right.Route], scores[left.Route])
-	})
+	orderLecAPIByHistory(context.Background(), a.info.ChannelId, candidates)
 	state["lecapiRetryCandidates"] = candidates[1:]
 	state["lecapiRetryInFlight"] = candidates[0]
 	encoded, err := encodeLecAPIRetryState(state)
@@ -531,21 +538,31 @@ func (a *TaskAdaptor) RetryTaskAfterFailure(ctx context.Context, task *model.Tas
 		task.PrivateData.PluginState, err = encodeLecAPIRetryState(state)
 		return false, err
 	}
-	inFlight, candidates = &pending[0], pending[1:]
-	state["lecapiRetryInFlight"], state["lecapiRetryCandidates"] = inFlight, candidates
-	task.PrivateData.PluginState, err = encodeLecAPIRetryState(state)
-	if err != nil {
-		return false, err
-	}
-
 	var payload lecapiRetryPayload
 	if len(task.PrivateData.LecAPIRetryPayload) > 0 {
 		if err := common.Unmarshal(task.PrivateData.LecAPIRetryPayload, &payload); err != nil || len(payload.Routes) == 0 {
 			return false, fmt.Errorf("invalid retained LecAPI route payload")
 		}
 	}
-	for {
-		candidate := *inFlight
+	left := len(pending) // Legacy records contained only their remaining attempts.
+	if budget, ok := state["lecapiRetryAttemptsLeft"].(float64); ok {
+		left = int(budget)
+	}
+	for len(pending) > 0 && left > 0 {
+		chosen := max(0, reserveLecAPICandidate(ctx, task.ChannelId, task.TaskID, nil, pending))
+		candidate := pending[chosen]
+		pending = slices.Delete(pending, chosen, chosen+1)
+		left--
+		if left == 0 {
+			pending = nil
+		}
+		state["lecapiRetryInFlight"] = candidate
+		state["lecapiRetryCandidates"] = pending
+		state["lecapiRetryAttemptsLeft"] = left
+		task.PrivateData.PluginState, err = encodeLecAPIRetryState(state)
+		if err != nil {
+			return false, err
+		}
 		if payload.Routes != nil {
 			overrides, exists := payload.Routes[candidate.Route]
 			if !exists {
@@ -592,10 +609,6 @@ func (a *TaskAdaptor) RetryTaskAfterFailure(ctx context.Context, task *model.Tas
 		}
 		req.Header.Set("Content-Type", "application/json")
 		c := &gin.Context{Request: req, Keys: make(map[string]any)}
-		_, loadErr := lecapirouting.Reserve(submitCtx, task.ChannelId, task.TaskID, nil, []string{candidate.Route})
-		if loadErr != nil {
-			logger.LogWarn(ctx, "LecAPI retry load tracking unavailable: "+loadErr.Error())
-		}
 		resp, requestErr := channel.DoTaskApiRequest(a, c, &requestInfo, bytes.NewReader(encodedBody))
 		if requestErr != nil || resp == nil {
 			if requestErr == nil {
@@ -606,29 +619,10 @@ func (a *TaskAdaptor) RetryTaskAfterFailure(ctx context.Context, task *model.Tas
 		}
 
 		if lecapiDefinitiveRouteRejection(resp) {
-			lecapirouting.Observe(task.ChannelId, task.TaskID, candidate.Route, "refused", 0)
 			_ = resp.Body.Close()
+			lecapirouting.Observe(task.ChannelId, task.TaskID, candidate.Route, "refused", 0)
 			if err = model.RecordLecAPIRouteOutcome(task.ChannelId, candidate.Route, false); err != nil {
 				logger.LogWarn(ctx, common.LogText("could not record LecAPI route outcome: %s", err.Error()))
-			}
-			if len(candidates) == 0 {
-				delete(state, "lecapiRetryInFlight")
-				task.PrivateData.PluginState, _ = encodeLecAPIRetryState(state)
-				return false, nil
-			}
-			inFlight = &candidates[0]
-			candidates = candidates[1:]
-			state["lecapiRetryCandidates"] = candidates
-			state["lecapiRetryInFlight"] = inFlight
-			task.PrivateData.PluginState, err = encodeLecAPIRetryState(state)
-			if err != nil {
-				return false, err
-			}
-			poll.RetryDispatched = false
-			poll.RetryUntil = time.Now().Add(model.LecAPIGatewayRecheckDelay).UnixMilli()
-			won, updateErr = task.UpdateWithStatus(model.TaskStatusSubmitted)
-			if !won || updateErr != nil {
-				return false, errors.Join(model.ErrLecAPIRetryClaimLost, updateErr)
 			}
 			continue
 		}
@@ -665,7 +659,8 @@ func (a *TaskAdaptor) RetryTaskAfterFailure(ctx context.Context, task *model.Tas
 		}
 		hookContext["lecapiSubmitRoute"] = candidate.Route
 		hookContext["lecapiRetryURL"] = retryURL
-		hookContext["lecapiRetryCandidates"] = jsonValue(candidates)
+		hookContext["lecapiRetryCandidates"] = jsonValue(pending)
+		hookContext["lecapiRetryAttemptsLeft"] = left
 		headers := make(map[string][]string, len(resp.Header))
 		for name, values := range resp.Header {
 			headers[name] = values
@@ -696,28 +691,15 @@ func (a *TaskAdaptor) RetryTaskAfterFailure(ctx context.Context, task *model.Tas
 			}
 		}
 		if parsed.Immediate != nil && parsed.Immediate.Status == model.TaskStatusFailure {
-			lecapirouting.Observe(task.ChannelId, task.TaskID, candidate.Route, "unknown", 0)
-			if err = model.RecordLecAPIRouteOutcome(task.ChannelId, candidate.Route, false); err != nil {
-				logger.LogWarn(ctx, common.LogText("could not record LecAPI route outcome: %s", err.Error()))
+			outcome := "failure"
+			if perfmetrics.IsTaskBusinessRejection(parsed.Immediate.ErrorCode, parsed.Immediate.ErrorType) {
+				outcome = "unknown"
 			}
-			if len(candidates) == 0 {
-				delete(state, "lecapiRetryInFlight")
-				task.PrivateData.PluginState, _ = encodeLecAPIRetryState(state)
-				return false, nil
-			}
-			inFlight = &candidates[0]
-			candidates = candidates[1:]
-			state["lecapiRetryCandidates"] = candidates
-			state["lecapiRetryInFlight"] = inFlight
-			task.PrivateData.PluginState, err = encodeLecAPIRetryState(state)
-			if err != nil {
-				return false, err
-			}
-			poll.RetryDispatched = false
-			poll.RetryUntil = time.Now().Add(model.LecAPIGatewayRecheckDelay).UnixMilli()
-			won, updateErr = task.UpdateWithStatus(model.TaskStatusSubmitted)
-			if !won || updateErr != nil {
-				return false, errors.Join(model.ErrLecAPIRetryClaimLost, updateErr)
+			lecapirouting.Observe(task.ChannelId, task.TaskID, candidate.Route, outcome, 0)
+			if outcome == "failure" {
+				if err = model.RecordLecAPIRouteOutcome(task.ChannelId, candidate.Route, false); err != nil {
+					logger.LogWarn(ctx, common.LogText("could not record LecAPI route outcome: %s", err.Error()))
+				}
 			}
 			continue
 		}
@@ -735,7 +717,7 @@ func (a *TaskAdaptor) RetryTaskAfterFailure(ctx context.Context, task *model.Tas
 		if len(pluginState) > 0 {
 			task.PrivateData.PluginState = pluginState
 		}
-		if len(candidates) == 0 {
+		if len(pending) == 0 {
 			task.PrivateData.LecAPIRetryPayload = nil
 		}
 		task.FailReason = ""
@@ -773,6 +755,10 @@ func (a *TaskAdaptor) RetryTaskAfterFailure(ctx context.Context, task *model.Tas
 		*result = *immediate
 		return true, nil
 	}
+	delete(state, "lecapiRetryInFlight")
+	delete(state, "lecapiRetryCandidates")
+	task.PrivateData.PluginState, err = encodeLecAPIRetryState(state)
+	return false, err
 }
 
 func lecapiGatewayError(code int) bool {

@@ -28,6 +28,9 @@ var finishSource string
 var reserve = redis.NewScript(reserveSource)
 var finish = redis.NewScript(finishSource)
 
+// An accepted task must be observed by the poller to keep consuming routing capacity.
+const routeLeaseSeconds = 15 * 60
+
 func Enabled() bool {
 	return common.RedisEnabled && common.RDB != nil && common.GetEnvOrDefaultBool("LECAPI_ADAPTIVE_ROUTING", true)
 }
@@ -46,7 +49,7 @@ func Reserve(ctx context.Context, channel int, task string, plan *Plan, routes [
 		}
 	}
 	ttl := max(3600, constant.TaskTimeoutMinutes*60+300)
-	args := []any{task, spec, ttl}
+	args := []any{task, spec, ttl, routeLeaseSeconds}
 	for _, route := range routes {
 		var cost float64
 		if plan != nil {
@@ -74,7 +77,7 @@ func Observe(channel int, task, route, outcome string, completedAt int64) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 250*time.Millisecond)
 	defer cancel()
-	err := finish.Run(ctx, common.RDB, []string{fmt.Sprintf("lecapi:dispatch:{%d}:", channel)}, task, route, outcome, completedAt).Err()
+	err := finish.Run(ctx, common.RDB, []string{fmt.Sprintf("lecapi:dispatch:{%d}:", channel)}, task, route, outcome, completedAt, routeLeaseSeconds).Err()
 	if err != nil {
 		common.SysLog(common.LogText("LecAPI route feedback unavailable: %s", err.Error()))
 	}

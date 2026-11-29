@@ -1,7 +1,8 @@
 local prefix, task, route, outcome = KEYS[1], ARGV[1], ARGV[2], ARGV[3]
 local receipt = prefix .. 'task:' .. task
 local active = prefix .. 'active:' .. route
-if not redis.call('ZSCORE', active, task) then return 0 end
+local leased = redis.call('HGET', receipt, 'leased')
+if leased ~= route and not redis.call('ZSCORE', active, task) then return 0 end
 local start = tonumber(redis.call('HGET', receipt, 'start:' .. route))
 local spec = redis.call('HGET', receipt, 'spec')
 if not spec or not start then return 0 end
@@ -9,12 +10,16 @@ local stats = prefix .. spec .. ':' .. route
 local clock = redis.call('TIME')
 local now = tonumber(clock[1]) * 1000 + math.floor(tonumber(clock[2]) / 1000)
 if outcome == 'accepted' then
-    local ttl = redis.call('TTL', receipt)
-    if ttl > 0 then redis.call('ZADD', active, 'XX', now + ttl * 1000, task) end
+    -- An unfinished poll can restore a pruned score after a long polling gap.
+    -- A late poll after completion/replacement must never resurrect its lease.
+    if leased ~= route then return 0 end
+    redis.call('ZADD', active, now + tonumber(ARGV[5]) * 1000, task)
+    redis.call('EXPIRE', active, ARGV[5])
+    if redis.call('TTL', receipt) < tonumber(ARGV[5]) then redis.call('EXPIRE', receipt, ARGV[5]) end
     return 1
 end
 redis.call('ZREM', active, task)
-if redis.call('HGET', receipt, 'leased') == route then redis.call('HDEL', receipt, 'leased') end
+if leased == route then redis.call('HDEL', receipt, 'leased') end
 if outcome == 'unknown' then return 0 end
 local target = tonumber(redis.call('HGET', stats, 'target')) or 2
 local function resetWindow()

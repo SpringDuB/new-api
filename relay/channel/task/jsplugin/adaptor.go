@@ -30,6 +30,7 @@ import (
 	"github.com/QuantumNous/new-api/pkg/billingexpr"
 	pluginruntime "github.com/QuantumNous/new-api/pkg/jsplugin"
 	"github.com/QuantumNous/new-api/pkg/lecapirouting"
+	perfmetrics "github.com/QuantumNous/new-api/pkg/perf_metrics"
 	"github.com/QuantumNous/new-api/relay/channel"
 	"github.com/QuantumNous/new-api/relay/channel/task/taskcommon"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
@@ -167,6 +168,7 @@ type TaskAdaptor struct {
 	lecapiSubmitPoll            model.LecAPIPollState
 	lecapiRetryURL              string
 	lecapiRetryCandidates       []lecapiRouteCandidate
+	lecapiRetryAttemptsLeft     int
 	lecapiRetryPayload          []byte
 }
 
@@ -478,6 +480,11 @@ func maxInlineFileBytes() int64 {
 }
 
 func inlineJSONFilePlaceholders(c *gin.Context, body any) (any, error) {
+	var total int64
+	return inlineJSONFilesWithTotal(c, body, &total)
+}
+
+func inlineJSONFilesWithTotal(c *gin.Context, body any, total *int64) (any, error) {
 	cloned := jsonValue(body)
 	var form *multipart.Form
 	if c != nil && c.Request != nil && strings.Contains(c.GetHeader("Content-Type"), "multipart/form-data") {
@@ -488,9 +495,7 @@ func inlineJSONFilePlaceholders(c *gin.Context, body any) (any, error) {
 		form = parsed
 		defer form.RemoveAll()
 	}
-	limit := maxInlineFileBytes()
-	var total int64
-	return replaceJSONFilePlaceholders(cloned, form, limit, &total)
+	return replaceJSONFilePlaceholders(cloned, form, maxInlineFileBytes(), total)
 }
 
 func replaceJSONFilePlaceholders(value any, form *multipart.Form, limit int64, total *int64) (any, error) {
@@ -825,14 +830,17 @@ func (a *TaskAdaptor) ParseResponse(c *gin.Context, resp *http.Response, info *r
 		CompletionTokens: positiveInt(parsed.Immediate.CompletionTokens), TotalTokens: positiveInt(parsed.Immediate.TotalTokens),
 	}
 	response.Immediate = immediate
+	routeFailure := immediate.Status == model.TaskStatusFailure && !perfmetrics.IsTaskBusinessRejection(immediate.UpstreamErrorCode, immediate.UpstreamErrorType)
 	if a.lecapiTracked {
 		outcome := "unknown"
 		if immediate.Status == model.TaskStatusSuccess {
 			outcome = "immediate"
+		} else if routeFailure {
+			outcome = "terminal_failure"
 		}
 		lecapirouting.Observe(info.ChannelId, info.PublicTaskID, a.lecapiSubmitRoute, outcome, 0)
 	}
-	if a.lecapiSubmitRoute != "" && !a.lecapiSubmitOutcomeRecorded && (immediate.Status == model.TaskStatusSuccess || immediate.Status == model.TaskStatusFailure) {
+	if a.lecapiSubmitRoute != "" && !a.lecapiSubmitOutcomeRecorded && (immediate.Status == model.TaskStatusSuccess || routeFailure) {
 		if err := model.RecordLecAPIRouteOutcome(info.ChannelId, a.lecapiSubmitRoute, immediate.Status == model.TaskStatusSuccess); err != nil {
 			logger.LogWarn(c, common.LogText("could not record LecAPI route outcome: %s", err.Error()))
 		}
@@ -2079,6 +2087,7 @@ func (a *TaskAdaptor) submitContext(c *gin.Context, info *relaycommon.RelayInfo)
 	if a.lecapiRetryURL != "" && len(a.lecapiRetryCandidates) > 0 {
 		ctx["lecapiRetryURL"] = a.lecapiRetryURL
 		ctx["lecapiRetryCandidates"] = jsonValue(a.lecapiRetryCandidates)
+		ctx["lecapiRetryAttemptsLeft"] = a.lecapiRetryAttemptsLeft
 	}
 	if err := a.applyUpstreamCredentials(ctx, info.ChannelType, info.ApiKey, info.ChannelSetting.Proxy); err != nil {
 		ctx["authError"] = err.Error()
