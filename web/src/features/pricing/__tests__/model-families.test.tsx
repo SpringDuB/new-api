@@ -129,7 +129,7 @@ describe('model series', () => {
     ['fh-magi2', 'Magi-2'],
     ['vm-magi2', 'Magi-2'],
     ['seedance_v2.0_fast', 'Seedance 2.0'],
-    ['g7zy-seedance-2-5-special', 'Seedance 2.5'],
+    ['seedance-2-5-special', 'Seedance 2.5'],
     ['magi-2-per-second', 'Magi-2'],
     ['mg-magi-20', undefined],
     ['jl-wan-3-0-1055-720p', 'Wan'],

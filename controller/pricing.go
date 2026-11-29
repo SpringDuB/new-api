@@ -318,6 +318,14 @@ func GetPricing(c *gin.Context) {
 	modelNames := make([]string, len(pricing))
 	for i, item := range pricing {
 		modelNames[i] = item.ModelName
+		// Reachability and administrator price overrides use the internal key.
+		// Change the public copy only, after selecting the effective variants.
+		for j, variant := range item.BillingPluginVariants {
+			if publicKey := constant.PublicTaskPluginKey(variant.PluginKey); publicKey != variant.PluginKey {
+				item.BillingPluginVariants = slices.Clone(item.BillingPluginVariants)
+				item.BillingPluginVariants[j].PluginKey = publicKey
+			}
+		}
 		catalog[i] = catalogPricingModel{Pricing: item, ImageSpecs: catalogImageSpecs(item), VideoSpecs: catalogVideoSpecs(item)}
 	}
 	// check groupRatio contains usableGroup

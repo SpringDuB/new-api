@@ -148,7 +148,7 @@ func writeTaskArtifacts(c *gin.Context, task *model.Task, dashboard bool) {
 	items := make([]taskArtifactResponse, 0, len(artifacts))
 	var deliveries map[string]service.TaskVideoDelivery
 	var images map[string]string
-	if !dashboard && service.TaskArtifactOSSRequired() {
+	if !dashboard && service.TaskUsesOSSDelivery(task) {
 		deliveries, err = resolveTaskVideoDelivery(c.Request.Context(), task)
 		if err != nil {
 			writeTaskMediaProxyError(c, err)
@@ -198,7 +198,7 @@ func writeTaskArtifacts(c *gin.Context, task *model.Task, dashboard bool) {
 		response["legacy_audio_clips"] = legacySunoAudioClips(task.Data)
 	}
 	if legacyVideoAvailable(task) {
-		if !dashboard && service.TaskArtifactOSSRequired() {
+		if !dashboard && service.TaskUsesOSSDelivery(task) {
 			response["legacy_content_url"] = deliveries["video"].URL
 		} else {
 			legacyContentURL, buildErr := service.BuildTaskArtifactContentURL(task.TaskID, "video")
@@ -479,7 +479,7 @@ func TaskArtifactContent(c *gin.Context) {
 			writeTaskArtifactError(c, http.StatusNotFound, "artifact_not_found", "Task or artifact not found")
 			return
 		}
-		if !service.TaskArtifactOSSRequired() {
+		if !service.TaskUsesOSSDelivery(task) {
 			descriptor := &relaychannel.TaskContentRequest{URL: task.GetResultURL(), Method: c.Request.Method, Credentialless: true}
 			if err := proxyTaskMedia(c, task, descriptor); err != nil {
 				writeTaskMediaProxyError(c, err)
@@ -535,7 +535,7 @@ func TaskArtifactContent(c *gin.Context) {
 		writeTaskArtifactError(c, http.StatusNotFound, "artifact_not_found", "Task or artifact not found")
 		return
 	}
-	if selected.Type == "video" && service.TaskArtifactOSSRequired() {
+	if selected.Type == "video" && service.TaskUsesOSSDelivery(task) {
 		delivery, err := taskVideoDelivery(c.Request.Context(), task, *selected, service.GetTaskArtifactStore())
 		if err != nil {
 			logger.LogTaskArtifactFailure(c.Request.Context(), task.TaskID, "delivery_proxy_fallback", 0)

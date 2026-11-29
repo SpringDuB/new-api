@@ -350,6 +350,12 @@ func TaskArtifactOSSRequired() bool {
 	return system_setting.LoadTaskArtifactStoreConfig().Mode == system_setting.TaskArtifactStoreModeOSS
 }
 
+// TaskUsesOSSDelivery also keeps private video routes on stored delivery when
+// the global mode changes. Archived objects can still be read with writes off.
+func TaskUsesOSSDelivery(task *model.Task) bool {
+	return task.Platform == constant.TaskPlatformVideoSpecials || TaskArtifactOSSRequired()
+}
+
 // GetTaskArtifactStore applies the current administrator storage configuration.
 func GetTaskArtifactStore() TaskArtifactStore {
 	config := system_setting.LoadTaskArtifactStoreConfig()

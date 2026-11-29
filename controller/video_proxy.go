@@ -85,7 +85,7 @@ func VideoProxy(c *gin.Context) {
 			fmt.Sprintf("Task is not completed yet, current status: %s", task.Status))
 		return
 	}
-	if !service.TaskArtifactOSSRequired() {
+	if !service.TaskUsesOSSDelivery(task) {
 		descriptor := &relaychannel.TaskContentRequest{URL: task.GetResultURL(), Method: c.Request.Method, Credentialless: true}
 		if taskHasPluginExecution(task) {
 			artifacts, projectionErr := projectTaskArtifacts(task)
@@ -171,6 +171,11 @@ func proxyTaskVideoArtifact(c *gin.Context, task *model.Task, artifact relaychan
 }
 
 func proxyTaskMedia(c *gin.Context, task *model.Task, descriptor *relaychannel.TaskContentRequest) error {
+	// This route delivers only archived video. Never pass a provider response
+	// body, redirect, or filename back to its clients on a storage failure.
+	if task.Platform == constant.TaskPlatformVideoSpecials {
+		return service.ErrTaskVideoDelivery
+	}
 	return consumeTaskMedia(c, task, descriptor, nil)
 }
 

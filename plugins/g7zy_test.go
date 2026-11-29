@@ -32,7 +32,7 @@ func TestG7ZYVideoSubmission(t *testing.T) {
 		price                    float64
 	}{
 		{"fh-magi2", 4, 30, 5, 3}, {"vm-magi2", 4, 12, 5, 1.5}, {"seedance_v2.0_fast", 4, 15, 15, 0.8},
-		{"g7zy-seedance-2-5-special", 4, 30, 30, 4.5},
+		{"seedance-2-5-special", 4, 30, 30, 4.5},
 	} {
 		t.Run(tc.model, func(t *testing.T) {
 			binding, ok := generation.LookupEndpoint(http.MethodPost, "/v1/videos", tc.model)
@@ -50,7 +50,7 @@ func TestG7ZYVideoSubmission(t *testing.T) {
 			assert.Equal(t, "Bearer fixture", req.Headers["Authorization"])
 			assert.Equal(t, "task_public_0", req.Headers["Idempotency-Key"])
 			wireModel := tc.model
-			if wireModel == "g7zy-seedance-2-5-special" {
+			if wireModel == "seedance-2-5-special" {
 				wireModel = "seedance_v2.5"
 			}
 			assert.Equal(t, map[string]any{"model": wireModel, "prompt": "a boat", "face_privacy": false, "max_cost": 0.5,
@@ -98,7 +98,7 @@ func TestG7ZYPooledRoutesAndReferenceLimits(t *testing.T) {
 	plugin, ok := gen.Get("g7zy")
 	require.True(t, ok)
 	assert.NotContains(t, plugin.Meta.Models, "seedance_v2.5_full")
-	const pool = "g7zy-seedance-2-5-special"
+	const pool = "seedance-2-5-special"
 	const base = "seedance_v2.5"
 	assert.NotContains(t, plugin.Meta.Models, base)
 	for _, tc := range []struct {
@@ -150,7 +150,7 @@ func TestG7ZYPooledRoutesAndReferenceLimits(t *testing.T) {
 func TestG7ZYMultipartThroughAdaptor(t *testing.T) {
 	plugin, found := jsplugin.DefaultRegistry.Generation().Get("g7zy")
 	require.True(t, found)
-	const model = "g7zy-seedance-2-5-special"
+	const model = "seedance-2-5-special"
 	var input bytes.Buffer
 	writer := multipart.NewWriter(&input)
 	fields := map[string][]string{"model": {model}, "prompt": {"harbor"}, "seconds": {"6"}, "face_privacy": {"false"}, "max_cost": {"3.75"}, "size": {"1280x720"}}
@@ -231,7 +231,7 @@ func TestG7ZYVideoLifecycle(t *testing.T) {
 		require.NoError(t, plugin.Engine.CallInto(t.Context(), &result, "parseTaskResult", ctx, body))
 		assert.Equal(t, tc.want, result["status"])
 		if tc.want == "FAILURE" {
-			assert.Equal(t, "input rejected", result["reason"])
+			assert.Equal(t, "Video generation "+tc.status, result["reason"])
 		}
 		var submitted struct {
 			TaskID    string

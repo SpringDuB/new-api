@@ -35,7 +35,7 @@ func buildDashboardTaskQueryResponse(c *gin.Context, task *model.Task) (*model.T
 	var err error
 	queryPath := ""
 	status := http.StatusOK
-	ossRequired := service.TaskArtifactOSSRequired()
+	ossRequired := service.TaskUsesOSSDelivery(task)
 	// Host /v1/videos retrieval hands native submissions back to their own
 	// matching query route. Preserve that choice in the console as well.
 	nativeVideo := false

@@ -3,9 +3,10 @@ package constant
 type TaskPlatform string
 
 const (
-	TaskPlatformSuno       TaskPlatform = "suno"
-	TaskPlatformMidjourney              = "mj"
-	TaskPlatformAsyncImage TaskPlatform = "async_image"
+	TaskPlatformSuno          TaskPlatform = "suno"
+	TaskPlatformMidjourney                 = "mj"
+	TaskPlatformAsyncImage    TaskPlatform = "async_image"
+	TaskPlatformVideoSpecials              = "g7zy"
 )
 
 const (
@@ -15,6 +16,14 @@ const (
 	TaskActionReferenceToVideo = "reference_to_video"
 	TaskActionRemix            = "remix"
 )
+
+// PublicTaskPluginKey keeps the channel binding private on customer-facing surfaces.
+func PublicTaskPluginKey(key string) string {
+	if key == TaskPlatformVideoSpecials {
+		return "video-specials"
+	}
+	return key
+}
 
 var legacyTaskActionAliases = map[string]string{
 	"generate":          TaskActionImageToVideo,

@@ -294,7 +294,7 @@ func PrepareTaskPluginRoute() gin.HandlerFunc {
 				if _, seen := rejectedPlugins[detail]; !seen {
 					failures = append(failures, detail)
 				}
-				rejectedPlugins[detail] = append(rejectedPlugins[detail], candidate.Plugin.Meta.Key)
+				rejectedPlugins[detail] = append(rejectedPlugins[detail], constant.PublicTaskPluginKey(candidate.Plugin.Meta.Key))
 				continue
 			}
 			accepted = append(accepted, candidate)
@@ -885,7 +885,7 @@ func PrepareTaskPluginEndpoint() gin.HandlerFunc {
 				if _, seen := rejectedPlugins[detail]; !seen {
 					failures = append(failures, detail)
 				}
-				rejectedPlugins[detail] = append(rejectedPlugins[detail], candidate.Plugin.Meta.Key)
+				rejectedPlugins[detail] = append(rejectedPlugins[detail], constant.PublicTaskPluginKey(candidate.Plugin.Meta.Key))
 				continue
 			}
 			accepted = append(accepted, candidate)

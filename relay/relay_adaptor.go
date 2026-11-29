@@ -179,10 +179,10 @@ func TaskPlatformUnavailableError(platform constant.TaskPlatform) (string, strin
 	}
 	for _, meta := range pluginruntime.DefaultRegistry.Snapshot().Factory {
 		if meta.Key == key {
-			return "task_plugin_disabled", fmt.Sprintf("task plugin %q is disabled on this gateway", key)
+			return "task_plugin_disabled", fmt.Sprintf("task plugin %q is disabled on this gateway", constant.PublicTaskPluginKey(key))
 		}
 	}
-	return "invalid_api_platform", fmt.Sprintf("invalid api platform: %s", platform)
+	return "invalid_api_platform", fmt.Sprintf("invalid api platform: %s", constant.PublicTaskPluginKey(string(platform)))
 }
 
 func GetTaskAdaptor(platform constant.TaskPlatform) channel.TaskAdaptor {

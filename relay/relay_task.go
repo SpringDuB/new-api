@@ -209,6 +209,9 @@ func RelayTaskSubmit(c *gin.Context, info *relaycommon.RelayInfo) (_ *TaskSubmit
 		platform = GetTaskPlatform(c)
 	}
 	platform, adaptor := getTaskAdaptorForRequest(c, platform)
+	if platform == constant.TaskPlatformVideoSpecials && !service.GetTaskArtifactStore().Enabled() {
+		return nil, service.TaskErrorWrapperLocal(errors.New(i18n.T(c, i18n.MsgRelayVideoDeliveryFailed)), "video_delivery_failed", http.StatusServiceUnavailable)
+	}
 	if adaptor == nil {
 		code, message := TaskPlatformUnavailableError(platform)
 		return nil, service.TaskErrorWrapperLocal(errors.New(message), code, http.StatusBadRequest)
@@ -515,7 +518,7 @@ func videoFetchByIDRespBodyBuilder(c *gin.Context) (respBody []byte, taskResp *d
 
 	isOpenAIVideoAPI := strings.HasPrefix(c.Request.URL.Path, "/v1/videos/")
 	isVideo := isOpenAIVideoAPI || strings.HasPrefix(c.Request.URL.Path, "/v1/video/generations/") || service.IsVideoTask(originTask.Action)
-	if isVideo && !service.TaskArtifactOSSRequired() {
+	if isVideo && !service.TaskUsesOSSDelivery(originTask) {
 		if originTask.Status != model.TaskStatusSuccess && originTask.Status != model.TaskStatusFailure {
 			tryRealtimeFetch(originTask, true)
 		}

@@ -360,7 +360,7 @@ func GetDashboardTaskResponse(c *gin.Context) {
 	}
 	snapshot := task.PrivateData.Response
 	submission := task.PrivateData.SubmissionResponse
-	if service.TaskArtifactOSSRequired() && (service.IsGeneratedMediaTask(task.Action) || task.Platform == "image") {
+	if service.TaskUsesOSSDelivery(task) && (service.IsGeneratedMediaTask(task.Action) || task.Platform == "image") {
 		// Historical captures can predate the current storage mode.
 		snapshot, submission = nil, nil
 	}

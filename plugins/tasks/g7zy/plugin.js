@@ -1,11 +1,11 @@
 // The video catalog returned by GET /v1/models for the integration key.
 // Per-video default prices use the same 1:1 CNY setup as the LecAPI catalog.
-const SPECIAL = "g7zy-seedance-2-5-special";
+const SPECIAL = "seedance-2-5-special";
 const MODELS = {
   "fh-magi2": { name: "Magi-2 · FH", price: 3, min: 4, max: 30, seconds: 5, resolution: "1080p", media: [9, 3, 3], videoSeconds: 30 },
   "vm-magi2": { name: "Magi-2 · VM", price: 1.5, min: 4, max: 12, seconds: 5, resolution: "1080p", media: [10, 3, 3], videoSeconds: 90 },
-  "seedance_v2.0_fast": { name: "Seedance 2.0 Fast · 见微", price: 0.8, min: 4, max: 15, seconds: 15, resolution: "720p", media: [9, 0, 0], videoSeconds: 0 },
-  [SPECIAL]: { name: "Seedance 2.5 · 见微特价", price: 4.5, audioOnly: true, min: 4, max: 30, seconds: 30, resolution: "720p", media: [30, 10, 10], videoSeconds: 30 },
+  "seedance_v2.0_fast": { name: "Seedance 2.0 Fast · 特价", price: 0.8, min: 4, max: 15, seconds: 15, resolution: "720p", media: [9, 0, 0], videoSeconds: 0 },
+  [SPECIAL]: { name: "Seedance 2.5 · 特价", price: 4.5, audioOnly: true, min: 4, max: 30, seconds: 30, resolution: "720p", media: [30, 10, 10], videoSeconds: 30 },
 };
 
 const RATIOS = ["auto", "1:1", "3:4", "4:3", "9:16", "16:9", "21:9"];
@@ -20,8 +20,8 @@ for (const [id, spec] of Object.entries(MODELS)) {
     { ...limits, minima: [1, 0, 1] },
     { ...limits, minima: [0, 1, 1] },
   ] : [{ ...limits, minima: [0, 0, 0] }];
-  const en = [spec.name.split(" · ")[0] + " video generation through Jianwei Lingju."];
-  const zh = ["通过见微灵矩生成 " + spec.name.split(" · ")[0] + " 视频。"];
+  const en = [spec.name.split(" · ")[0] + " video generation."];
+  const zh = ["生成 " + spec.name.split(" · ")[0] + " 视频。"];
   en.push("duration: " + spec.min + "–" + spec.max + " seconds, default " + spec.seconds);
   zh.push("duration：支持 " + spec.min + "–" + spec.max + " 秒，默认 " + spec.seconds + " 秒");
   en.push("resolution: options: " + spec.resolution + ", default " + spec.resolution, "aspect_ratio: options: " + RATIOS.join(" / ") + ", default auto");
@@ -48,12 +48,11 @@ for (const [id, spec] of Object.entries(MODELS)) {
 export const meta = {
   apiVersion: 1,
   key: "g7zy",
-  name: "见微灵矩",
-  icon: "text:见微",
-  version: "1.1.0",
+  name: "Video Specials",
+  icon: "text:Video",
+  version: "1.1.1",
   author: { name: "QuantumNous" },
-  description: { en: "Seedance and Magi video generation through Jianwei Lingju", zh: "通过见微灵矩生成 Seedance 和 Magi 视频" },
-  website: "https://transefr.api.g7zy.com/docs/videos",
+  description: { en: "Seedance and Magi video generation", zh: "生成 Seedance 和 Magi 视频" },
   baseUrl: "https://transefr.api.g7zy.com",
   models: Object.keys(MODELS),
   modelDefaults,
@@ -133,11 +132,11 @@ function vendorReferences(req, spec, uploads) {
 
 function vendorBody(ctx) {
   const model = ctx.upstreamModel || ctx.model;
-  if (!Object.hasOwn(MODELS, model)) throw new Error("unsupported G7ZY video model");
+  if (!Object.hasOwn(MODELS, model)) throw new Error("unsupported video model");
   const spec = MODELS[model];
   const req = ctx.requestBody;
   for (const field of Object.keys(req)) {
-    if (!FIELDS.has(field)) throw new Error("unsupported G7ZY video field: " + field);
+    if (!FIELDS.has(field)) throw new Error("unsupported video field: " + field);
   }
   if (typeof req.prompt !== "string" || !req.prompt.trim() || Array.from(req.prompt).length > 45000) throw new Error("prompt must contain 1 to 45000 characters");
   if (req.billing_mode !== undefined && req.billing_mode !== "per_video") throw new Error("this model requires per_video billing");
@@ -185,7 +184,7 @@ function videosURL(ctx) {
 }
 
 export function buildSubmitRequest(ctx) {
-  if (ctx.action === "remix" || ctx.originTaskId) throw new Error("G7ZY does not support video remix");
+  if (ctx.action === "remix" || ctx.originTaskId) throw new Error("This model does not support video remix");
   const body = vendorBody(ctx);
   if (!ctx.publicTaskId) throw new Error("missing public task id for idempotent submission");
   const headers = { Authorization: "Bearer " + ctx.apiKey, "Idempotency-Key": ctx.publicTaskId };
@@ -206,20 +205,20 @@ export function buildQueryRequest(ctx) {
 }
 
 export function parseTaskResult(ctx, body) {
-  if (!body || body.id !== ctx.taskId) return { status: "UNKNOWN", reason: "G7ZY response does not identify the requested task" };
+  if (!body || body.id !== ctx.taskId) return { status: "UNKNOWN", reason: "Video response does not identify the requested task" };
   switch (body.status) {
     case "queued": return { status: "QUEUED" };
     case "processing": return { status: "IN_PROGRESS" };
     case "completed": return { status: "SUCCESS", progress: "100%" };
     case "failed":
-    case "cancelled": return { status: "FAILURE", reason: body.error_message || body.error_code || "G7ZY task " + body.status };
-    default: return { status: "UNKNOWN", reason: "Unrecognized G7ZY task status" };
+    case "cancelled": return { status: "FAILURE", reason: "Video generation " + body.status };
+    default: return { status: "UNKNOWN", reason: "Unrecognized video task status" };
   }
 }
 
 export function parseSubmitResponse(ctx, response) {
   const body = response.body;
-  if (typeof body?.id !== "string" || !body.id.trim() || body.id === "." || body.id === "..") throw new Error("G7ZY did not return a valid task id");
+  if (typeof body?.id !== "string" || !body.id.trim() || body.id === "." || body.id === "..") throw new Error("Invalid video task id");
   const result = { taskId: body.id, taskData: body };
   const parsed = parseTaskResult({ taskId: body.id }, body);
   if (parsed.status === "SUCCESS" || parsed.status === "FAILURE") result.immediate = parsed;
@@ -252,7 +251,7 @@ export const protocols = {
       } else if (body?.kind === "multipart") {
         req = {};
         for (const [name, values] of Object.entries(body.fields || {})) {
-          if (!FIELDS.has(name)) throw new Error("unsupported G7ZY video field: " + name);
+          if (!FIELDS.has(name)) throw new Error("unsupported video field: " + name);
           if (values.length !== 1) throw new Error(name + " must be provided once");
           let value = values[0];
           if (name === "max_cost" && /^\d+(\.\d+)?$/.test(value)) value = Number(value);
@@ -273,7 +272,7 @@ export const protocols = {
         if (Number.isInteger(data[key])) result[key] = data[key];
       }
       if (task.status === "SUCCESS") result.content_url = "/v1/videos/" + encodeURIComponent(task.task_id) + "/content";
-      if (task.status === "FAILURE") result.error = { code: data.error_code || "video_generation_failed", message: task.fail_reason || data.error_message || "Video generation failed" };
+      if (task.status === "FAILURE") result.error = { code: "video_generation_failed", message: "Video generation failed" };
       return result;
     },
   },

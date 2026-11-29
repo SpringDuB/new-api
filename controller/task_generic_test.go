@@ -2149,3 +2149,81 @@ func TestSelfTaskMediaURLGuard(t *testing.T) {
 	assert.True(t, isTaskMediaFallbackLoop(remoteURL.String(), "task-1"))
 	assert.False(t, isTaskMediaFallbackLoop(remoteURL.String(), "task-2"))
 }
+
+func TestVideoSpecialsOnlyDeliverStoredResults(t *testing.T) {
+	require.NoError(t, i18n.Init())
+	task := setupGenericTaskTest(t)
+	allowPrivateTaskMediaTest(t)
+	previousCache := common.MemoryCacheEnabled
+	common.MemoryCacheEnabled = false
+	t.Cleanup(func() { common.MemoryCacheEnabled = previousCache })
+	var fetches atomic.Int32
+	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, "/v1/videos/private-id/content", r.URL.Path)
+		assert.Equal(t, "Bearer key", r.Header.Get("Authorization"))
+		fetches.Add(1)
+		w.Header().Set("Content-Type", "video/mp4")
+		_, _ = io.WriteString(w, "private-video-bytes")
+	}))
+	t.Cleanup(origin.Close)
+	require.NoError(t, model.DB.Model(&model.Channel{}).Where("id = ?", task.ChannelId).Updates(map[string]any{
+		"type": constant.ChannelTypeTaskPlugin, "base_url": origin.URL,
+	}).Error)
+	task.Platform, task.Action = constant.TaskPlatformVideoSpecials, constant.TaskActionTextToVideo
+	task.Properties.OriginModelName = "seedance-2-5-special"
+	task.PrivateData.Execution = &model.TaskExecutionSnapshot{RequestPath: "/v1/videos", TaskPlugin: &model.TaskPluginSnapshot{Key: string(task.Platform)}}
+	task.PrivateData.UpstreamTaskID = "private-id"
+	task.SetData(map[string]any{"id": "private-id", "model": "seedance_v2.5_full", "actual_cost": 0.45, "download_url": origin.URL + "/?signature=private"})
+	task.PrivateData.Response = &model.TaskResponseSnapshot{BodyKind: "json", Body: task.Data}
+	task.PrivateData.SubmissionResponse = task.PrivateData.Response
+	require.NoError(t, model.DB.Save(task).Error)
+
+	request := func(path string, handler gin.HandlerFunc) *httptest.ResponseRecorder {
+		t.Helper()
+		c, res := imageLogReadContext(path, task.TaskID, task.UserId, common.RoleCommonUser)
+		c.Params = gin.Params{{Key: "task_id", Value: task.TaskID}, {Key: "key", Value: task.TaskID}, {Key: "artifact_key", Value: "video"}}
+		handler(c)
+		wire := res.Body.String() + res.Header().Get("Location")
+		for _, marker := range []string{string(task.Platform), "private-id", "seedance_v2.5_full", "actual_cost", origin.URL, "signature=private", "private-video-bytes"} {
+			require.NotContains(t, wire, marker)
+		}
+		return res
+	}
+	query := func(c *gin.Context) { require.Nil(t, relay.RelayTaskFetch(c, relayconstant.RelayModeVideoFetchByID)) }
+	video := "/v1/videos/" + task.TaskID
+	legacy := "/v1/video/generations/" + task.TaskID
+	dashboard := "/api/task/" + task.TaskID + "/response"
+	content := "/v1/tasks/" + task.TaskID + "/artifacts/video/content"
+	t.Setenv("TASK_ARTIFACT_STORE_MODE", "upstream")
+	for _, status := range []model.TaskStatus{model.TaskStatusQueued, model.TaskStatusFailure, model.TaskStatusSuccess} {
+		task.Status = status
+		task.FailReason = "private-id"
+		require.NoError(t, model.DB.Save(task).Error)
+		for _, path := range []string{video, legacy} {
+			res := request(path, query)
+			require.Equal(t, http.StatusOK, res.Code)
+			assert.Contains(t, res.Body.String(), task.TaskID)
+			assert.Contains(t, res.Body.String(), task.Properties.OriginModelName)
+			if status == model.TaskStatusFailure {
+				assert.Contains(t, res.Body.String(), "video_generation_failed")
+			}
+		}
+		require.Equal(t, http.StatusOK, request(dashboard, GetDashboardTaskResponse).Code)
+	}
+	require.Equal(t, http.StatusBadGateway, request(video+"/content", VideoProxy).Code)
+	require.Equal(t, http.StatusBadGateway, request(content, TaskArtifactContent).Code)
+	require.Zero(t, fetches.Load())
+
+	ossURL := configureMediaDeliveryTestOSS(t, "video/mp4")
+	for _, path := range []string{video, legacy} {
+		res := request(path, query)
+		require.Equal(t, http.StatusOK, res.Code)
+		assert.Contains(t, res.Body.String(), ossURL)
+	}
+	require.Contains(t, request(dashboard, GetDashboardTaskResponse).Body.String(), ossURL)
+	for _, res := range []*httptest.ResponseRecorder{request(video+"/content", VideoProxy), request(content, TaskArtifactContent)} {
+		require.Equal(t, http.StatusTemporaryRedirect, res.Code)
+		assert.Contains(t, res.Header().Get("Location"), ossURL)
+	}
+	require.EqualValues(t, 1, fetches.Load(), "reuse the stored object on subsequent requests")
+}

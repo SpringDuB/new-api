@@ -820,7 +820,7 @@ func presentTaskSubmission(c *gin.Context, outcome *taskSubmissionOutcome) {
 	pinnedValue, _ := c.Get(pluginruntime.ContextKeyPinnedEndpoint)
 	pinned, _ := pinnedValue.(pluginruntime.PinnedEndpoint)
 	openAIVideoCreate := pinned.Protocol == "openai_video" && pinned.Operation.Name == "create"
-	if service.TaskArtifactOSSRequired() && (openAIVideoCreate || service.IsVideoTask(outcome.Task.Action)) {
+	if service.TaskUsesOSSDelivery(outcome.Task) && (openAIVideoCreate || service.IsVideoTask(outcome.Task.Action)) {
 		response, err := service.BuildPublicVideoTask(c.Request.Context(), outcome.Task)
 		if err != nil {
 			// Preserve the completed task receipt. Clients retrieve the media from
