@@ -227,13 +227,42 @@ export function listArtifacts(task) {
 
 export function buildContentRequest(ctx) {
   if (ctx.artifactKey !== "video") throw new Error("artifact_not_found");
-  // content_url remains valid during retention, unlike the short-lived download_url.
+
+  function downloadRequest(data) {
+    if (!data || data.id !== ctx.upstreamTaskId || typeof data.download_url !== "string") return null;
+    const url = data.download_url;
+    const query = /^https:\/\/[^/?#@\s\\]+(?:\/[^?#\s\\]*)?\?([^#\s\\]+)(?:#[^\s\\]*)?$/i.exec(url)?.[1];
+    if (!query) return null;
+    const date = /(?:^|&)X-Amz-Date=(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})Z(?:&|$)/.exec(query);
+    const lifetime = Number(/(?:^|&)X-Amz-Expires=(\d+)(?:&|$)/.exec(query)?.[1]);
+    if (!date || !Number.isSafeInteger(lifetime) || lifetime <= 0) return null;
+    const [, year, month, day, hour, minute, second] = date;
+    const signedAt = Date.parse(`${year}-${month}-${day}T${hour}:${minute}:${second}Z`) / 1000;
+    const now = utils.unixNow();
+    // Leave at least 30 seconds for the archive worker to start the signed GET.
+    if (signedAt <= now && signedAt + lifetime > now + 30) return { url, method: "GET", credentialless: true };
+    return null;
+  }
+
   const data = ctx.data;
+  const stored = downloadRequest(data);
+  if (stored) return stored;
+
+  const query = buildQueryRequest({ ...ctx, taskId: ctx.upstreamTaskId });
+  let response;
+  try {
+    response = utils.fetch(query);
+  } catch {
+    // A failed refresh can still fall back to the stored content URL or /content.
+  }
+  if (response?.status >= 200 && response.status < 300 && response.body?.status === "completed") {
+    const refreshed = downloadRequest(response.body);
+    if (refreshed) return refreshed;
+  }
   if (data?.id === ctx.upstreamTaskId && typeof data.content_url === "string" && /^https:\/\/[^\s]+$/i.test(data.content_url)) {
     return { url: data.content_url, method: ctx.clientRequest.method, credentialless: true };
   }
-  const query = buildQueryRequest({ ...ctx, taskId: ctx.upstreamTaskId });
-  return { ...query, url: query.url + "/content", method: "GET" };
+  return { ...query, url: query.url + "/content" };
 }
 
 export const protocols = {

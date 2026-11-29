@@ -2,13 +2,17 @@ package plugins
 
 import (
 	"bytes"
+	"context"
 	"io"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strings"
 	"testing"
+	"time"
 
+	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/pkg/billingexpr"
 	"github.com/QuantumNous/new-api/pkg/jsplugin"
@@ -244,16 +248,77 @@ func TestG7ZYVideoLifecycle(t *testing.T) {
 			assert.Equal(t, tc.want, submitted.Immediate["status"])
 		}
 	}
-	for _, data := range []map[string]any{{"id": "vid_123", "content_url": "https://download.example/video", "download_url": "https://cdn.example/short"}, {}} {
-		var content map[string]any
-		require.NoError(t, plugin.Engine.CallInto(t.Context(), &content, "buildContentRequest", map[string]any{
-			"baseUrl": ctx["baseUrl"], "apiKey": "fixture", "upstreamTaskId": "vid_123", "artifactKey": "video", "clientRequest": map[string]any{"method": "GET"}, "data": data,
-		}))
-		if len(data) > 0 {
-			assert.Equal(t, map[string]any{"url": "https://download.example/video", "method": "GET", "credentialless": true}, content)
-		} else {
-			assert.Equal(t, "https://vendor.example/v1/videos/vid_123/content", content["url"])
-			assert.Equal(t, map[string]any{"Authorization": "Bearer fixture"}, content["headers"])
-		}
+}
+
+func TestG7ZYVideoArchive(t *testing.T) {
+	source, err := Source("g7zy")
+	require.NoError(t, err)
+	engine, err := jsplugin.Compile(source, jsplugin.Options{Key: "g7zy", Now: func() time.Time {
+		return time.Date(2026, 11, 29, 14, 0, 0, 0, time.UTC)
+	}})
+	require.NoError(t, err)
+
+	const taskID = "vid_123"
+	const queryURL = "https://vendor.example/v1/videos/" + taskID
+	const contentURL = "https://dl.example/v/retained"
+	const storageURL = "https://r2.example/m/vid_storage_object.mp4?X-Amz-Credential=fixture%2Fscope&X-Amz-Date="
+	const signature = "&X-Amz-SignedHeaders=host&X-Amz-Signature=abc"
+	const cached = storageURL + "20261129T130000Z&X-Amz-Expires=7200" + signature
+	const expired = storageURL + "20261129T130000Z&X-Amz-Expires=600" + signature
+	const nearExpiry = storageURL + "20261129T130000Z&X-Amz-Expires=3630" + signature
+	const fresh = storageURL + "20261129T140000Z&X-Amz-Expires=900" + signature
+	snapshot := func(id, status, url string) map[string]any {
+		return map[string]any{"id": id, "status": status, "download_url": url, "content_url": contentURL}
+	}
+	refreshed := snapshot(taskID, "completed", fresh)
+	for _, tc := range []struct {
+		name        string
+		stored      map[string]any
+		response    map[string]any
+		httpStatus  int
+		wantURL     string
+		wantQueries int
+	}{
+		{"reuse signed URL", snapshot(taskID, "completed", cached), nil, 0, cached, 0},
+		{"refresh expired URL", snapshot(taskID, "completed", expired), refreshed, 200, fresh, 1},
+		{"refresh at 30 seconds remaining", snapshot(taskID, "completed", nearExpiry), refreshed, 200, fresh, 1},
+		{"refresh missing URL", nil, refreshed, 200, fresh, 1},
+		{"refresh wrong stored task", snapshot("other", "completed", cached), refreshed, 200, fresh, 1},
+		{"wrong refreshed task", snapshot(taskID, "completed", expired), snapshot("other", "completed", fresh), 200, contentURL, 1},
+		{"unfinished task", nil, snapshot(taskID, "processing", fresh), 200, queryURL + "/content", 1},
+		{"HTTP download URL", nil, snapshot(taskID, "completed", strings.Replace(fresh, "https://", "http://", 1)), 200, queryURL + "/content", 1},
+		{"expired refreshed URL", snapshot(taskID, "completed", expired), snapshot(taskID, "completed", expired), 200, contentURL, 1},
+		{"HTTP failure with wrong stored task", snapshot("other", "completed", cached), refreshed, 503, queryURL + "/content", 1},
+		{"fetch error with unsigned URL", snapshot(taskID, "completed", "https://r2.example/video"), nil, 0, contentURL, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			body, err := common.Marshal(tc.response)
+			require.NoError(t, err)
+			queries := 0
+			callCtx := jsplugin.WithFetcher(t.Context(), func(_ context.Context, req jsplugin.FetchRequest) (jsplugin.FetchResponse, error) {
+				queries++
+				assert.Equal(t, queryURL, req.URL)
+				assert.Equal(t, http.MethodGet, req.Method)
+				assert.Equal(t, "Bearer fixture", req.Headers["Authorization"])
+				if tc.httpStatus == 0 {
+					return jsplugin.FetchResponse{}, io.ErrUnexpectedEOF
+				}
+				return jsplugin.FetchResponse{Status: tc.httpStatus, Body: body}, nil
+			})
+			var content map[string]any
+			require.NoError(t, engine.CallInto(callCtx, &content, "buildContentRequest", map[string]any{
+				"baseUrl": "https://vendor.example/v1/", "apiKey": "fixture", "upstreamTaskId": taskID, "publicTaskId": "task_public",
+				"artifactKey": "video", "clientRequest": map[string]any{"method": "HEAD"}, "data": tc.stored,
+			}))
+			assert.Equal(t, tc.wantQueries, queries)
+			want := map[string]any{"url": tc.wantURL, "method": "GET", "credentialless": true}
+			switch tc.wantURL {
+			case contentURL:
+				want["method"] = "HEAD"
+			case queryURL + "/content":
+				want = map[string]any{"url": tc.wantURL, "method": "GET", "headers": map[string]any{"Authorization": "Bearer fixture"}}
+			}
+			assert.Equal(t, want, content)
+		})
 	}
 }
