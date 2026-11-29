@@ -11,12 +11,13 @@ import (
 )
 
 type canvasMediaParameter struct {
-	Values   []string `json:"values,omitempty"`
-	Default  string   `json:"default,omitempty"`
-	Required bool     `json:"required,omitempty"`
-	Min      int      `json:"min,omitempty"`
-	Max      int      `json:"max,omitempty"`
-	Inline   bool     `json:"inline,omitempty"`
+	RequiresVisual bool     `json:"requires_visual,omitempty"`
+	Values         []string `json:"values,omitempty"`
+	Default        string   `json:"default,omitempty"`
+	Required       bool     `json:"required,omitempty"`
+	Min            int      `json:"min,omitempty"`
+	Max            int      `json:"max,omitempty"`
+	Inline         bool     `json:"inline,omitempty"`
 }
 
 var (

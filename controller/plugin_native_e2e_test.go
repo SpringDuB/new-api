@@ -122,6 +122,14 @@ func TestKlingNativeRouteSubmitPollSettleAndQuery(t *testing.T) {
 		Quota:    1_000_000,
 	}).Error)
 
+	workerCtx, stopWorker := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		service.RunVideoArchiveWorker(workerCtx)
+	}()
+	defer func() { stopWorker(); <-done }()
+
 	var submitCalls atomic.Int32
 	var queryCalls atomic.Int32
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

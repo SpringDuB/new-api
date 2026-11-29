@@ -110,13 +110,7 @@ func IsGeneratedMediaTask(action string) bool {
 }
 
 func IsVideoTask(action string) bool {
-	switch constant.NormalizeTaskAction(action) {
-	case constant.TaskActionImageToVideo, constant.TaskActionTextToVideo, constant.TaskActionFirstTailToVideo,
-		constant.TaskActionReferenceToVideo, constant.TaskActionRemix, "video_generation":
-		return true
-	default:
-		return false
-	}
+	return slices.Contains(constant.VideoTaskActions, action)
 }
 
 type PublicVideoTask struct {
@@ -190,7 +184,23 @@ func BuildPublicImageTask(ctx context.Context, task *model.Task) (PublicImageTas
 	return response, nil
 }
 
-var taskArtifactArchiveSlots = make(chan struct{}, 2)
+// Read the process-wide limit on first use, after startup loads .env.
+var taskArtifactTransferSlots = sync.OnceValue(func() chan struct{} {
+	const defaultConcurrency = 64
+	limit := common.GetEnvOrDefault("TASK_ARTIFACT_TRANSFER_CONCURRENCY", defaultConcurrency)
+	if limit < 1 {
+		limit = defaultConcurrency
+	}
+	return make(chan struct{}, limit)
+})
+
+func TaskArtifactTransferConcurrency() int {
+	return cap(taskArtifactTransferSlots())
+}
+
+var videoArchiveWake = make(chan struct{}, 1)
+
+// Transient image jobs can hold unpersisted inline bytes. Bound their memory separately.
 var taskArtifactArchiveQueue = make(chan struct{}, 8)
 var taskArtifactArchiveJobs sync.Map
 
@@ -207,9 +217,10 @@ func TaskArtifactTransferTimeout() time.Duration {
 // AcquireTaskArtifactTransfer bounds media downloads and spooling for both
 // request-driven delivery and background archival.
 func AcquireTaskArtifactTransfer(ctx context.Context) (func(), error) {
+	slots := taskArtifactTransferSlots()
 	select {
-	case taskArtifactArchiveSlots <- struct{}{}:
-		return func() { <-taskArtifactArchiveSlots }, nil
+	case slots <- struct{}{}:
+		return func() { <-slots }, nil
 	case <-ctx.Done():
 		return nil, ctx.Err()
 	}
@@ -221,6 +232,19 @@ func ScheduleTaskArtifactArchive(task *model.Task) {
 	}
 	store := GetTaskArtifactStore()
 	if !store.Enabled() {
+		return
+	}
+	if IsVideoTask(task.Action) && !task.PrivateData.ResultDiscarded {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		_, err := model.UpdateTaskArtifactArchive(ctx, task, model.TaskArtifactArchive{Status: model.TaskArchivePending, UpdatedAt: time.Now().Unix()})
+		if err != nil {
+			logger.LogTaskArtifactFailure(ctx, task.TaskID, "archive_state", 0)
+		}
+		select {
+		case videoArchiveWake <- struct{}{}:
+		default:
+		}
 		return
 	}
 	if _, loaded := taskArtifactArchiveJobs.LoadOrStore(task.ID, struct{}{}); loaded {
@@ -288,6 +312,84 @@ func ScheduleTaskArtifactArchive(task *model.Task) {
 	})
 }
 
+// RunVideoArchiveWorker dispatches durable jobs from one scanner per instance.
+// Reserve local capacity before claiming a row so queued tasks keep their full lease.
+func RunVideoArchiveWorker(ctx context.Context) {
+	running := make(chan struct{}, TaskArtifactTransferConcurrency())
+	var transfers sync.WaitGroup
+	defer transfers.Wait()
+	ticker := time.NewTicker(15 * time.Second)
+	defer ticker.Stop()
+	for ctx.Err() == nil {
+		store := GetTaskArtifactStore()
+		if store.Enabled() && ArchiveTaskArtifacts != nil {
+			timeout := TaskArtifactTransferTimeout()
+			lease := timeout + time.Minute
+			ids, err := model.DueVideoArchiveIDs(ctx, time.Now(), lease)
+			if err != nil {
+				logger.LogTaskArtifactFailure(ctx, "", "archive_scan", 0)
+			}
+			processed := false
+			for _, id := range ids {
+				select {
+				case running <- struct{}{}:
+				case <-ctx.Done():
+					return
+				}
+				task, err := model.ClaimVideoArchive(ctx, id, time.Now(), lease)
+				if err != nil {
+					<-running
+					logger.LogTaskArtifactFailure(ctx, "", "archive_claim", 0)
+					break
+				}
+				if task == nil {
+					<-running
+					continue
+				}
+				processed = true
+				transfers.Go(func() {
+					defer func() { <-running }()
+					archiveClaimedVideo(ctx, task, store, timeout)
+				})
+			}
+			if processed {
+				continue
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-videoArchiveWake:
+		case <-ticker.C:
+		}
+	}
+}
+
+func archiveClaimedVideo(ctx context.Context, task *model.Task, store TaskArtifactStore, timeout time.Duration) {
+	transfer, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	ownership := *task.PrivateData.ArtifactArchive
+	success := false
+	defer func() {
+		if recover() != nil {
+			logger.LogTaskArtifactFailure(ctx, task.TaskID, "archive_worker", 0)
+		}
+		archive := *task.PrivateData.ArtifactArchive
+		archive.Attempt, archive.UpdatedAt = ownership.Attempt, time.Now().Unix()
+		archive.Status, archive.RetryAt = model.TaskArchiveCompleted, 0
+		if !success {
+			archive.Status = model.TaskArchiveFailed
+			archive.RetryAt = archive.UpdatedAt + int64(15<<min(archive.Attempt-1, 6))
+		}
+		writeCtx, stop := context.WithTimeout(context.Background(), 10*time.Second)
+		defer stop()
+		if _, err := model.UpdateTaskArtifactArchive(writeCtx, task, archive); err != nil {
+			logger.LogTaskArtifactFailure(writeCtx, task.TaskID, "archive_state", 0)
+		}
+	}()
+	success = ArchiveTaskArtifacts(transfer, task, store) == nil
+}
+
 // GetTaskArtifactReadStore uses current credentials with the immutable storage
 // identity recorded during archival. Disabling new writes leaves reads intact.
 func GetTaskArtifactReadStore(task *model.Task, artifactKey string) (TaskArtifactStore, error) {
@@ -329,6 +431,9 @@ func TaskArtifactArchiveStatus(task *model.Task) string {
 	archive := task.PrivateData.ArtifactArchive
 	if archive == nil {
 		return ""
+	}
+	if IsVideoTask(task.Action) && !task.PrivateData.ResultDiscarded && archive.Status == model.TaskArchivePending {
+		return model.TaskArchivePending
 	}
 	staleAfter := int64((TaskArtifactTransferTimeout() + time.Minute) / time.Second)
 	if (archive.Status == model.TaskArchivePending || archive.Status == model.TaskArchiveRunning) && time.Now().Unix()-archive.UpdatedAt > staleAfter {

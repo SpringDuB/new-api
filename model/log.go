@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/types"
 
@@ -111,10 +112,51 @@ func assignDisplayLogIds(logs []*Log, startIdx int) {
 	}
 }
 
+const PublicVideoErrorLogMessage = "Media generation failed"
+
+func formatUserLog(log *Log) {
+	log.ChannelName = ""
+	if log.Type == LogTypeError || log.Type == LogTypeConsume || log.Type == LogTypeRefund {
+		var metadata struct {
+			Admin struct {
+				PrivateVideo bool `json:"private_video_error"`
+				Plugin       struct {
+					Key string `json:"key"`
+				} `json:"task_plugin"`
+			} `json:"admin_info"`
+		}
+		if common.UnmarshalJsonStr(log.Other, &metadata) == nil && (metadata.Admin.PrivateVideo || metadata.Admin.Plugin.Key == constant.TaskPlatformVideoSpecials) {
+			log.ChannelId, log.UpstreamRequestId = 0, ""
+			if log.Type == LogTypeError {
+				log.Content, log.Other = PublicVideoErrorLogMessage, "{}"
+				return
+			}
+			// For private video billing receipts expose only the customer's sale and usage facts.
+			// Historical refund reasons and mapped model names may contain provider diagnostics.
+			var values map[string]common.RawMessage
+			_ = common.UnmarshalJsonStr(log.Other, &values)
+			receipt := make(map[string]common.RawMessage)
+			for _, key := range []string{
+				"is_task", "task_id", "task_sync", "pre_consumed_quota", "actual_quota",
+				"model_price", "model_ratio", "group_ratio", "user_group_ratio",
+				"billing_mode", "expr_b64", "matched_tier", "usage_facts",
+			} {
+				if v, ok := values[key]; ok {
+					receipt[key] = v
+				}
+			}
+			log.Content = ""
+			encoded, _ := common.Marshal(receipt)
+			log.Other = string(encoded)
+			return
+		}
+	}
+	log.Other = formatLogOtherJSON(log.Other, logOtherVisibilityUser)
+}
+
 func formatUserLogs(logs []*Log, startIdx int) {
 	for i := range logs {
-		logs[i].ChannelName = ""
-		logs[i].Other = formatLogOtherJSON(logs[i].Other, logOtherVisibilityUser)
+		formatUserLog(logs[i])
 	}
 	assignDisplayLogIds(logs, startIdx)
 }
@@ -653,8 +695,7 @@ func StreamUserLogs(ctx context.Context, userId int, filter LogFilter, fn func(*
 	return streamLogs(tx, "logs.id desc", func(log *Log) error {
 		count++
 		log.Id = count
-		log.ChannelName = ""
-		log.Other = formatLogOtherJSON(log.Other, logOtherVisibilityUser)
+		formatUserLog(log)
 		return fn(log)
 	})
 }

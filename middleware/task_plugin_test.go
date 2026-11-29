@@ -544,6 +544,28 @@ func TestBuildTaskPluginRouteRequestRejectsUnsafeBodies(t *testing.T) {
 		require.ErrorContains(t, err, "request body exceeds 1 MB")
 	})
 
+	t.Run("file limit is configurable", func(t *testing.T) {
+		var body bytes.Buffer
+		writer := multipart.NewWriter(&body)
+		for i := range 50 {
+			_, err := writer.CreateFormFile("files[]", fmt.Sprintf("%d.png", i))
+			require.NoError(t, err)
+		}
+		require.NoError(t, writer.Close())
+		for _, limit := range []string{"", "49"} {
+			t.Setenv("TASK_PLUGIN_MAX_FILES", limit)
+			c, _ := gin.CreateTestContext(httptest.NewRecorder())
+			c.Request = httptest.NewRequest(http.MethodPost, "/body", bytes.NewReader(body.Bytes()))
+			c.Request.Header.Set("Content-Type", writer.FormDataContentType())
+			_, err := buildTaskPluginRouteRequest(c)
+			if limit == "" {
+				require.NoError(t, err)
+			} else {
+				require.ErrorContains(t, err, "exceeds 49 files")
+			}
+		}
+	})
+	t.Setenv("TASK_PLUGIN_MAX_FILES", "")
 	multipartCases := []struct {
 		name      string
 		build     func(*testing.T, *multipart.Writer)
@@ -555,11 +577,11 @@ func TestBuildTaskPluginRouteRequestRejectsUnsafeBodies(t *testing.T) {
 			}
 		}, errorText: "exceeds 256 parts"},
 		{name: "too many files", build: func(t *testing.T, writer *multipart.Writer) {
-			for i := 0; i <= maxTaskPluginFiles; i++ {
+			for i := 0; i <= defaultTaskPluginFiles; i++ {
 				_, err := writer.CreateFormFile("file", fmt.Sprintf("%d.bin", i))
 				require.NoError(t, err)
 			}
-		}, errorText: "exceeds 32 files"},
+		}, errorText: "exceeds 50 files"},
 		{name: "invalid UTF-8 field", build: func(t *testing.T, writer *multipart.Writer) {
 			part, err := writer.CreateFormField("field")
 			require.NoError(t, err)

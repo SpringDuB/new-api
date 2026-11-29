@@ -164,10 +164,8 @@ func recordTaskVideoDelivery(ctx context.Context, task *model.Task, artifact rel
 	if task.PrivateData.ArtifactArchive == nil && slices.ContainsFunc(artifacts, func(item relaychannel.TaskArtifact) bool { return item.Type == "image" }) {
 		service.ScheduleTaskArtifactArchive(task)
 	}
-	archive := model.TaskArtifactArchive{Status: model.TaskArchiveFailed, UpdatedAt: time.Now().Unix()}
-	if task.PrivateData.ArtifactArchive != nil {
-		archive.Status = task.PrivateData.ArtifactArchive.Status
-	}
+	// A delivery records an object. Only the worker that claimed the job owns its lease.
+	archive := model.TaskArtifactArchive{UpdatedAt: time.Now().Unix()}
 	for _, expected := range artifacts {
 		if expected.Key != artifact.Key {
 			archive.Artifacts = append(archive.Artifacts, taskArchivedArtifact(expected, nil))

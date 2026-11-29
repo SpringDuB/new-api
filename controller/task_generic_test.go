@@ -916,8 +916,16 @@ export const protocols={openai_video:{decodeRequest(){return {}},render(ctx,task
 		name   string
 		active int
 		shared bool
-	}{{"coalesces-background-and-request-downloads", 1, true}, {"bounds-background-and-request-downloads", 2, false}} {
+	}{{"coalesces-background-and-request-downloads", 1, true}, {"bounds-background-and-request-downloads", min(2, service.TaskArtifactTransferConcurrency()), false}} {
 		t.Run(tc.name, func(t *testing.T) {
+			// Other clients already occupy the remaining shared transfer slots.
+			if !tc.shared {
+				for range service.TaskArtifactTransferConcurrency() - tc.active {
+					free, err := service.AcquireTaskArtifactTransfer(t.Context())
+					require.NoError(t, err)
+					defer free()
+				}
+			}
 			release := make(chan struct{})
 			var unblock sync.Once
 			defer unblock.Do(func() { close(release) })
@@ -965,6 +973,100 @@ export const protocols={openai_video:{decodeRequest(){return {}},render(ctx,task
 			}
 			assert.EqualValues(t, tc.active, puts.Load()-beforeUploads)
 		})
+	}
+}
+
+func TestVideoArchiveBacklogAndRecovery(t *testing.T) {
+	base := setupGenericTaskTest(t)
+	configureMediaDeliveryTestOSS(t, "video/mp4")
+	base.Action = constant.TaskActionTextToVideo
+	base.Platform = constant.TaskPlatformVideoSpecials
+	now := time.Now()
+	base.FinishTime = now.Unix()
+	base.PrivateData.ArtifactArchive = nil
+	var ids []int64
+	for i := range 80 {
+		task := *base
+		task.ID, task.TaskID = 0, fmt.Sprintf("video-%d", i)
+		require.NoError(t, model.DB.Create(&task).Error)
+		if i != 0 { // first simulates a process lost between durable completion and enqueue
+			service.ScheduleTaskArtifactArchive(&task)
+			require.NotNil(t, task.PrivateData.ArtifactArchive)
+			assert.Equal(t, model.TaskArchivePending, task.PrivateData.ArtifactArchive.Status)
+		}
+		ids = append(ids, task.ID)
+	}
+	first, err := model.ClaimVideoArchive(t.Context(), ids[0], now.Add(-2*time.Minute), time.Minute)
+	require.NoError(t, err)
+	require.NotNil(t, first)
+	active, err := model.ClaimVideoArchive(t.Context(), ids[0], now.Add(-90*time.Second), time.Minute)
+	require.NoError(t, err)
+	require.Nil(t, active)
+	second, err := model.ClaimVideoArchive(t.Context(), ids[0], now, time.Minute)
+	require.NoError(t, err)
+	require.NotNil(t, second)
+	failure := *first.PrivateData.ArtifactArchive
+	failure.Status = model.TaskArchiveFailed
+	updated, err := model.UpdateTaskArtifactArchive(t.Context(), first, failure)
+	require.NoError(t, err)
+	require.False(t, updated, "expired worker cannot overwrite a reclaimed video")
+
+	failure = *second.PrivateData.ArtifactArchive
+	failure.Status, failure.RetryAt = model.TaskArchiveFailed, now.Add(time.Minute).Unix()
+	updated, err = model.UpdateTaskArtifactArchive(t.Context(), second, failure)
+	require.NoError(t, err)
+	require.True(t, updated)
+	batch, err := model.DueVideoArchiveIDs(t.Context(), now, time.Minute)
+	require.NoError(t, err)
+	assert.NotContains(t, batch, ids[0])
+	failure.RetryAt = now.Add(-time.Second).Unix()
+	_, err = model.UpdateTaskArtifactArchive(t.Context(), second, failure)
+	require.NoError(t, err)
+	prev := service.ArchiveTaskArtifacts
+	defer func() { service.ArchiveTaskArtifacts = prev }()
+	var calls sync.Map
+	started := make(chan struct{}, len(ids))
+	unblock := make(chan struct{})
+	service.ArchiveTaskArtifacts = func(ctx context.Context, task *model.Task, store service.TaskArtifactStore) error {
+		free, err := service.AcquireTaskArtifactTransfer(ctx)
+		if err != nil {
+			return err
+		}
+		defer free()
+		_, duplicate := calls.LoadOrStore(task.ID, true)
+		assert.False(t, duplicate)
+		started <- struct{}{}
+		select {
+		case <-unblock:
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	ctx, stop := context.WithCancel(t.Context())
+	var workers sync.WaitGroup
+	defer func() { stop(); workers.Wait() }()
+	workers.Go(func() { service.RunVideoArchiveWorker(ctx) })
+	limit := service.TaskArtifactTransferConcurrency()
+	deadline, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	for range min(limit, len(ids)) {
+		select {
+		case <-started:
+		case <-deadline.Done():
+			t.Fatal("archive dispatcher did not fill the available transfer slots")
+		}
+	}
+	waiting, err := model.DueVideoArchiveIDs(ctx, time.Now(), time.Minute)
+	require.NoError(t, err)
+	assert.Len(t, waiting, min(16, max(0, len(ids)-limit)), "excess jobs remain available in the database")
+	t.Logf("%d simultaneous transfers with %d jobs", min(limit, len(ids)), len(ids))
+	close(unblock)
+	for _, id := range ids {
+		task := awaitTaskArtifactArchive(t, id, model.TaskArchiveCompleted)
+		assert.Equal(t, model.TaskStatus(model.TaskStatusSuccess), task.Status)
+		_, archived := calls.Load(id)
+		assert.True(t, archived)
 	}
 }
 
@@ -2215,6 +2317,8 @@ func TestVideoSpecialsOnlyDeliverStoredResults(t *testing.T) {
 	require.Zero(t, fetches.Load())
 
 	ossURL := configureMediaDeliveryTestOSS(t, "video/mp4")
+	service.ScheduleTaskArtifactArchive(task)
+	require.Equal(t, model.TaskArchivePending, task.PrivateData.ArtifactArchive.Status)
 	for _, path := range []string{video, legacy} {
 		res := request(path, query)
 		require.Equal(t, http.StatusOK, res.Code)
@@ -2226,4 +2330,9 @@ func TestVideoSpecialsOnlyDeliverStoredResults(t *testing.T) {
 		assert.Contains(t, res.Header().Get("Location"), ossURL)
 	}
 	require.EqualValues(t, 1, fetches.Load(), "reuse the stored object on subsequent requests")
+	var archived model.Task
+	require.NoError(t, model.DB.First(&archived, task.ID).Error)
+	require.Equal(t, model.TaskArchiveCompleted, archived.PrivateData.ArtifactArchive.Status)
+	require.Len(t, archived.PrivateData.ArtifactArchive.Artifacts, 1)
+	assert.Equal(t, "oss", archived.PrivateData.ArtifactArchive.Artifacts[0].Backend)
 }

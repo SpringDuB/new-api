@@ -869,3 +869,101 @@ func TestExecuteTaskSubmissionRefundsWhenFinalReserveFails(t *testing.T) {
 	assert.Equal(t, 1, billing.refunds)
 	assert.False(t, c.Writer.Written())
 }
+
+func TestVideoSpecialsUpstreamErrorPrivacy(t *testing.T) {
+	db, dialect := openTaskDialectDatabase(t, &model.User{}, &model.Log{}, &model.Task{})
+	oldDB, oldLogDB, enabled, redis := model.DB, model.LOG_DB, constant.ErrorLogEnabled, common.RedisEnabled
+	oldMain, oldLog := common.MainDatabaseType(), common.LogDatabaseType()
+	defer func() {
+		model.DB, model.LOG_DB, constant.ErrorLogEnabled, common.RedisEnabled = oldDB, oldLogDB, enabled, redis
+		common.SetDatabaseTypes(oldMain, oldLog)
+	}()
+	model.DB, model.LOG_DB, constant.ErrorLogEnabled, common.RedisEnabled = db, db, true, false
+	common.SetDatabaseTypes(dialect, dialect)
+	configureMediaDeliveryTestOSS(t, "video/mp4")
+	service.InitHttpClient()
+	const publicModel = "seedance_v2.0_fast"
+	const rejection = `{"error":"route=route-canary purchase_cost=19.27"}`
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, "/v1/videos", r.URL.Path)
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = io.WriteString(w, rejection)
+	}))
+	defer server.Close()
+	user := model.User{Username: "video-log-owner", Quota: 5_000_000}
+	require.NoError(t, db.Create(&user).Error)
+	rec := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(rec)
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/videos", strings.NewReader(`{"model":"seedance_v2.0_fast","prompt":"test"}`))
+	c.Request.Header.Set("Content-Type", "application/json")
+	pin := pluginruntime.DefaultRegistry.Generation()
+	plugin, ok := pin.Get(constant.TaskPlatformVideoSpecials)
+	require.True(t, ok)
+	c.Set(pluginruntime.ContextKeyPinnedPlugin, pluginruntime.PinnedPlugin{Generation: pin, Plugin: plugin})
+	c.Set("id", user.Id)
+	c.Set("task_action", constant.TaskActionTextToVideo)
+	c.Set("original_model", publicModel)
+	c.Set("task_request", map[string]any{"model": publicModel, "prompt": "test"})
+	c.Set(common.RequestIdKey, "gateway-test-request")
+	common.SetContextKey(c, constant.ContextKeyChannelBaseUrl, server.URL)
+	common.SetContextKey(c, constant.ContextKeyChannelId, 31)
+	common.SetContextKey(c, constant.ContextKeyChannelType, constant.ChannelTypeTaskPlugin)
+	info := taskSubmissionRelayInfo(&nativeRouteBilling{userID: user.Id})
+	info.UserId, info.UserGroup, info.OriginModelName = user.Id, "default", publicModel
+	info.LockedChannel = &model.Channel{Id: 31, Type: constant.ChannelTypeTaskPlugin, Name: "route-canary"}
+	_, taskErr := executeTaskSubmission(c, info)
+	require.NotNil(t, taskErr)
+	require.Equal(t, http.StatusBadRequest, taskErr.StatusCode, taskErr.Message)
+	respondTaskSubmissionError(c, taskErr)
+	assert.Equal(t, http.StatusBadRequest, rec.Code)
+	assert.Contains(t, rec.Body.String(), "Media generation failed")
+	var stored model.Log
+	require.NoError(t, db.Where("type = ?", model.LogTypeError).First(&stored).Error)
+	assert.Equal(t, model.PublicVideoErrorLogMessage, stored.Content)
+	assert.Contains(t, stored.Other, "19.27")
+	assert.Contains(t, stored.Other, "route-canary")
+	// Simulate a row from before upstream errors were separated by audience.
+	legacy := stored
+	legacy.Id, legacy.Content, legacy.UpstreamRequestId = 0, rejection, "upstream-id-canary"
+	legacy.Other = common.MapToJsonStr(map[string]any{"admin_info": map[string]any{"task_plugin": map[string]any{"key": constant.TaskPlatformVideoSpecials}}, "response_model": "route-canary"})
+	require.NoError(t, db.Create(&legacy).Error)
+	for _, kind := range []int{model.LogTypeConsume, model.LogTypeRefund} {
+		row := legacy
+		row.Id, row.Type, row.Quota = 0, kind, 405
+		row.Other = common.MapToJsonStr(map[string]any{
+			"admin_info":          map[string]any{"task_plugin": map[string]any{"key": constant.TaskPlatformVideoSpecials}},
+			"upstream_model_name": "route-canary", "reason": rejection, "task_id": "task_public_receipt",
+			"usage_facts": map[string]any{"requests": 1}, "actual_quota": 405, "pre_consumed_quota": 450,
+		})
+		require.NoError(t, db.Create(&row).Error)
+	}
+	// Match the production table qualifier while retaining isolated fixture tables.
+	model.LOG_DB = db.Table(db.NamingStrategy.TableName("logs") + " AS logs")
+	self := httptest.NewRecorder()
+	view, _ := gin.CreateTestContext(self)
+	view.Request = httptest.NewRequest(http.MethodGet, "/api/log/self", nil)
+	view.Set("id", user.Id)
+	view.Set("role", common.RoleCommonUser)
+	GetUserLogs(view)
+	assert.Equal(t, http.StatusOK, self.Code)
+	assert.Equal(t, 2, strings.Count(self.Body.String(), model.PublicVideoErrorLogMessage), self.Body.String())
+	var exported strings.Builder
+	require.NoError(t, model.StreamUserLogs(t.Context(), user.Id, model.LogFilter{}, func(row *model.Log) error {
+		b, err := common.Marshal(row)
+		exported.Write(b)
+		return err
+	}))
+	for _, wire := range []string{rec.Body.String(), self.Body.String(), exported.String()} {
+		for _, marker := range []string{"19.27", "purchase_cost", "route-canary", "upstream-id-canary", constant.TaskPlatformVideoSpecials, `"channel":31`} {
+			assert.NotContains(t, wire, marker)
+		}
+	}
+	for _, wire := range []string{self.Body.String(), exported.String()} {
+		assert.Equal(t, 2, strings.Count(wire, "task_public_receipt"))
+		assert.Equal(t, 2, strings.Count(wire, `"quota":405`))
+		assert.Equal(t, 2, strings.Count(wire, "usage_facts"))
+		assert.Equal(t, 2, strings.Count(wire, "pre_consumed_quota"))
+		assert.Equal(t, 2, strings.Count(wire, "actual_quota"))
+	}
+}

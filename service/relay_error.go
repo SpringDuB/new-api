@@ -87,13 +87,25 @@ func ProcessChannelError(c *gin.Context, channelError types.ChannelError, err *t
 		other.SetPublic("error_code", err.GetErrorCode())
 		other.SetPublic("status_code", err.StatusCode)
 		AppendRelayLogAdminInfo(c, relayInfo, other)
-		AppendResponseModelLogInfo(relayInfo, other)
-		AppendTaskPluginContextAuditInfo(c, other)
+		message := err.MaskSensitiveErrorWithStatusCode(upstreamURLs...)
+		execution := TaskExecutionSnapshotFromContext(c)
+		privateVideo := c.GetString("platform") == constant.TaskPlatformVideoSpecials
+		if execution != nil && execution.TaskPlugin != nil {
+			AppendTaskPluginAuditInfo(other, execution.TaskPlugin)
+			privateVideo = privateVideo || execution.TaskPlugin.Key == constant.TaskPlatformVideoSpecials
+		}
+		if privateVideo {
+			other.SetAdmin("upstream_error", message)
+			other.SetAdmin("private_video_error", true)
+			message = model.PublicVideoErrorLogMessage
+		} else {
+			AppendResponseModelLogInfo(relayInfo, other)
+		}
 		startTime := common.GetContextKeyTime(c, constant.ContextKeyRequestStartTime)
 		if startTime.IsZero() {
 			startTime = time.Now()
 		}
 		useTimeSeconds := int(time.Since(startTime).Seconds())
-		model.RecordErrorLog(c, userId, channelError.ChannelId, modelName, tokenName, err.MaskSensitiveErrorWithStatusCode(upstreamURLs...), tokenId, useTimeSeconds, common.GetContextKeyBool(c, constant.ContextKeyIsStream), userGroup, other)
+		model.RecordErrorLog(c, userId, channelError.ChannelId, modelName, tokenName, message, tokenId, useTimeSeconds, common.GetContextKeyBool(c, constant.ContextKeyIsStream), userGroup, other)
 	}
 }

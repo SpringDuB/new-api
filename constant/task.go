@@ -33,6 +33,10 @@ var legacyTaskActionAliases = map[string]string{
 	"remixGenerate":     TaskActionRemix,
 }
 
+// VideoTaskActions includes historical action names for persisted task queries.
+var VideoTaskActions = []string{TaskActionImageToVideo, TaskActionTextToVideo, TaskActionFirstTailToVideo,
+	TaskActionReferenceToVideo, TaskActionRemix, "video_generation", "generate", "textGenerate", "firstTailGenerate", "referenceGenerate", "remixGenerate"}
+
 // TaskPluginEnabled is the master switch for the whole task-plugin system.
 // When disabled, factory and override plugins both stop serving.
 var TaskPluginEnabled = true

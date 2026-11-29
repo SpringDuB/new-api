@@ -38,7 +38,7 @@ func TestG7ZYVideoSubmission(t *testing.T) {
 			binding, ok := generation.LookupEndpoint(http.MethodPost, "/v1/videos", tc.model)
 			require.True(t, ok)
 			assert.Same(t, plugin, binding.Plugin)
-			body := map[string]any{"model": "channel-alias", "prompt": "a boat", "face_privacy": false, "max_cost": 0.5, "input_reference": "https://cdn.example/ref.png"}
+			body := map[string]any{"model": "channel-alias", "prompt": "a boat", "face_privacy": false, "input_reference": "https://cdn.example/ref.png"}
 			driver := map[string]any{"model": "channel-alias", "upstreamModel": tc.model, "baseUrl": base, "apiKey": "fixture", "publicTaskId": "task_public_0", "requestBody": body}
 			var req struct {
 				URL     string
@@ -53,7 +53,7 @@ func TestG7ZYVideoSubmission(t *testing.T) {
 			if wireModel == "seedance-2-5-special" {
 				wireModel = "seedance_v2.5"
 			}
-			assert.Equal(t, map[string]any{"model": wireModel, "prompt": "a boat", "face_privacy": false, "max_cost": 0.5,
+			assert.Equal(t, map[string]any{"model": wireModel, "prompt": "a boat", "face_privacy": false,
 				"billing_mode": "per_video", "seconds": float64(tc.defaultSeconds), "files": []any{map[string]any{"url": "https://cdn.example/ref.png"}}}, req.Body)
 			for _, seconds := range []int{tc.min, tc.max} {
 				body["seconds"] = seconds
@@ -81,7 +81,7 @@ func TestG7ZYVideoSubmission(t *testing.T) {
 		value     any
 		errorText string
 	}{
-		{"n", 2, "one video"}, {"billing_mode", "per_second", "per_video"}, {"max_cost", -1, "max_cost"},
+		{"n", 2, "one video"}, {"billing_mode", "per_second", "per_video"}, {"max_cost", 4.5, "unsupported video field: max_cost"},
 		{"face_privacy", "false", "boolean"}, {"metadata", map[string]any{"seconds": 4000}, "unsupported"},
 		{"files", []any{map[string]any{"url": "https://cdn.example/ref.png", "data": "abc"}}, "each reference"},
 	} {
@@ -153,7 +153,7 @@ func TestG7ZYMultipartThroughAdaptor(t *testing.T) {
 	const model = "seedance-2-5-special"
 	var input bytes.Buffer
 	writer := multipart.NewWriter(&input)
-	fields := map[string][]string{"model": {model}, "prompt": {"harbor"}, "seconds": {"6"}, "face_privacy": {"false"}, "max_cost": {"3.75"}, "size": {"1280x720"}}
+	fields := map[string][]string{"model": {model}, "prompt": {"harbor"}, "seconds": {"6"}, "face_privacy": {"false"}, "size": {"1280x720"}}
 	for name, values := range fields {
 		require.NoError(t, writer.WriteField(name, values[0]))
 	}
@@ -193,9 +193,10 @@ func TestG7ZYMultipartThroughAdaptor(t *testing.T) {
 	assert.Equal(t, "task_pricing_test", upstream.Header.Get("Idempotency-Key"))
 	require.NoError(t, upstream.ParseMultipartForm(1<<20))
 	t.Cleanup(func() { _ = upstream.MultipartForm.RemoveAll() })
-	for name, value := range map[string]string{"seconds": "6", "face_privacy": "false", "max_cost": "3.75", "size": "1280x720", "billing_mode": "per_video", "model": "seedance_v2.5_full"} {
+	for name, value := range map[string]string{"seconds": "6", "face_privacy": "false", "size": "1280x720", "billing_mode": "per_video", "model": "seedance_v2.5_full"} {
 		assert.Equal(t, value, upstream.FormValue(name), name)
 	}
+	assert.NotContains(t, upstream.MultipartForm.Value, "max_cost")
 	files := upstream.MultipartForm.File["files[]"]
 	require.Len(t, files, 2)
 	for i, file := range files {

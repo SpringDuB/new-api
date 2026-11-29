@@ -50,7 +50,7 @@ export const meta = {
   key: "g7zy",
   name: "Video Specials",
   icon: "text:Video",
-  version: "1.1.1",
+  version: "1.1.2",
   author: { name: "QuantumNous" },
   description: { en: "Seedance and Magi video generation", zh: "生成 Seedance 和 Magi 视频" },
   baseUrl: "https://transefr.api.g7zy.com",
@@ -64,7 +64,7 @@ export const meta = {
   },
 };
 
-const FIELDS = new Set(["model", "prompt", "seconds", "duration", "size", "ratio", "aspect_ratio", "billing_mode", "max_cost", "face_privacy", "files", "images", "videos", "audios", "documents", "resolution", "resolution_name", "input_reference", "n"]);
+const FIELDS = new Set(["model", "prompt", "seconds", "duration", "size", "ratio", "aspect_ratio", "billing_mode", "face_privacy", "files", "images", "videos", "audios", "documents", "resolution", "resolution_name", "input_reference", "n"]);
 const UPLOAD_FIELDS = ["files[]", "files", "input_reference"];
 
 const MEDIA_EXTENSIONS = {
@@ -160,10 +160,6 @@ function vendorBody(ctx) {
     if (typeof req.face_privacy !== "boolean") throw new Error("face_privacy must be a boolean");
     body.face_privacy = req.face_privacy;
   }
-  if (req.max_cost !== undefined) {
-    if (!Number.isFinite(req.max_cost) || req.max_cost < 0) throw new Error("max_cost must be a non-negative number");
-    body.max_cost = req.max_cost;
-  }
   for (const field of ["resolution", "resolution_name"]) {
     if (req[field] !== undefined && (typeof req[field] !== "string" || req[field].toLowerCase() !== spec.resolution))
       throw new Error("this model outputs " + spec.resolution);
@@ -254,7 +250,6 @@ export const protocols = {
           if (!FIELDS.has(name)) throw new Error("unsupported video field: " + name);
           if (values.length !== 1) throw new Error(name + " must be provided once");
           let value = values[0];
-          if (name === "max_cost" && /^\d+(\.\d+)?$/.test(value)) value = Number(value);
           if (name === "face_privacy" && ["true", "false"].includes(value)) value = value === "true";
           req[name] = value;
         }

@@ -52,7 +52,7 @@ const taskPluginInvalidRouteResult = "plugin returned an invalid route result"
 const (
 	maxTaskPluginFormFields     = 256
 	maxTaskPluginMultipartParts = 256
-	maxTaskPluginFiles          = 32
+	defaultTaskPluginFiles      = 50
 	maxTaskPluginFieldNameBytes = 256
 	maxTaskPluginFilenameBytes  = 255
 )
@@ -1071,6 +1071,10 @@ func buildTaskPluginRouteRequest(c *gin.Context) (pluginruntime.RouteRequestCont
 		if bytesErr != nil {
 			return requestContext, bytesErr
 		}
+		maxFiles := min(common.GetEnvOrDefault("TASK_PLUGIN_MAX_FILES", defaultTaskPluginFiles), maxTaskPluginMultipartParts)
+		if maxFiles <= 0 {
+			maxFiles = defaultTaskPluginFiles
+		}
 		reader := multipart.NewReader(bytes.NewReader(raw), boundary)
 		partCount := 0
 		fileCount := 0
@@ -1124,9 +1128,9 @@ func buildTaskPluginRouteRequest(c *gin.Context) (pluginruntime.RouteRequestCont
 				continue
 			}
 			fileCount++
-			if fileCount > maxTaskPluginFiles {
+			if fileCount > maxFiles {
 				part.Close()
-				return requestContext, fmt.Errorf("multipart body exceeds %d files", maxTaskPluginFiles)
+				return requestContext, fmt.Errorf("multipart body exceeds %d files", maxFiles)
 			}
 			if !utf8.ValidString(filename) || len(filename) > maxTaskPluginFilenameBytes {
 				part.Close()
@@ -1161,8 +1165,8 @@ func buildTaskPluginRouteRequest(c *gin.Context) (pluginruntime.RouteRequestCont
 		if partCount > maxTaskPluginMultipartParts {
 			return requestContext, fmt.Errorf("multipart body exceeds %d parts", maxTaskPluginMultipartParts)
 		}
-		if fileCount > maxTaskPluginFiles {
-			return requestContext, fmt.Errorf("multipart body exceeds %d files", maxTaskPluginFiles)
+		if fileCount > maxFiles {
+			return requestContext, fmt.Errorf("multipart body exceeds %d files", maxFiles)
 		}
 		textFields := make(map[string][]string, len(form.Value))
 		for field, values := range form.Value {

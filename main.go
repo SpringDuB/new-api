@@ -11,6 +11,7 @@ import (
 	"os/signal"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -156,6 +157,14 @@ func main() {
 	// switch are enforced inside the runner and each handler's Enabled().
 	controller.RegisterScheduledSystemTasks()
 	service.StartSystemTaskRunner()
+	archiveCtx, stopArchives := context.WithCancel(context.Background())
+	var archiveWorkers sync.WaitGroup
+	common.SysLog(common.LogText("media transfer concurrency per instance: %d", service.TaskArtifactTransferConcurrency()))
+	archiveWorkers.Go(func() { service.RunVideoArchiveWorker(archiveCtx) })
+	defer func() {
+		stopArchives()
+		archiveWorkers.Wait()
+	}()
 
 	if os.Getenv("BATCH_UPDATE_ENABLED") == "true" {
 		common.BatchUpdateEnabled = true

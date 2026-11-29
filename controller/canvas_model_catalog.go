@@ -191,6 +191,7 @@ func canvasMediaCapabilities(generation *jsplugin.RoutingGeneration, name, descr
 	var capabilities []string
 	documented := true
 	maxFrames := 2
+	audioRequiresVisual := false
 	var videoDescription string
 	var tokenEstimate *jsplugin.VideoTokenEstimate
 	sameVideoContract := true
@@ -224,6 +225,17 @@ func canvasMediaCapabilities(generation *jsplugin.RoutingGeneration, name, descr
 					documented = documented && (meta.Key == "lecapi" || meta.Key == "g7zy")
 					if documented && media.kind == "video" {
 						defaults, frames := canvasPluginVideoContract(meta, name, route)
+						for _, spec := range defaults.VideoSpecs {
+							if spec.RequiresSourceTask || len(spec.Combinations) == 0 {
+								continue
+							}
+							// A pure audio mode must be valid at every advertised resolution and route.
+							if !slices.ContainsFunc(spec.Combinations, func(c jsplugin.VideoInputCombination) bool {
+								return c.Maxima[2] > 0 && c.Minima[0] == 0 && c.Minima[1] == 0
+							}) {
+								audioRequiresVisual = true
+							}
+						}
 						note := defaults.Description["en"]
 						maxFrames = min(maxFrames, frames)
 						if note == "" || (videoDescription != "" && (note != videoDescription || !reflect.DeepEqual(tokenEstimate, defaults.VideoTokenEstimate))) {
@@ -247,6 +259,10 @@ func canvasMediaCapabilities(generation *jsplugin.RoutingGeneration, name, descr
 	if documented && len(capabilities) == 1 {
 		params = canvasDocumentedParameters(description, capabilities[0])
 		if capabilities[0] == "video" {
+			if audio := params["audios"]; audio.Max > 0 && audioRequiresVisual {
+				audio.RequiresVisual = true
+				params["audios"] = audio
+			}
 			// An edited display description may omit the active plugin's controls.
 			if sameVideoContract && videoDescription != description {
 				defaults := canvasDocumentedParameters(videoDescription, "video")

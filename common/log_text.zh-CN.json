@@ -1,4 +1,5 @@
 {
+  "media transfer concurrency per instance: %d": "每个实例的媒体转存并发数：%d",
   "task artifact OSS probe failed operation=%s http=%d code=%s request_id=%s": "任务产物 OSS 连接测试失败 operation=%s http=%d code=%s request_id=%s",
   "task artifact failure task_id=%s stage=%s http=%d": "任务媒体访问失败 task_id=%s stage=%s http=%d",
   "%d quota points": "%d 点额度",

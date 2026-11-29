@@ -187,6 +187,8 @@ const (
 // TaskArtifactArchive describes a best-effort copy for dashboard previews.
 // It never changes generation status, billing or the upstream result.
 type TaskArtifactArchive struct {
+	Attempt   int                    `json:"attempt,omitempty"`
+	RetryAt   int64                  `json:"retry_at,omitempty"`
 	Status    string                 `json:"status"`
 	UpdatedAt int64                  `json:"updated_at"`
 	Artifacts []TaskArchivedArtifact `json:"artifacts,omitempty"`

@@ -2,11 +2,14 @@ package model
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
+	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	"gorm.io/gorm"
 )
@@ -78,6 +81,101 @@ func UpdateTaskImageLog(ctx context.Context, task *Task) error {
 	})
 }
 
+// The retry time is also the lease expiry while a worker owns the video.
+const maxVideoArchiveAttempts = 8
+
+func videoArchiveDue(a *TaskArtifactArchive, now, staleBefore int64) bool {
+	if a == nil || a.Attempt >= maxVideoArchiveAttempts && a.Status == TaskArchiveFailed {
+		return false
+	}
+	switch a.Status {
+	case TaskArchivePending, TaskArchiveFailed:
+		return a.RetryAt <= now
+	case TaskArchiveRunning:
+		if a.RetryAt != 0 {
+			return a.RetryAt <= now
+		}
+		return a.UpdatedAt <= staleBefore // worker from before leases were introduced
+	}
+	return false
+}
+
+// DueVideoArchiveIDs reads only identifiers. No video bodies wait in memory.
+// The not-yet-scheduled case repairs an interruption after generation was persisted.
+func DueVideoArchiveIDs(ctx context.Context, now time.Time, lease time.Duration) ([]int64, error) {
+	field := func(key string) string {
+		path := "'$.artifact_archive." + key + "'"
+		if key == "result_discarded" {
+			path = "'$.result_discarded'"
+		}
+		if common.UsingMainDatabase(common.DatabaseTypePostgreSQL) {
+			if key == "result_discarded" {
+				return "(private_data->>'result_discarded')"
+			}
+			return "(private_data->'artifact_archive'->>'" + key + "')"
+		}
+		if common.UsingMainDatabase(common.DatabaseTypeMySQL) {
+			return "JSON_UNQUOTE(JSON_EXTRACT(private_data," + path + "))"
+		}
+		return "json_extract(private_data," + path + ")"
+	}
+	number := func(key string) string {
+		numeric := "BIGINT"
+		if common.UsingMainDatabase(common.DatabaseTypeMySQL) {
+			numeric = "SIGNED"
+		}
+		return "COALESCE(CAST(" + field(key) + " AS " + numeric + "),0)"
+	}
+	status, retry := field("status"), number("retry_at")
+	query := DB.WithContext(ctx).Model(&Task{}).Where("status = ? AND action IN ?", TaskStatusSuccess, constant.VideoTaskActions)
+	discarded := field("result_discarded")
+	if common.UsingMainDatabase(common.DatabaseTypeSQLite) {
+		query = query.Where("COALESCE(" + discarded + ",0) = 0")
+	} else {
+		query = query.Where("COALESCE(" + discarded + ",'false') = 'false'")
+	}
+	var ids []int64
+	err := query.Where("("+status+" IS NULL AND platform = ? AND finish_time >= ?) OR ("+status+" = ?) OR ("+
+		status+" = ? AND "+number("attempt")+" < ? AND "+retry+" <= ?) OR ("+status+" = ? AND (("+retry+" > 0 AND "+retry+" <= ?) OR ("+retry+" = 0 AND "+number("updated_at")+" <= ?)))",
+		constant.TaskPlatformVideoSpecials, now.Add(-3*time.Hour).Unix(), TaskArchivePending,
+		TaskArchiveFailed, maxVideoArchiveAttempts, now.Unix(), TaskArchiveRunning, now.Unix(), now.Add(-lease).Unix()).
+		Order("id").Limit(16).Pluck("id", &ids).Error
+	return ids, err
+}
+
+func ClaimVideoArchive(ctx context.Context, id int64, now time.Time, lease time.Duration) (*Task, error) {
+	var claimed *Task
+	err := DB.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var task Task
+		err := lockForUpdate(tx).First(&task, id).Error
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if task.Status != TaskStatusSuccess || task.PrivateData.ResultDiscarded || !slices.Contains(constant.VideoTaskActions, task.Action) {
+			return nil
+		}
+		a := task.PrivateData.ArtifactArchive
+		if a == nil && task.Platform == constant.TaskPlatformVideoSpecials && task.FinishTime >= now.Add(-3*time.Hour).Unix() {
+			a = &TaskArtifactArchive{Status: TaskArchivePending}
+			task.PrivateData.ArtifactArchive = a
+		}
+		if !videoArchiveDue(a, now.Unix(), now.Add(-lease).Unix()) {
+			return nil
+		}
+		a.Attempt++
+		a.Status, a.UpdatedAt, a.RetryAt = TaskArchiveRunning, now.Unix(), now.Add(lease).Unix()
+		if err := tx.Model(&task).Update("private_data", task.PrivateData).Error; err != nil {
+			return err
+		}
+		claimed = &task
+		return nil
+	})
+	return claimed, err
+}
+
 // UpdateTaskArtifactArchive merges only archival metadata against the latest
 // row, preserving concurrent response captures, plugin state and settlement.
 // A pending transition claims an unstarted archive exactly once.
@@ -97,6 +195,13 @@ func UpdateTaskArtifactArchive(ctx context.Context, task *Task, archive TaskArti
 		// Merge successful deliveries under the row lock. An older background
 		// worker must not erase an on-demand repair with failed placeholders.
 		if previous := current.PrivateData.ArtifactArchive; previous != nil {
+			if archive.Attempt > 0 && previous.Attempt != archive.Attempt {
+				task.PrivateData.ArtifactArchive = previous
+				return nil
+			}
+			if archive.Status == "" || archive.Attempt == 0 && previous.Attempt > 0 {
+				archive.Attempt, archive.RetryAt, archive.Status, archive.UpdatedAt = previous.Attempt, previous.RetryAt, previous.Status, previous.UpdatedAt
+			}
 			for _, stored := range previous.Artifacts {
 				if previous.Status == TaskArchiveCompleted && stored.Type == "video" && stored.Backend == "" {
 					stored.Direct = true
@@ -122,6 +227,10 @@ func UpdateTaskArtifactArchive(ctx context.Context, task *Task, archive TaskArti
 		}
 		if media && complete {
 			archive.Status = TaskArchiveCompleted
+			archive.RetryAt = 0
+		} else if archive.Status == "" {
+			// An on-demand delivery created a partial manifest before a worker was scheduled.
+			archive.Status = TaskArchiveFailed
 		}
 		current.PrivateData.ArtifactArchive = &archive
 		for i := range current.PrivateData.ImageArtifacts {
