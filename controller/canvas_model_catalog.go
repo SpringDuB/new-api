@@ -166,6 +166,12 @@ func canvasModelFamily(id, name, series string) string {
 			return family.label
 		}
 	}
+	if series == "" {
+		switch strings.ToLower(id) {
+		case "mf-magi-2", "mg-magi-2", "magi-2-per-second":
+			return "Magi-2"
+		}
+	}
 	return series
 }
 

@@ -1,6 +1,6 @@
-// LecAPI public media catalog and pricing snapshot: 2026-11-28.
+// LecAPI public media catalog and pricing snapshot: 2026-11-29.
 // Sources: https://api.lecapi.net/api/media-models/catalog, /api/pricing, and authenticated /v1/models.
-// Catalog version: sha256:daaea553746720679844f343ef52bb23f0bb77f293a66eef9056a001d09d2429.
+// Catalog version: sha256:33f70f86a2da571c96636050305f3fa043573973f1be24e9b45fe31510ae2feb.
 // Pricing version: a42d372ccf0b5dd13ecf71203521f9d2.
 // New routes were cross-checked against public pricing and the authenticated /v1/models list.
 // The catalog determines media kinds; this plugin serves only image and video generation.
@@ -11,7 +11,6 @@
 // Missing or unverifiable prices remain unconfigured.
 const MODELS = {
   "lec-qora-seedance-2-5-flash": {
-    retired: true,
     kind: "video",
     name: "Seedance 2.5 Flash 官渠（QR）",
     icon: "Doubao.Color",
@@ -20,12 +19,12 @@ const MODELS = {
       prompt: { type: "string", required: true, maxLength: 5000 },
       duration: { type: "integer", default: 4, min: 4, max: 30, step: 1 },
       aspect_ratio: { type: "enum", default: "16:9", values: ["21:9", "16:9", "4:3", "1:1", "3:4", "9:16"] },
-      resolution: { type: "enum", default: "480p", values: ["480p", "720p"] },
+      resolution: { type: "enum", default: "480p", values: ["480p", "1080p"] },
       images: { type: "array", constraints: { max_items: 10, url_schemes: ["https"] } },
       audios: { type: "array", constraints: { max_items: 5, url_schemes: ["https"] } },
     },
     max_reference_total: 15,
-    billing: { billing_unit: "second", resolution_prices: { "480p": 0.12, "720p": 0.15 } },
+    billing: { billing_unit: "second", resolution_prices: { "480p": 0.12, "1080p": 0.15 } },
   },
   "lec-vg-seedance-2-5-flash-eco": {
     retired: true,
@@ -2018,6 +2017,7 @@ const MODELS = {
     billing: { billing_unit: "request", resolution_prices: { "480p": 1.7 } },
   },
   "lec-wan-3-0-h2": {
+    retired: true,
     kind: "video",
     name: "Wan 3.0（HN）",
     icon: "AlibabaCloud.Color",
@@ -2094,6 +2094,7 @@ const MODELS = {
     billing: { billing_unit: "request", price_per_request: 3 },
   },
   "lec-mf-seedance-2-5-std": {
+    retired: true,
     face_policy: "native",
     max_reference_total: 50,
     kind: "video",
@@ -2841,6 +2842,7 @@ MODELS["lec-mf-seedance-2-0-fast-yb903"] = {
   billing: { billing_unit: "request", price_per_request: 1.5 },
 };
 MODELS["lec-am-seedance-2-0-fast-dola"] = {
+  retired: true,
   kind: "video", icon: "Doubao.Color", tags: ["image", "per_request"],
   parameters: {
     prompt: { type: "string", required: true, maxLength: 20000 },
@@ -2881,19 +2883,17 @@ MODELS["lec-am-seedance-2-5-nn"] = {
   },
   billing: { billing_unit: "request", resolution_prices: { "480p": 3.5, "720p": 4.5 } },
 };
-for (const [suffix, full, price] of [["2-5-full", true, 4.7], ["2-0-fast", false, 1.3]]) {
+for (const [suffix, full, price] of [["2-5-full", true, 4.7], ["2-0-fast", false, 1]]) {
   MODELS["lec-jw-seedance-" + suffix] = {
-    kind: "video", icon: "Doubao.Color", max_reference_total: full ? 50 : 9,
-    tags: full ? ["image", "video", "audio", "per_request"] : ["image", "per_request"],
+    kind: "video", icon: "Doubao.Color", max_reference_total: full ? 50 : 15,
+    tags: ["image", "video", "audio", "per_request"],
     parameters: {
       prompt: { type: "string", required: true, maxLength: 20000 },
       duration: { type: "integer", default: 5, min: full ? 5 : 4, max: full ? 30 : 15 },
       aspect_ratio: { type: "enum", default: "16:9", values: ["16:9", "9:16", "1:1", "4:3", "3:4", "21:9", "auto"] },
       images: { type: "array", constraints: { max_items: full ? 30 : 9, url_schemes: ["https"] } },
-      ...(full ? {
-        videos: { type: "array", constraints: { max_items: 10, url_schemes: ["https"] } },
-        audios: { type: "array", constraints: { max_items: 10, url_schemes: ["https"] } },
-      } : {}),
+      videos: { type: "array", constraints: { max_items: full ? 10 : 3, url_schemes: ["https"] } },
+      audios: { type: "array", constraints: { max_items: full ? 10 : 3, url_schemes: ["https"] } },
     },
     billing: { billing_unit: "request", price_per_request: price },
   };
@@ -2911,6 +2911,7 @@ MODELS["lec-mw-seedance-2-0-fast-stable"] = {
 };
 for (const [suffix, price] of [["fast", 1.3], ["mini", 1]]) {
   MODELS["lec-vg-sd-2-0-900-720p-" + suffix] = {
+    retired: true,
     kind: "video", icon: "Doubao.Color", tags: ["image", "per_request"],
     parameters: {
       prompt: { type: "string", required: true },
@@ -2937,7 +2938,47 @@ MODELS["lec-jw-magi-2"] = {
 };
 MODELS["lec-jw-magi-2-sec"] = { ...jwMagi, retired: true, tags: ["image", "video", "audio", "per_second"], billing: { billing_unit: "second", resolution_prices: { "1080p": 0.18 } } };
 
+MODELS["lec-mf-seedance-2-5-mo"] = {
+  kind: "video", icon: "Doubao.Color", face_policy: "native", max_reference_total: 50,
+  tags: ["image", "video", "audio", "native", "per_request"],
+  parameters: {
+    prompt: { type: "string", required: true, maxLength: 15000 },
+    duration: { type: "integer", default: 4, min: 4, max: 30 },
+    aspect_ratio: { type: "enum", default: "16:9", values: ["16:9", "21:9", "4:3", "1:1", "3:4", "9:16"] },
+    images: { type: "array", constraints: { max_items: 30, url_schemes: ["https"] } },
+    videos: { type: "array", constraints: { max_items: 10, url_schemes: ["https"] } },
+    audios: { type: "array", constraints: { max_items: 10, url_schemes: ["https"] } },
+  },
+  billing: { billing_unit: "request", price_per_request: 4.5 },
+};
+MODELS["lec-vp-seedance-2-0-fast"] = {
+  kind: "video", icon: "Doubao.Color", face_policy: "supported", tags: ["image", "per_request"],
+  parameters: {
+    prompt: { type: "string", required: true },
+    duration: { type: "integer", required: true, default: 5, min: 5, max: 15 },
+    aspect_ratio: { type: "enum", default: "16:9", values: ["16:9", "9:16", "1:1", "4:3", "3:4", "21:9", "auto"] },
+    images: { type: "array", constraints: { max_items: 9, url_schemes: ["https"], mime_types: ["image/png", "image/jpeg", "image/webp"], max_bytes: 20971520 } },
+  },
+  billing: { billing_unit: "request", price_per_request: 1.3 },
+};
+MODELS["lec-mf-magi-2"] = {
+  kind: "video", icon: "Magi-2", max_reference_total: 20, tags: ["image", "video", "audio", "per_request"],
+  parameters: {
+    prompt: { type: "string", required: true, maxLength: 10000 },
+    duration: { type: "integer", default: 4, min: 4, max: 30 },
+    resolution: { type: "enum", default: "1080p", values: ["1080p"] },
+    aspect_ratio: { type: "enum", default: "16:9", values: ["16:9", "21:9", "4:3", "1:1", "3:4", "9:16"] },
+    images: { type: "array", constraints: { max_items: 10, url_schemes: ["https"] } },
+    videos: { type: "array", constraints: { max_items: 5, url_schemes: ["https"] } },
+    audios: { type: "array", constraints: { max_items: 5, url_schemes: ["https"] } },
+  },
+  billing: { billing_unit: "request", price_per_request: 3.5 },
+};
+
 const FIXED_VIDEO_OUTPUTS = {
+  "lec-mf-seedance-2-5-mo": { resolution: "720p" },
+  "lec-vp-seedance-2-0-fast": { resolution: "720p" },
+  "lec-mf-magi-2": { resolution: "1080p" },
   "lec-hj-seedance-2-5-1": { resolution: "480p" },
   "lec-hj-seedance-2-5-2": { resolution: "720p" },
   "lec-jw-seedance-2-5-full": { resolution: "720p" },
@@ -2990,7 +3031,8 @@ const FIXED_VIDEO_OUTPUTS = {
 
 // Private vendor IDs are submitted only through their public pool.
 const INTERNAL_VIDEO_MODELS = new Set([
-  "lec-jw-seedance-2-0-fast", "lec-mw-seedance-2-0-fast-stable", "lec-vg-sd-2-0-900-720p-fast", "lec-vg-sd-2-0-900-720p-mini",
+  "lec-qora-seedance-2-5-flash",
+  "lec-vp-seedance-2-0-fast", "lec-jw-seedance-2-0-fast", "lec-mw-seedance-2-0-fast-stable", "lec-vg-sd-2-0-900-720p-fast", "lec-vg-sd-2-0-900-720p-mini",
 ]);
 // Published IDs and established route affinities survive catalog refreshes.
 // Known siblings may replace a removed anchor without renaming the pool.
@@ -3010,7 +3052,7 @@ const SEEDANCE_POOLS = {
   ],
   "seedance-2-0-fast-per-request": [
     "lec-vg-seedance-2-0-fast-cc", "lec-mf-seedance-2-0-fast-yb903", "lec-am-seedance-2-0-fast-dola", "lec-seedance-2-0-fast-933-720p",
-    "lec-jw-seedance-2-0-fast", "lec-mw-seedance-2-0-fast-stable", "lec-vg-sd-2-0-900-720p-fast",
+    "lec-vp-seedance-2-0-fast", "lec-jw-seedance-2-0-fast", "lec-mw-seedance-2-0-fast-stable", "lec-vg-sd-2-0-900-720p-fast",
   ],
   "seedance-2-0-mini-per-request": ["lec-seedance-2-0-mini-b1-480p", "lec-seedance-2-0-mini-c9-933-720p", "lec-vg-sd-2-0-900-720p-mini"],
   "seedance-2-0-per-second": ["lec-ll-seedance-2-0", "lec-mf-seedance-2-0-gz"],
@@ -3024,7 +3066,7 @@ const SEEDANCE_POOLS = {
     "lec-mf-seedance-2-5-30ref", "lec-mm-seedance-2-5", "lec-mm-seedance-2-5-full",
     "lec-vp-seedance-2-5-301010-49", "lec-mj-seedance-2-5-bd-720p",
     "lec-shuikule-seedance-2-5-bd", "lec-vp-seedance-2-5-bd", "lec-md-seedance-2-5-900-720p",
-    "lec-ty-seedance-2-5-1050-flxd", "lec-hj-seedance-2-5-1", "lec-hj-seedance-2-5-2", "lec-am-seedance-2-5-nn", "lec-jw-seedance-2-5-full", "lec-mf-seedance-2-5-std",
+    "lec-mf-seedance-2-5-mo", "lec-ty-seedance-2-5-1050-flxd", "lec-hj-seedance-2-5-1", "lec-hj-seedance-2-5-2", "lec-am-seedance-2-5-nn", "lec-jw-seedance-2-5-full", "lec-mf-seedance-2-5-std",
   ],
   "seedance-2-5-per-second": [
     "lec-ll-seedance-2-5", "lec-haya-seedance-2-5-m", "lec-ap-seedance-2-5-yz", "lec-mg-seedance-2-5-6",
@@ -3273,8 +3315,8 @@ for (const [model, candidates] of Object.entries({ ...SEEDANCE_POOLS, ...WAN_POO
         (candidate.bill_reference_videos && (!wan || !billing.video_reference_input_prices)))
       throw new Error("Incompatible LecAPI billing route: " + route);
     for (const resolution of videoRouteResolutions(route)) {
-      // MF STD also offers 1080p and 4K, which have no public per-request tier.
-      if (model === "seedance-2-5-per-request" && !Object.hasOwn(prices, resolution)) continue;
+      // Qora's 1080p is upscaled and has no published Flash pool tier.
+      if ((model === "seedance-2-5-per-request" || model === "seedance-2-5-flash-per-second") && !Object.hasOwn(prices, resolution)) continue;
       if (!Object.prototype.hasOwnProperty.call(prices, resolution)) throw new Error("Missing LecAPI platform price: " + model + " " + resolution);
       const limit = costLimits?.[resolution];
       if (limit && !withinVideoCostLimit(limit, videoOutputRate(candidate.billing, resolution), prices[resolution])) continue;
@@ -4027,6 +4069,7 @@ const PUBLIC_DISPLAY_NAMES = {
   "nano-banana-2": "Nano Banana 2 · Google",
   "vp-seedance-2-9-301010": "Seedance 2.9 301010 · VP",
   "mg-magi-2": "Magi-2",
+  "mf-magi-2": "Magi-2 · MF",
   "magi-2-per-second": "Magi-2 · 按秒",
   "ap-muse-video-720-10s": "Muse Video · 720p",
   "muse-zr-700": "Muse Video · Character",
@@ -4095,7 +4138,7 @@ export const meta = {
   key: "lecapi",
   name: "LecAPI",
   icon: "text:LE",
-  version: "1.24.1",
+  version: "1.25.0",
   author: { name: "QuantumNous" },
   website: "https://api.lecapi.net/docs",
   baseUrl: "https://api.lecapi.net",

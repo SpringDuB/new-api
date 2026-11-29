@@ -125,6 +125,7 @@ describe('model series', () => {
     ['ad-minimax-h3-replace', 'MiniMax'],
     ['h3video-2k', 'MiniMax'],
     ['mg-magi-2', 'Magi-2'],
+    ['mf-magi-2', 'Magi-2'],
     ['magi-2-per-second', 'Magi-2'],
     ['mg-magi-20', undefined],
     ['jl-wan-3-0-1055-720p', 'Wan'],

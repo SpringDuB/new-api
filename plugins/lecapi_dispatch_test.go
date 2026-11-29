@@ -55,7 +55,11 @@ func TestLecAPIAdaptiveHTTP(t *testing.T) {
 	plugin := loadLecAPIPlugin(t)
 	const public = "seedance-2-5-per-request"
 	const count = 12
-	const channelID = 830191
+	// Reserve one channel for the burst and three for the fault cases. Repeated
+	// runs on the same Redis server must start with independent health samples.
+	lastChannel, err := common.RDB.IncrBy(t.Context(), "test:lecapi:http:channel-sequence", 4).Result()
+	require.NoError(t, err)
+	channelID := int(lastChannel) - 3
 	var mu sync.Mutex
 	byTask := map[string]string{}
 	var faultAttempts []string
@@ -130,7 +134,7 @@ func TestLecAPIAdaptiveHTTP(t *testing.T) {
 	for _, route := range byTask {
 		counts[route]++
 	}
-	require.Equal(t, map[string]int{"lec-hj-seedance-2-5-1": 4, "lec-mf-seedance-2-5-std": 4, "lec-am-seedance-2-5-nn": 4}, counts)
+	require.Equal(t, map[string]int{"lec-hj-seedance-2-5-1": 6, "lec-am-seedance-2-5-nn": 6}, counts)
 	for _, task := range tasks {
 		require.NotNil(t, task)
 		a := taskplugin.New(plugin)
@@ -147,16 +151,16 @@ func TestLecAPIAdaptiveHTTP(t *testing.T) {
 		perfmetrics.RecordTaskResult(task, result)
 	}
 	for route := range counts {
-		assert.Zero(t, common.RDB.ZCard(t.Context(), "lecapi:dispatch:{830191}:active:"+route).Val())
+		assert.Zero(t, common.RDB.ZCard(t.Context(), fmt.Sprintf("lecapi:dispatch:{%d}:active:%s", channelID, route)).Val())
 	}
 	t.Logf("HTTP POST=%d GET=%d completed=%d routes=%v", count, count, len(tasks), counts)
 	for i, tc := range []struct {
 		id   string
 		wire []string
 	}{
-		{"fault-429", []string{"lec-hj-seedance-2-5-1", "lec-mf-seedance-2-5-std"}},
+		{"fault-429", []string{"lec-hj-seedance-2-5-1", "lec-am-seedance-2-5-nn"}},
 		{"fault-504", []string{"lec-hj-seedance-2-5-1"}},
-		{"fault-redis", []string{"lec-mf-seedance-2-5-std"}},
+		{"fault-redis", []string{"lec-am-seedance-2-5-nn"}},
 	} {
 		t.Run(tc.id, func(t *testing.T) {
 			if tc.id == "fault-redis" {
@@ -209,7 +213,7 @@ func TestLecAPIAdaptiveRetryBudget(t *testing.T) {
 
 	const public = "seedance-2-5-per-request"
 	const cheap = "lec-hj-seedance-2-5-2"
-	const mf = "lec-mf-seedance-2-5-std"
+	const mf = "lec-mf-seedance-2-5-mo"
 	const am = "lec-am-seedance-2-5-nn"
 	const jw = "lec-jw-seedance-2-5-full"
 	var attempts []string
@@ -271,7 +275,7 @@ func TestLecAPIAdaptiveRetryBudget(t *testing.T) {
 			_, status := send(51, strconv.Itoa(i), prompt)
 			require.Contains(t, []int{200, 202}, status)
 		}
-		require.Equal(t, []string{cheap, cheap, cheap, cheap, mf}, attempts)
+		require.Equal(t, []string{cheap, cheap, cheap, cheap, am}, attempts)
 	})
 	for offset, scenario := range []string{"skip cooling", "refused", "delayed"} {
 		t.Run(scenario, func(t *testing.T) {
@@ -465,8 +469,8 @@ func TestLecAPIAdaptiveSimulation(t *testing.T) {
 	for _, alt := range desc.Alternatives {
 		routes = append(routes, alt.Model)
 	}
-	require.Len(t, routes, 3)
-	require.Equal(t, map[string]float64{"lec-mf-seedance-2-5-std": 3.2, "lec-am-seedance-2-5-nn": 3.5, "lec-hj-seedance-2-5-1": 1.3}, desc.Plan.Costs)
+	require.Len(t, routes, 2)
+	require.Equal(t, map[string]float64{"lec-am-seedance-2-5-nn": 3.5, "lec-hj-seedance-2-5-1": 1.3}, desc.Plan.Costs)
 	for _, scenario := range []struct {
 		name           string
 		count, spacing int
@@ -534,9 +538,9 @@ func TestLecAPIAdaptiveSimulation(t *testing.T) {
 				slices.Sort(latencies)
 				p95 := latencies[int(math.Ceil(.95*float64(len(latencies))))-1]
 				if scenario.name == "burst" && adaptive {
-					assert.Equal(t, 180, finish)
+					assert.Equal(t, 276, finish)
 					for _, route := range routes {
-						assert.Equal(t, 30, counts[route])
+						assert.Equal(t, 45, counts[route])
 					}
 				}
 				if scenario.name == "shared" || scenario.name == "burst" && !adaptive {
