@@ -90,18 +90,27 @@ afterEach(() => {
   useSystemConfigStore.setState(useSystemConfigStore.getInitialState(), true)
 })
 
-describe('shared status query deduplication', () => {
-  test('uses Stolas presentation defaults while preserving configured site branding', () => {
-    expect(
-      mapStatusDataToConfig({ system_name: 'New API', logo: '/logo.png' })
-    ).toMatchObject({ systemName: 'Stolas', logo: '/stolas/mark-black.png' })
+describe('status branding', () => {
+  test.each(['New API', 'NEWAPI', 'nEw ApI', ' ', 42])(
+    'uses Stolas presentation defaults for the legacy or invalid name %j',
+    (systemName) => {
+      expect(
+        mapStatusDataToConfig({ system_name: systemName, logo: '/logo.png' })
+      ).toMatchObject({ systemName: 'Stolas', logo: '/stolas/mark-black.png' })
+    }
+  )
+
+  test('preserves configured site branding even if it starts with a legacy name', () => {
     expect(
       mapStatusDataToConfig({
-        system_name: 'Custom studio',
+        system_name: 'NEWAPI Studio',
         logo: '/custom.png',
       })
-    ).toMatchObject({ systemName: 'Custom studio', logo: '/custom.png' })
+    ).toMatchObject({ systemName: 'NEWAPI Studio', logo: '/custom.png' })
   })
+})
+
+describe('shared status query deduplication', () => {
   test.each(['cold', 'stale'] as const)(
     'deduplicates %s cache requests across guards and hook consumers',
     async (cacheState) => {

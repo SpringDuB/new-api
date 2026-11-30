@@ -31,6 +31,28 @@
         document.documentElement.classList.add(theme)
       })()
     </script>
+    <!-- Set the tab title before the app bundle. Keep the cache key, name
+         normalization, and fallback in sync with status-query.ts. -->
+    <script>
+      ;(function () {
+        var name = ''
+        try {
+          var status = JSON.parse(
+            window.localStorage.getItem('status') || 'null'
+          )
+          if (status && typeof status.system_name === 'string') {
+            name = status.system_name
+          }
+        } catch (e) {
+          // Unavailable storage or invalid JSON uses the site default.
+        }
+        var trimmedName = name.trim()
+        document.title =
+          trimmedName && !/^(?:New API|NEWAPI)$/i.test(trimmedName)
+            ? name
+            : 'Stolas'
+      })()
+    </script>
     <!--umami-->
     <!--Google Analytics-->
   </head>

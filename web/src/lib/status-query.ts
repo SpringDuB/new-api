@@ -91,10 +91,15 @@ export function mapStatusDataToConfig(
     ),
   }
 
+  // Keep the pre-paint title in index.html in sync with this normalization.
+  const systemName =
+    typeof data.system_name === 'string' ? data.system_name : ''
+  const trimmedName = systemName.trim()
+
   return {
     systemName:
-      data.system_name && data.system_name !== 'New API'
-        ? (data.system_name as string)
+      trimmedName && !/^(?:New API|NEWAPI)$/i.test(trimmedName)
+        ? systemName
         : DEFAULT_SYSTEM_NAME,
     logo:
       data.logo && data.logo !== '/logo.png'

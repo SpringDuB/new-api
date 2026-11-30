@@ -82,13 +82,8 @@ if (!rootElement) {
       ) as HTMLMetaElement | null
       if (metaTitle) metaTitle.setAttribute('content', name)
     }
-    // Cache-first
-    const cached = readCachedStatus()
-    const cachedBrand = mapStatusDataToConfig(cached)
-    if (cachedBrand.systemName) apply(cachedBrand.systemName)
-    if (cachedBrand.logo) applyFaviconToDom(cachedBrand.logo)
-
-    // Background refresh through the shared cache. This primes ['status']
+    // Start the refresh before reading the cache so a malformed snapshot
+    // cannot prevent fresh branding from being applied. This primes ['status']
     // before React mounts, so the root guard and every status consumer reuse
     // this one request instead of firing their own. `fetchStatus` owns the
     // localStorage write and the system-config store sync.
@@ -102,6 +97,10 @@ if (!rootElement) {
       .catch(() => {
         /* empty */
       })
+
+    const cachedBrand = mapStatusDataToConfig(readCachedStatus())
+    if (cachedBrand.systemName) apply(cachedBrand.systemName)
+    if (cachedBrand.logo) applyFaviconToDom(cachedBrand.logo)
   } catch {
     /* empty */
   }
