@@ -22,6 +22,17 @@ func BuildTaskPluginDeliveryView(ctx context.Context, task *model.Task) (dto.Tas
 	return view, err
 }
 
+// IsVolcengineArkSourceURL identifies Ark TOS links that should remain direct
+// in public responses while the delivery path still archives them.
+func IsVolcengineArkSourceURL(source string) bool {
+	parsed, err := url.Parse(source)
+	if err != nil || parsed.User != nil || parsed.Port() != "" || !strings.EqualFold(parsed.Scheme, "https") ||
+		!strings.EqualFold(parsed.Hostname(), "ark-acg-beijing.tos-cn-beijing.volces.com") {
+		return false
+	}
+	return true
+}
+
 // ApplyTaskVideoDelivery replaces artifact sources in a decoded public response.
 // Renewed download signatures retain their resource identity. Callers own value;
 // the persisted upstream data is untouched.
@@ -37,7 +48,7 @@ func ApplyTaskVideoDelivery(ctx context.Context, task *model.Task, value any) (a
 	identities := make(map[string]string)
 	for _, delivery := range deliveries {
 		for _, source := range delivery.SourceURLs {
-			if source != "" {
+			if source != "" && !IsVolcengineArkSourceURL(source) {
 				replacements[source] = delivery.URL
 				if identity := taskVideoSourceIdentity(source); identity != "" {
 					previous, exists := identities[identity]

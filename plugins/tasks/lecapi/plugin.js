@@ -1,6 +1,6 @@
-// LecAPI public media catalog and pricing snapshot: 2026-11-29.
+// LecAPI public media catalog and pricing snapshot: 2026-11-30.
 // Sources: https://api.lecapi.net/api/media-models/catalog, /api/pricing, and authenticated /v1/models.
-// Catalog version: sha256:33f70f86a2da571c96636050305f3fa043573973f1be24e9b45fe31510ae2feb.
+// Catalog version: sha256:a2dd8715c791a0b2527913181235b9e26300e5857d97efeef56dd80e02194fce.
 // Pricing version: a42d372ccf0b5dd13ecf71203521f9d2.
 // New routes were cross-checked against public pricing and the authenticated /v1/models list.
 // The catalog determines media kinds; this plugin serves only image and video generation.
@@ -2975,10 +2975,128 @@ MODELS["lec-mf-magi-2"] = {
   billing: { billing_unit: "request", price_per_request: 3.5 },
 };
 
+MODELS["lec-am-seedance-2-5-nn-vip"] = {
+  kind: "video", icon: "Doubao.Color", tags: ["image", "video", "audio", "per_request"],
+  parameters: {
+    prompt: { type: "string", required: true },
+    duration: { type: "integer", default: 5, min: 4, max: 30 },
+    aspect_ratio: { type: "enum", default: "16:9", values: ["16:9", "4:3", "1:1", "3:4", "9:16", "21:9"] },
+    resolution: { type: "enum", default: "480p", values: ["480p", "720p"] },
+    images: { type: "array", constraints: { max_items: 20, url_schemes: ["https"] } },
+    videos: { type: "array", constraints: { max_items: 10, url_schemes: ["https"] } },
+    audios: { type: "array", constraints: { max_items: 10, url_schemes: ["https"] } },
+  },
+  billing: { billing_unit: "request", resolution_prices: { "480p": 3.5, "720p": 4.5 } },
+};
+MODELS["lec-hj-magi-2"] = {
+  kind: "video", icon: "SandAI.Color", tags: ["image", "video", "audio", "per_request"],
+  parameters: {
+    prompt: { type: "string", required: true },
+    duration: { type: "integer", default: 5, min: 5, max: 30 },
+    aspect_ratio: { type: "enum", default: "16:9", values: ["16:9", "9:16", "1:1", "4:3", "3:4", "21:9"] },
+    images: { type: "array", constraints: { max_items: 10, url_schemes: ["https"] } },
+    videos: { type: "array", constraints: { max_items: 5, url_schemes: ["https"] } },
+    audios: { type: "array", constraints: { max_items: 5, url_schemes: ["https"] } },
+  },
+  billing: { billing_unit: "request", resolution_prices: { "1080p": 2.5 } },
+};
+MODELS["lec-hn-minimax-h3-max"] = {
+  kind: "video", icon: "Minimax.Color", tags: ["768p", "image", "audio", "per_second"],
+  parameters: {
+    prompt: { type: "string", required: true },
+    duration: { type: "integer", default: 6, min: 2, max: 30 },
+    aspect_ratio: { type: "enum", default: "16:9", values: ["16:9", "9:16", "1:1", "4:3", "3:4", "21:9"] },
+    images: { type: "array", constraints: { max_items: 9, url_schemes: ["https"] } },
+    videos: { type: "array", constraints: { max_items: 0, url_schemes: ["https"] } },
+    audios: { type: "array", constraints: { max_items: 3, url_schemes: ["https"] } },
+  },
+  billing: { billing_unit: "second", equivalent_second_price: 0.06, resolution_prices: { "768p": 0.06 } },
+};
+MODELS["lec-mg-seedance-2-5-3"] = {
+  kind: "video", icon: "Doubao.Color", tags: ["image", "video", "audio", "per_request"],
+  parameters: {
+    prompt: { type: "string", required: true },
+    duration: { type: "integer", required: true, default: 30, min: 5, max: 30 },
+    aspect_ratio: { type: "enum", default: "16:9", values: ["16:9", "9:16", "1:1"] },
+    images: { type: "array", constraints: { max_items: 30, url_schemes: ["https"] } },
+    videos: { type: "array", constraints: { max_items: 10, url_schemes: ["https"] } },
+    audios: { type: "array", constraints: { max_items: 10, url_schemes: ["https"] } },
+  },
+  billing: { billing_unit: "request", resolution_prices: { "720p": 4.5 } },
+};
+MODELS["lec-qs-magi-2-1080p"] = {
+  kind: "video", icon: "SandAI.Color", tags: ["image", "video", "audio", "per_request"],
+  parameters: {
+    prompt: { type: "string", required: true },
+    duration: { type: "integer", default: 30, min: 4, max: 30 },
+    aspect_ratio: { type: "enum", default: "16:9", values: ["16:9", "9:16", "1:1"] },
+    images: { type: "array", constraints: { max_items: 10, url_schemes: ["https"] } },
+    videos: { type: "array", constraints: { max_items: 5, url_schemes: ["https"] } },
+    audios: { type: "array", constraints: { max_items: 5, url_schemes: ["https"] } },
+  },
+  billing: { billing_unit: "request", resolution_prices: { "1080p": 3.5 } },
+};
+MODELS["lec-ty-wan-3-0-w-1055"] = {
+  kind: "video", icon: "AlibabaCloud.Color", tags: ["image", "video", "audio", "per_request"],
+  parameters: {
+    prompt: { type: "string", required: true },
+    duration: { type: "integer", required: true, default: 5, min: 5, max: 30 },
+    aspect_ratio: { type: "enum", default: "16:9", values: ["16:9", "9:16", "1:1", "4:3", "3:4", "21:9"] },
+    resolution: { type: "enum", default: "720p", values: ["720p", "480p", "1080p"] },
+    images: { type: "array", constraints: { max_items: 10, url_schemes: ["http", "https"] } },
+    videos: { type: "array", constraints: { max_items: 5, url_schemes: ["http", "https"] } },
+    audios: { type: "array", constraints: { max_items: 5, url_schemes: ["http", "https"] } },
+  },
+  billing: { billing_unit: "request", resolution_prices: { "480p": 3, "720p": 3, "1080p": 4 } },
+};
+MODELS["lec-vp-magi-2"] = {
+  kind: "video", icon: "SandAI.Color", tags: ["image", "video", "audio", "per_request"],
+  parameters: {
+    prompt: { type: "string", required: true },
+    duration: { type: "integer", required: true, default: 5, min: 5, max: 12 },
+    aspect_ratio: { type: "enum", default: "16:9", values: ["16:9", "9:16", "1:1", "4:3", "3:4", "21:9"] },
+    images: { type: "array", constraints: { max_items: 10, url_schemes: ["https"], mime_types: ["image/png", "image/jpeg", "image/webp"], max_bytes: 20971520 } },
+    videos: { type: "array", constraints: { max_items: 3, url_schemes: ["https"], mime_types: ["video/mp4", "video/webm", "video/quicktime"], max_bytes: 20971520 } },
+    audios: { type: "array", constraints: { max_items: 3, url_schemes: ["https"], mime_types: ["audio/aac", "audio/flac", "audio/mp4", "audio/mpeg", "audio/ogg", "audio/wav", "audio/x-wav"], max_bytes: 20971520 } },
+  },
+  billing: { billing_unit: "request", resolution_prices: { "1080p": 1.5 } },
+};
+MODELS["lec-zv-magi-2"] = {
+  kind: "video", icon: "SandAI.Color", tags: ["image", "video", "audio", "per_request"],
+  parameters: {
+    prompt: { type: "string", required: true },
+    duration: { type: "integer", default: 5, min: 5, max: 30 },
+    aspect_ratio: { type: "enum", default: "16:9", values: ["16:9", "9:16", "1:1", "4:3", "3:4", "21:9"] },
+    images: { type: "array", constraints: { max_items: 10, url_schemes: ["https"] } },
+    videos: { type: "array", constraints: { max_items: 5, url_schemes: ["https"] } },
+    audios: { type: "array", constraints: { max_items: 5, url_schemes: ["https"] } },
+  },
+  billing: { billing_unit: "request", resolution_prices: { "1080p": 3 } },
+};
+MODELS["lec-zy-magi-2"] = {
+  kind: "video", icon: "SandAI.Color", tags: ["image", "audio", "per_request"],
+  parameters: {
+    prompt: { type: "string", required: true },
+    duration: { type: "integer", required: true, default: 5, min: 4, max: 30 },
+    aspect_ratio: { type: "enum", default: "16:9", values: ["16:9", "21:9", "4:3", "1:1", "3:4", "9:16"] },
+    images: { type: "array", constraints: { max_items: 10, url_schemes: ["https"] } },
+    videos: { type: "array", constraints: { max_items: 0, url_schemes: ["https"] } },
+    audios: { type: "array", constraints: { max_items: 5, url_schemes: ["https"] } },
+  },
+  billing: { billing_unit: "request", resolution_prices: { "1080p": 3 } },
+};
+
 const FIXED_VIDEO_OUTPUTS = {
   "lec-mf-seedance-2-5-mo": { resolution: "720p" },
   "lec-vp-seedance-2-0-fast": { resolution: "720p" },
   "lec-mf-magi-2": { resolution: "1080p" },
+  "lec-hj-magi-2": { resolution: "1080p" },
+  "lec-hn-minimax-h3-max": { resolution: "768p" },
+  "lec-mg-seedance-2-5-3": { resolution: "720p" },
+  "lec-qs-magi-2-1080p": { resolution: "1080p" },
+  "lec-vp-magi-2": { resolution: "1080p" },
+  "lec-zv-magi-2": { resolution: "1080p" },
+  "lec-zy-magi-2": { resolution: "1080p" },
   "lec-hj-seedance-2-5-1": { resolution: "480p" },
   "lec-hj-seedance-2-5-2": { resolution: "720p" },
   "lec-jw-seedance-2-5-full": { resolution: "720p" },
@@ -3066,7 +3184,7 @@ const SEEDANCE_POOLS = {
     "lec-mf-seedance-2-5-30ref", "lec-mm-seedance-2-5", "lec-mm-seedance-2-5-full",
     "lec-vp-seedance-2-5-301010-49", "lec-mj-seedance-2-5-bd-720p",
     "lec-shuikule-seedance-2-5-bd", "lec-vp-seedance-2-5-bd", "lec-md-seedance-2-5-900-720p",
-    "lec-mf-seedance-2-5-mo", "lec-ty-seedance-2-5-1050-flxd", "lec-hj-seedance-2-5-1", "lec-hj-seedance-2-5-2", "lec-am-seedance-2-5-nn", "lec-jw-seedance-2-5-full", "lec-mf-seedance-2-5-std",
+    "lec-mf-seedance-2-5-mo", "lec-ty-seedance-2-5-1050-flxd", "lec-hj-seedance-2-5-1", "lec-hj-seedance-2-5-2", "lec-jw-seedance-2-5-full", "lec-mf-seedance-2-5-std",
   ],
   "seedance-2-5-per-second": [
     "lec-ll-seedance-2-5", "lec-haya-seedance-2-5-m", "lec-ap-seedance-2-5-yz", "lec-mg-seedance-2-5-6",
@@ -4068,6 +4186,15 @@ const PUBLIC_DISPLAY_NAMES = {
   image2: "Image 2 · OpenAI",
   "nano-banana-2": "Nano Banana 2 · Google",
   "vp-seedance-2-9-301010": "Seedance 2.9 301010 · VP",
+  "am-seedance-2-5-nn-vip": "Seedance 2.5 NN VIP（AM）",
+  "hj-magi-2": "MAGI-2（HJ）",
+  "hn-minimax-h3-max": "MiniMax H3 Max（HN）",
+  "mg-seedance-2-5-3": "Seedance 2.5 三号（MG）",
+  "qs-magi-2-1080p": "MAGI-2（QS）",
+  "ty-wan-3-0-w-1055": "Wan 3.0 W 1055（TY）",
+  "vp-magi-2": "MAGI-2（VP）",
+  "zv-magi-2": "MAGI-2（ZV）",
+  "zy-magi-2": "MAGI-2（ZY）",
   "mg-magi-2": "Magi-2",
   "mf-magi-2": "Magi-2 · MF",
   "magi-2-per-second": "Magi-2 · 按秒",
@@ -4138,7 +4265,7 @@ export const meta = {
   key: "lecapi",
   name: "LecAPI",
   icon: "text:LE",
-  version: "1.25.0",
+  version: "1.26.0",
   author: { name: "QuantumNous" },
   website: "https://api.lecapi.net/docs",
   baseUrl: "https://api.lecapi.net",

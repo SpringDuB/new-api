@@ -85,6 +85,16 @@ type TaskVideoDelivery struct {
 	Ref        *StoredArtifactRef
 }
 
+// PublicURL keeps approved Ark TOS links visible while retaining the archived URL.
+func (delivery TaskVideoDelivery) PublicURL() string {
+	for _, source := range delivery.SourceURLs {
+		if IsVolcengineArkSourceURL(source) {
+			return source
+		}
+	}
+	return delivery.URL
+}
+
 func (d TaskVideoDelivery) Serve(c *gin.Context, task *model.Task) error {
 	if d.Ref == nil {
 		return ErrTaskVideoDelivery
@@ -135,11 +145,11 @@ func BuildPublicVideoTask(ctx context.Context, task *model.Task) (PublicVideoTas
 	if err != nil || primary == "" {
 		return response, ErrTaskVideoDelivery
 	}
-	response.URL = deliveries[primary].URL
+	response.URL = deliveries[primary].PublicURL()
 	if len(deliveries) > 1 {
 		response.Videos = make(map[string]string, len(deliveries))
 		for key, delivery := range deliveries {
-			response.Videos[key] = delivery.URL
+			response.Videos[key] = delivery.PublicURL()
 		}
 	}
 	return response, nil

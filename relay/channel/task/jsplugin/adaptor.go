@@ -1475,7 +1475,7 @@ func RendererArtifacts(ctx context.Context, plugin *pluginruntime.LoadedPlugin, 
 	for _, artifact := range artifacts {
 		var artifactURL string
 		if delivery, ok := deliveries[artifact.Key]; ok {
-			artifactURL = delivery.URL
+			artifactURL = delivery.PublicURL()
 		} else if signed := images[artifact.Key]; signed != "" {
 			artifactURL = signed
 		} else if ossRequired && artifact.Type == "video" {
