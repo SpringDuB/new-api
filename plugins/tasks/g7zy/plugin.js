@@ -5,14 +5,14 @@ const MODELS = {
   "fh-magi2": { name: "Magi-2 · FH", price: 3, min: 4, max: 30, seconds: 5, resolution: "1080p", media: [9, 3, 3], videoSeconds: 30 },
   "vm-magi2": { name: "Magi-2 · VM", price: 1.5, min: 4, max: 12, seconds: 5, resolution: "1080p", media: [10, 3, 3], videoSeconds: 90 },
   "seedance_v2.0_fast": { name: "Seedance 2.0 Fast · 特价", price: 0.8, min: 4, max: 15, seconds: 15, resolution: "720p", media: [9, 0, 0], videoSeconds: 0 },
-  [SPECIAL]: { name: "Seedance 2.5 · 特价", price: 4.5, audioOnly: true, min: 4, max: 30, seconds: 30, resolution: "720p", media: [30, 10, 10], videoSeconds: 30 },
+  [SPECIAL]: { name: "Seedance 2.5 · 特价", price: 4.5, audioOnly: true, min: 4, max: 30, seconds: 30, resolution: "720p", media: [30, 10, 10], maxAudioVideo: 10, maxMedia: 30, videoSeconds: 30 },
 };
 
 const RATIOS = ["auto", "1:1", "3:4", "4:3", "9:16", "16:9", "21:9"];
 const modelDefaults = {};
 for (const [id, spec] of Object.entries(MODELS)) {
   const [images, videos, audios] = spec.media;
-  const limits = { maxima: spec.media, total: images + videos + audios, videoTotalSeconds: spec.videoSeconds };
+  const limits = { maxima: spec.media, total: spec.maxMedia ?? (images + videos + audios), videoTotalSeconds: spec.videoSeconds };
   // Magi accepts audio only alongside an image or video.
   const magi = id.endsWith("magi2");
   const combinations = magi ? [
@@ -34,6 +34,14 @@ for (const [id, spec] of Object.entries(MODELS)) {
     en.push("audios: up to " + audios + " clips, " + spec.videoSeconds + " seconds combined" + (magi ? ", requires an image or video" : ""));
     zh.push("audios：最多 " + audios + " 段参考音频，合计最长 " + spec.videoSeconds + " 秒" + (magi ? "，须搭配图片或视频" : ""));
   }
+  if (spec.maxAudioVideo !== undefined) {
+    en.push("reference video and audio clips: up to " + spec.maxAudioVideo + " combined");
+    zh.push("参考音视频合计：最多 " + spec.maxAudioVideo + " 个");
+  }
+  if (spec.maxMedia !== undefined) {
+    en.push("all reference media: up to " + spec.maxMedia + " files combined");
+    zh.push("全部参考媒体合计：最多 " + spec.maxMedia + " 个");
+  }
   en.push("documents: up to 4 TXT or MD files, 16 KiB each");
   zh.push("documents：最多 4 份 TXT 或 MD 文本，每份最多 16 KiB");
   modelDefaults[id] = {
@@ -50,7 +58,7 @@ export const meta = {
   key: "g7zy",
   name: "Video Specials",
   icon: "text:Video",
-  version: "1.1.2",
+  version: "1.1.3",
   author: { name: "QuantumNous" },
   description: { en: "Seedance and Magi video generation", zh: "生成 Seedance 和 Magi 视频" },
   baseUrl: "https://transefr.api.g7zy.com",
@@ -98,7 +106,9 @@ function vendorReferences(req, spec, uploads) {
       const ref = typeof item === "string" ? { url: item } : item;
       if (!ref || typeof ref !== "object" || Array.isArray(ref)) throw new Error("invalid reference file");
       if (ref.name !== undefined && (typeof ref.name !== "string" || !ref.name.trim() || /[/\\]/.test(ref.name))) throw new Error("invalid reference filename");
-      const kind = referenceKind(ref.name || (typeof ref.url === "string" ? ref.url : ""));
+      const url = typeof ref.url === "string" ? ref.url : "";
+      let kind = referenceKind(ref.name || url);
+      if (kind === "unknown" && spec.maxAudioVideo !== undefined && ref.name && url) kind = referenceKind(url);
       const expected = fieldKinds[name];
       if (expected && kind !== "unknown" && expected !== kind) throw new Error("unexpected reference type in " + name);
       // Legacy images[] accepts mixed vendor files. Do not guess the type of an
@@ -119,15 +129,28 @@ function vendorReferences(req, spec, uploads) {
   if (uploads.length && references.length) throw new Error("uploaded files cannot be combined with JSON references");
   for (const file of uploads) {
     if (!UPLOAD_FIELDS.includes(file.field)) throw new Error("unexpected upload field: " + file.field);
-    counts[referenceKind(file.filename)]++;
+    let kind = referenceKind(file.filename);
+    if (kind === "unknown" && spec.maxAudioVideo !== undefined) {
+      const mimeType = (file.mimeType || "").trim().toLowerCase();
+      if (mimeType.startsWith("video/")) kind = "video";
+      else if (mimeType.startsWith("audio/")) kind = "audio";
+    }
+    counts[kind]++;
   }
+  const audioVideoCount = counts.video + counts.audio;
+  if (spec.maxAudioVideo !== undefined && audioVideoCount > spec.maxAudioVideo)
+    throw new Error("Reference audio and video files are limited to " + spec.maxAudioVideo + " in total");
+  // Opaque references still count toward the media limit; documents have their own cap.
+  const mediaCount = references.length + uploads.length - counts.document;
+  if (spec.maxMedia !== undefined && mediaCount > spec.maxMedia)
+    throw new Error("Reference media files are limited to " + spec.maxMedia + " in total");
   const [images, videos, audios] = spec.media;
   if (counts.image > images || counts.video > videos || counts.audio > audios || counts.document > 4 ||
       references.length + uploads.length > images + videos + audios + 4)
     throw new Error("reference files exceed the model's supported types or counts");
   if (!spec.audioOnly && counts.audio && !counts.image && !counts.video && !counts.unknown)
     throw new Error("Magi-2 audio references require an image or video");
-  return { references, preferFull: counts.video + counts.audio > 0 };
+  return { references, preferFull: audioVideoCount > 0 };
 }
 
 function vendorBody(ctx) {

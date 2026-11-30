@@ -151,6 +151,78 @@ func TestG7ZYPooledRoutesAndReferenceLimits(t *testing.T) {
 	}
 }
 
+func TestG7ZYSeedance25CombinedReferenceLimits(t *testing.T) {
+	plugin, found := jsplugin.DefaultRegistry.Generation().Get("g7zy")
+	require.True(t, found)
+	const model = "seedance-2-5-special"
+	specs := plugin.Meta.ModelDefaults[model].VideoSpecs
+	require.NotEmpty(t, specs)
+	require.NotEmpty(t, specs[0].Combinations)
+	assert.Equal(t, 30, specs[0].Combinations[0].Total)
+
+	const cdn = "https://cdn.example/"
+	for _, tc := range []struct {
+		name                           string
+		images, videos, audios, opaque int
+		wantError                      string
+	}{
+		{"at both limits with documents", 20, 6, 4, 0, ""},
+		{"audio and video over limit", 0, 6, 5, 0, "Reference audio and video files are limited to 10 in total"},
+		{"total media over limit", 21, 6, 4, 0, "Reference media files are limited to 30 in total"},
+		{"opaque reference counts toward total", 30, 0, 0, 1, "Reference media files are limited to 30 in total"},
+	} {
+		urls := slices.Concat(
+			slices.Repeat([]string{cdn + "image.png"}, tc.images),
+			slices.Repeat([]string{cdn + "video.mp4"}, tc.videos),
+			slices.Repeat([]string{cdn + "audio.wav"}, tc.audios),
+			slices.Repeat([]string{cdn + "opaque"}, tc.opaque),
+			slices.Repeat([]string{cdn + "notes.txt"}, 4),
+		)
+		for _, kind := range []string{"json", "multipart"} {
+			t.Run(kind+"/"+tc.name, func(t *testing.T) {
+				body := map[string]any{"kind": kind}
+				if kind == "json" {
+					body["value"] = map[string]any{"prompt": "sea", "files": urls}
+				} else {
+					files := make([]map[string]any, len(urls))
+					for i, url := range urls {
+						files[i] = map[string]any{"field": "files[]", "filename": strings.TrimPrefix(url, cdn)}
+					}
+					body["fields"] = map[string][]string{"prompt": {"sea"}}
+					body["files"] = files
+				}
+				ctx := map[string]any{"model": model, "body": body}
+				_, err := plugin.Engine.CallPath(t.Context(), "protocols", []string{"openai_video", "decodeRequest"}, ctx)
+				if tc.wantError != "" {
+					require.ErrorContains(t, err, tc.wantError)
+					return
+				}
+				require.NoError(t, err)
+			})
+		}
+	}
+	t.Run("JSON uses URL types for extensionless names", func(t *testing.T) {
+		files := slices.Concat(
+			slices.Repeat([]map[string]any{{"name": "video", "url": cdn + "video.mp4"}}, 6),
+			slices.Repeat([]map[string]any{{"name": "audio", "url": cdn + "audio.wav"}}, 5),
+		)
+		body := map[string]any{"kind": "json", "value": map[string]any{"prompt": "sea", "files": files}}
+		ctx := map[string]any{"model": model, "body": body}
+		_, err := plugin.Engine.CallPath(t.Context(), "protocols", []string{"openai_video", "decodeRequest"}, ctx)
+		require.ErrorContains(t, err, "Reference audio and video files are limited to 10 in total")
+	})
+	t.Run("multipart uses MIME types for extensionless audio and video", func(t *testing.T) {
+		files := slices.Concat(
+			slices.Repeat([]map[string]any{{"field": "files[]", "filename": "video", "mimeType": "video/mp4"}}, 6),
+			slices.Repeat([]map[string]any{{"field": "files[]", "filename": "audio", "mimeType": "audio/wav"}}, 5),
+		)
+		body := map[string]any{"kind": "multipart", "fields": map[string][]string{"prompt": {"sea"}}, "files": files}
+		ctx := map[string]any{"model": model, "body": body}
+		_, err := plugin.Engine.CallPath(t.Context(), "protocols", []string{"openai_video", "decodeRequest"}, ctx)
+		require.ErrorContains(t, err, "Reference audio and video files are limited to 10 in total")
+	})
+}
+
 func TestG7ZYMultipartThroughAdaptor(t *testing.T) {
 	plugin, found := jsplugin.DefaultRegistry.Generation().Get("g7zy")
 	require.True(t, found)
