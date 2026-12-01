@@ -9,6 +9,8 @@ import (
 	"github.com/QuantumNous/new-api/pkg/jsplugin"
 )
 
+//go:generate node video-provider/generate.mjs
+
 //go:embed tasks
 var taskPlugins embed.FS
 
