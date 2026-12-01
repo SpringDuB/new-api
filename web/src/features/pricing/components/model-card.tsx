@@ -110,10 +110,6 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
   const currency = useSystemConfigStore((state) => state.config.currency)
   const videoSpecs = props.model.video_specs
   const imageSpecs = props.model.image_specs
-  const isSeedancePerCall = [
-    'seedance-2-0-per-request',
-    'seedance-2-5-per-request',
-  ].includes(props.model.model_name)
   const hasSpecs = !!videoSpecs?.length || !!imageSpecs?.length
   const imageFallback = !hasSpecs && getModelCategory(props.model) === 'image'
   const inPanel = hasSpecs || imageFallback
@@ -543,15 +539,6 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
           <VideoSpecPanel
             key={props.model.model_name}
             specs={videoSpecs}
-            anonymousCallPricing={
-              isSeedancePerCall &&
-              videoSpecs.every((spec) =>
-                [
-                  ...(spec.without_reference ?? []),
-                  ...(spec.with_reference ?? []),
-                ].every((rate) => rate.unit === 'request')
-              )
-            }
             priceOptions={dynamicPriceOptions}
           />
         )}

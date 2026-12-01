@@ -53,6 +53,9 @@ func TestMediaVideoRetailRouting(t *testing.T) {
 		t.Run(tc.key+"/"+tc.public+"/"+tc.resolution, func(t *testing.T) {
 			p, ok := gen.Get(tc.key)
 			require.True(t, ok, "plugin %s", tc.key)
+			if rate, pooled := strings.CutPrefix(tc.public, "sd25-720p-per-video-"); pooled {
+				assert.Equal(t, "Seedance 2.5 · 720p · "+rate+" 元档", p.Meta.ModelDefaults[tc.public].DisplayName)
+			}
 			bindings := gen.LookupEndpointCandidates(http.MethodPost, "/v1/videos", tc.public)
 			require.True(t, slices.ContainsFunc(bindings, func(b jsplugin.ProtocolBinding) bool { return b.Plugin == p }), "missing route %s", tc.public)
 			input := map[string]any{"model": tc.public, "prompt": "coast at dawn", "seconds": tc.seconds, "resolution": tc.resolution}
@@ -129,6 +132,7 @@ func TestMediaVideoReferencesAndPriceBoundaries(t *testing.T) {
 		{"miliapi", "sd25-720p-per-video-4", map[string]any{"images": []string{image}}, "files", []any{map[string]any{"url": image}}},
 		{"ling-light", "sd25-720p-per-video-4.5", map[string]any{"images": []string{image}}, "references", []any{map[string]any{"type": "image", "role": "reference", "source": image}}},
 		{"zenveo", "sd25-720p-per-video-4", map[string]any{"images": []string{image}}, "images", []any{image}},
+		{"miliapi", "nv-kling4.0", map[string]any{"first_frame": image, "last_frame": image + "2"}, "end_image", image + "2"},
 		{"miliapi", "nv-kling4.0", map[string]any{"input_reference": image, "end_image": image + "2"}, "start_image", image},
 		{"miliapi", "nv-kling4.0", map[string]any{"references": klingRefs}, "images", []any{map[string]any{"url": image, "id": "coast"}}},
 	} {

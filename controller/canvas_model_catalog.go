@@ -10,26 +10,28 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
-	"github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/pkg/jsplugin"
 	"github.com/QuantumNous/new-api/relay/helper"
+	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"github.com/gin-gonic/gin"
 )
 
 type canvasCatalogModel struct {
-	ID           string                          `json:"id"`
-	DisplayName  string                          `json:"display_name,omitempty"`
-	Description  string                          `json:"description,omitempty"`
-	Tags         []canvasCatalogTag              `json:"tags,omitempty"`
-	Family       string                          `json:"family,omitempty"`
-	Icon         string                          `json:"icon,omitempty"`
-	Capabilities []string                        `json:"capabilities"`
-	Featured     bool                            `json:"featured,omitempty"`
-	Parameters   map[string]canvasMediaParameter `json:"parameters,omitempty"`
-	Price        *canvasCatalogPrice             `json:"price,omitempty"`
+	// Only full generation controls supersede presets on older Canvas clients.
+	ParametersAuthoritative bool                            `json:"parameters_authoritative,omitempty"`
+	ID                      string                          `json:"id"`
+	DisplayName             string                          `json:"display_name,omitempty"`
+	Description             string                          `json:"description,omitempty"`
+	Tags                    []canvasCatalogTag              `json:"tags,omitempty"`
+	Family                  string                          `json:"family,omitempty"`
+	Icon                    string                          `json:"icon,omitempty"`
+	Capabilities            []string                        `json:"capabilities"`
+	Featured                bool                            `json:"featured,omitempty"`
+	Parameters              map[string]canvasMediaParameter `json:"parameters,omitempty"`
+	Price                   *canvasCatalogPrice             `json:"price,omitempty"`
 }
 
 type canvasCatalogTag struct {
@@ -105,6 +107,7 @@ func CanvasModelCatalog(c *gin.Context) {
 			Family:       family,
 			Capabilities: capabilities, Parameters: parameters, Featured: decoration.Highlight,
 		}
+		_, entry.ParametersAuthoritative = parameters["reference_media"]
 		entry.Price = canvasPriceSummary(item, groups, plugins, entry.Parameters["resolution"].Values, slices.Contains(capabilities, "video"), tokenEstimate)
 		result = append(result, entry)
 	}
@@ -189,25 +192,32 @@ func canvasMediaCapabilities(generation *jsplugin.RoutingGeneration, name, descr
 	}
 	priced := helper.HasModelBillingConfig(name)
 	var capabilities []string
-	documented := true
-	maxFrames := 2
-	audioRequiresVisual := false
-	var videoDescription string
+	var params map[string]canvasMediaParameter
 	var tokenEstimate *jsplugin.VideoTokenEstimate
-	sameVideoContract := true
 	plugins := make(map[string]bool)
-	for _, media := range []struct{ kind, path string }{
-		{"image", "/v1/images/generations"},
-		{"video", "/v1/videos"},
-	} {
+	for _, media := range []struct{ kind, path string }{{"image", "/v1/images/generations"}, {"video", "/v1/videos"}} {
 		bindings := generation.LookupEndpointCandidates(http.MethodPost, media.path, lookup)
-		supported := false
+		supported, allDocumented := false, true
 		for _, route := range routes {
 			if constant.IsAdvancedCustomChannel(route.Type) {
-				config := route.GetOtherSettings().AdvancedCustom
-				if priced && config != nil && config.SupportsPathForModel(media.path, name) {
-					supported, documented = true, false
+				var settings dto.ChannelOtherSettings
+				if route.OtherSettings != "" && common.UnmarshalJsonStr(route.OtherSettings, &settings) != nil {
+					continue
 				}
+				config := settings.AdvancedCustom
+				if preset := common.GetAdvancedCustomPreset(route.Type); preset != nil {
+					config = preset
+				}
+				if priced && config != nil && config.SupportsPathForModel(media.path, name) {
+					supported, allDocumented = true, false
+				}
+				continue
+			}
+			// Catalog queries return partial channel records. Read settings without
+			// GetSetting's write-back on malformed JSON.
+			var settings dto.ChannelSettings
+			boundByKey := route.Type == constant.ChannelTypeTaskPlugin || route.Type == constant.ChannelTypeNewAPI
+			if boundByKey && route.Setting != nil && *route.Setting != "" && common.UnmarshalJsonStr(*route.Setting, &settings) != nil {
 				continue
 			}
 			pluginRoute := false
@@ -216,90 +226,145 @@ func canvasMediaCapabilities(generation *jsplugin.RoutingGeneration, name, descr
 				if route.Type == constant.ChannelTypeNewAPI && !meta.SupportsUpstream(jsplugin.UpstreamKindNewAPI) {
 					continue
 				}
-				ok, _ := model.ChannelSatisfiesFilters(route, name, []dto.ChannelFilter{{
-					Kind: dto.FilterTaskPluginIdentity, TaskPluginKey: meta.Key, TaskPluginChannelTypes: meta.ChannelTypes,
-				}})
-				if ok && (priced || helper.HasTaskModelBillingConfig(name, []*model.Channel{route})) {
-					plugins[meta.Key] = true
-					pluginRoute, supported = true, true
-					documented = documented && (meta.Key == "lecapi" || meta.Key == "g7zy")
-					if documented && media.kind == "video" {
-						defaults, frames := canvasPluginVideoContract(meta, name, route)
-						for _, spec := range defaults.VideoSpecs {
-							if spec.RequiresSourceTask || len(spec.Combinations) == 0 {
-								continue
-							}
-							// A pure audio mode must be valid at every advertised resolution and route.
-							if !slices.ContainsFunc(spec.Combinations, func(c jsplugin.VideoInputCombination) bool {
-								return c.Maxima[2] > 0 && c.Minima[0] == 0 && c.Minima[1] == 0
-							}) {
-								audioRequiresVisual = true
-							}
-						}
-						note := defaults.Description["en"]
-						maxFrames = min(maxFrames, frames)
-						if note == "" || (videoDescription != "" && (note != videoDescription || !reflect.DeepEqual(tokenEstimate, defaults.VideoTokenEstimate))) {
-							sameVideoContract = false
-						}
-						videoDescription = note
-						tokenEstimate = defaults.VideoTokenEstimate
+				eligible := slices.Contains(meta.ChannelTypes, route.Type)
+				if boundByKey {
+					eligible = settings.BindsTaskPlugin(meta.Key)
+				}
+				if !eligible || (!priced && !helper.HasTaskModelBillingConfig(name, []*model.Channel{route})) {
+					continue
+				}
+				plugins[meta.Key] = true
+				contract, estimate := canvasRouteContract(meta, name, lookup, description, media.kind, route)
+				if !supported {
+					params, tokenEstimate = contract, estimate
+				} else {
+					params = canvasCommonParameters(params, contract)
+					if !reflect.DeepEqual(tokenEstimate, estimate) {
+						tokenEstimate = nil
 					}
 				}
+				pluginRoute, supported = true, true
+				// Shared endpoint candidates are ordered just as in the square. The
+				// first bound plugin handles a plain generation on this channel.
+				break
 			}
-			nativeImage := media.kind == "image" && priced && route.Type != constant.ChannelTypeTaskPlugin && common.IsImageGenerationModel(name)
-			if nativeImage && !pluginRoute {
-				supported, documented = true, false
+			if !pluginRoute && media.kind == "image" && priced && route.Type != constant.ChannelTypeTaskPlugin && common.IsImageGenerationModel(name) {
+				supported, allDocumented = true, false
 			}
 		}
 		if supported {
 			capabilities = append(capabilities, media.kind)
 		}
-	}
-	var params map[string]canvasMediaParameter
-	if documented && len(capabilities) == 1 {
-		kind := capabilities[0]
-		imageReferenceLimit := 0
-		if kind == "image" && plugins["lecapi"] {
-			// These LecAPI families support up to nine references in Canvas, even
-			// when their descriptions omit the count. Keep any lower declared limit.
-			switch canvasModelFamily(lookup, "", "") {
-			case "gpt-image-2", "banana":
-				imageReferenceLimit = 9
-			}
-		}
-		params = canvasDocumentedParameters(description, kind, imageReferenceLimit)
-		if kind == "video" {
-			if audio := params["audios"]; audio.Max > 0 && audioRequiresVisual {
-				audio.RequiresVisual = true
-				params["audios"] = audio
-			}
-			// An edited display description may omit the active plugin's controls.
-			if sameVideoContract && videoDescription != description {
-				defaults := canvasDocumentedParameters(videoDescription, "video", 0)
-				for _, field := range []string{"aspect_ratio", "resolution", "duration"} {
-					if param, ok := defaults[field]; ok {
-						if _, documented := params[field]; !documented {
-							params[field] = param
-						}
-					}
-				}
-			}
-			// Frame inputs are only offered when all active routes accept them.
-			for i, field := range []string{"first_frame", "last_frame"} {
-				if i < maxFrames {
-					param := params[field]
-					param.Max, param.Inline = 1, false // LecAPI frame inputs use public HTTPS URLs.
-					params[field] = param
-				} else {
-					delete(params, field)
-				}
-			}
+		if supported && !allDocumented {
+			params, tokenEstimate = nil, nil
 		}
 	}
-	if !documented || !sameVideoContract {
-		tokenEstimate = nil
+	if len(capabilities) != 1 {
+		params, tokenEstimate = nil, nil
 	}
 	return capabilities, params, plugins, tokenEstimate
+}
+
+func canvasRouteContract(meta jsplugin.Meta, name, lookup, description, kind string, route *model.Channel) (map[string]canvasMediaParameter, *jsplugin.VideoTokenEstimate) {
+	defaults, ok := meta.DefaultsForModel(lookup)
+	if !ok {
+		return nil, nil
+	}
+	if kind == "video" {
+		// Controls describe the public request before a channel maps it to a vendor SKU.
+		if len(defaults.VideoSpecs) > 0 && defaults.VideoSpecs[0].Controls != nil {
+			return canvasVideoSpecParameters(defaults.VideoSpecs), defaults.VideoTokenEstimate
+		}
+		defaults, frames := canvasPluginVideoContract(meta, name, route)
+		if defaults.Description["en"] == "" {
+			// Without declared wire controls, resolution is the only unconditional
+			// parameter of a generation row. Never combine alternative input modes.
+			var resolution canvasMediaParameter
+			for _, row := range defaults.VideoSpecs {
+				if row.RequiresSourceTask {
+					return nil, nil
+				}
+				resolution.Values = append(resolution.Values, row.Resolution)
+				if resolution.Default == "" || row.Preferred {
+					resolution.Default = row.Resolution
+				}
+			}
+			if len(resolution.Values) == 0 {
+				return nil, nil
+			}
+			return map[string]canvasMediaParameter{"resolution": resolution}, nil
+		}
+		// Older manifests document controls as named notes. Do not infer them
+		// from the vendor or the family name for a newly published model.
+		params := canvasDocumentedParameters(description, kind, 0)
+		notes := canvasDocumentedParameters(defaults.Description["en"], kind, 0)
+		for _, field := range []string{"aspect_ratio", "resolution", "duration"} {
+			if _, exists := params[field]; !exists {
+				if v, ok := notes[field]; ok {
+					params[field] = v
+				}
+			}
+		}
+		for i, field := range []string{"first_frame", "last_frame"} {
+			if i >= frames {
+				delete(params, field)
+				continue
+			}
+			v := params[field]
+			v.Max, v.Inline = 1, false
+			params[field] = v
+		}
+		if audio := params["audios"]; audio.Max > 0 {
+			for _, row := range defaults.VideoSpecs {
+				if !row.RequiresSourceTask && !slices.ContainsFunc(row.Combinations, func(c jsplugin.VideoInputCombination) bool {
+					return c.Maxima[2] > 0 && c.Minima[0] == 0 && c.Minima[1] == 0
+				}) {
+					audio.RequiresVisual = true
+					params["audios"] = audio
+					break
+				}
+			}
+		}
+		return params, defaults.VideoTokenEstimate
+	}
+	limit := 0
+	if meta.Key == "lecapi" {
+		switch canvasModelFamily(lookup, "", "") {
+		case "gpt-image-2", "banana":
+			limit = 9
+		}
+	}
+	params := canvasDocumentedParameters(description, kind, limit)
+	if len(defaults.ImageSpecs) != 0 && len(params) == 0 {
+		// A flat image form can represent ordinary generation, not a blend,
+		// upscale or a source-task action. Keep row-dependent bounds common.
+		var resolution canvasMediaParameter
+		for i, row := range defaults.ImageSpecs {
+			if row.RequiresSourceTask || row.Action != "" || row.ImageSize != "" {
+				return nil, nil
+			}
+			next := map[string]canvasMediaParameter{}
+			if row.MaxImages != nil && *row.MaxImages > 0 {
+				next["images"] = canvasMediaParameter{Min: row.MinImages, Max: *row.MaxImages}
+			}
+			if row.MaxOutputs > 0 {
+				next["n"] = canvasMediaParameter{Min: 1, Max: row.MaxOutputs, Default: "1"}
+			}
+			if i == 0 {
+				params = next
+			} else {
+				params = canvasCommonParameters(params, next)
+			}
+			if row.Resolution != "" {
+				resolution.Values = append(resolution.Values, row.Resolution)
+			}
+		}
+		if len(resolution.Values) > 0 {
+			resolution.Default = resolution.Values[0]
+			params["resolution"] = resolution
+		}
+	}
+	return params, nil
 }
 
 func canvasPluginVideoContract(meta jsplugin.Meta, name string, route *model.Channel) (jsplugin.ModelDefaults, int) {

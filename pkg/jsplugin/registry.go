@@ -154,12 +154,29 @@ func cloneImageSpecs(specs []ImageSpec) []ImageSpec {
 
 // VideoSpec describes public input combinations, never the underlying route IDs.
 type VideoSpec struct {
+	Controls           *VideoControls          `json:"controls,omitempty"`
 	RequiresSourceTask bool                    `json:"requiresSourceTask,omitempty"`
 	DurationTiers      []string                `json:"durationTiers,omitempty"`
 	IncludedImages     int                     `json:"includedImages,omitempty"`
 	Resolution         string                  `json:"resolution"`
 	Preferred          bool                    `json:"preferred,omitempty"`
 	Combinations       []VideoInputCombination `json:"combinations"`
+}
+
+// VideoControls is the public JSON request shape for a plain generation row.
+// The Plugin validates the same limits when constructing its upstream request.
+type VideoControls struct {
+	AspectRatios            []string `json:"aspectRatios"`
+	DefaultAspectRatio      string   `json:"defaultAspectRatio"`
+	MinSeconds              int      `json:"minSeconds"`
+	MaxSeconds              int      `json:"maxSeconds"`
+	DefaultSeconds          int      `json:"defaultSeconds"`
+	FrameInputs             int      `json:"frameInputs,omitempty"`
+	MaxAudioVideo           int      `json:"maxAudioVideo,omitempty"`
+	MinClipSeconds          int      `json:"minClipSeconds,omitempty"`
+	MaxClipTotalSeconds     int      `json:"maxClipTotalSeconds,omitempty"`
+	FullReferenceMinSeconds int      `json:"fullReferenceMinSeconds,omitempty"`
+	ShortMaxImages          int      `json:"shortMaxImages,omitempty"`
 }
 
 type VideoInputCombination struct {
@@ -175,6 +192,11 @@ type VideoInputCombination struct {
 func cloneVideoSpecs(specs []VideoSpec) []VideoSpec {
 	result := slices.Clone(specs)
 	for i := range result {
+		if v := result[i].Controls; v != nil {
+			controls := *v
+			controls.AspectRatios = slices.Clone(v.AspectRatios)
+			result[i].Controls = &controls
+		}
 		result[i].DurationTiers = slices.Clone(result[i].DurationTiers)
 		result[i].Combinations = slices.Clone(result[i].Combinations)
 	}
@@ -1708,8 +1730,19 @@ func decodeVideoSpecs(value any) ([]VideoSpec, error) {
 	for _, row := range rows {
 		spec, _ := row.(map[string]any)
 		for key, value := range spec {
-			if value == nil || !slices.Contains([]string{"resolution", "preferred", "combinations", "durationTiers", "includedImages", "requiresSourceTask"}, key) {
+			if value == nil || !slices.Contains([]string{"resolution", "preferred", "combinations", "durationTiers", "includedImages", "requiresSourceTask", "controls"}, key) {
 				return nil, fmt.Errorf("invalid resolution field %q", key)
+			}
+		}
+		if value, exists := spec["controls"]; exists {
+			controls, ok := value.(map[string]any)
+			if !ok {
+				return nil, fmt.Errorf("expected a controls object")
+			}
+			for key, value := range controls {
+				if value == nil || !slices.Contains([]string{"aspectRatios", "defaultAspectRatio", "minSeconds", "maxSeconds", "defaultSeconds", "frameInputs", "maxAudioVideo", "minClipSeconds", "maxClipTotalSeconds", "fullReferenceMinSeconds", "shortMaxImages"}, key) {
+					return nil, fmt.Errorf("invalid video control %q", key)
+				}
 			}
 		}
 		combinations, _ := spec["combinations"].([]any)
@@ -1769,6 +1802,27 @@ func validateVideoSpecs(specs []VideoSpec, meta *Meta, model string) error {
 		preferred = preferred || spec.Preferred
 		if len(spec.Combinations) == 0 || len(spec.Combinations) > 32 {
 			return fmt.Errorf("expected 1 to 32 input combinations")
+		}
+		if v := spec.Controls; v != nil {
+			if spec.RequiresSourceTask || len(spec.Combinations) != 1 || spec.Combinations[0].Minima != [3]int{} {
+				return fmt.Errorf("video controls require a single plain generation combination")
+			}
+			c := spec.Combinations[0]
+			if c.VideoSeconds > 0 || c.VideoWithinOutput {
+				return fmt.Errorf("video controls do not represent per-video or output-relative duration limits")
+			}
+			if v.MinSeconds < 1 || v.MaxSeconds > relaycommon.MaxTaskDurationSeconds || v.DefaultSeconds < v.MinSeconds || v.DefaultSeconds > v.MaxSeconds ||
+				len(v.AspectRatios) == 0 || len(v.AspectRatios) > 32 || !slices.Contains(v.AspectRatios, v.DefaultAspectRatio) ||
+				v.FrameInputs < 0 || v.FrameInputs > 2 || v.MaxAudioVideo < 0 || v.MaxAudioVideo > 256 || v.MinClipSeconds < 0 ||
+				v.MaxClipTotalSeconds < v.MinClipSeconds || v.MaxClipTotalSeconds > relaycommon.MaxTaskDurationSeconds ||
+				v.FullReferenceMinSeconds < 0 || v.FullReferenceMinSeconds > v.MaxSeconds || v.ShortMaxImages < 0 || v.ShortMaxImages > spec.Combinations[0].Maxima[0] {
+				return fmt.Errorf("invalid video controls")
+			}
+			for i, ratio := range v.AspectRatios {
+				if ratio == "" || len(ratio) > 32 || strings.ContainsFunc(ratio, func(r rune) bool { return !((r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == ':') }) || slices.Contains(v.AspectRatios[:i], ratio) {
+					return fmt.Errorf("invalid video aspect ratio")
+				}
+			}
 		}
 		for _, c := range spec.Combinations {
 			if c.Total < 0 || c.Total > 384 || c.VideoSeconds < 0 || c.VideoSeconds > relaycommon.MaxTaskDurationSeconds || c.VideoTotalSeconds < 0 || c.VideoTotalSeconds > relaycommon.MaxTaskDurationSeconds {

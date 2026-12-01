@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"github.com/QuantumNous/new-api/pkg/jsplugin"
 	"regexp"
 	"slices"
 	"strconv"
@@ -11,13 +12,17 @@ import (
 )
 
 type canvasMediaParameter struct {
-	RequiresVisual bool     `json:"requires_visual,omitempty"`
-	Values         []string `json:"values,omitempty"`
-	Default        string   `json:"default,omitempty"`
-	Required       bool     `json:"required,omitempty"`
-	Min            int      `json:"min,omitempty"`
-	Max            int      `json:"max,omitempty"`
-	Inline         bool     `json:"inline,omitempty"`
+	MinClipSeconds          int      `json:"minClipSeconds,omitempty"`
+	MaxTotalSeconds         int      `json:"maxTotalSeconds,omitempty"`
+	FullReferenceMinSeconds int      `json:"fullReferenceMinSeconds,omitempty"`
+	ShortMaxImages          int      `json:"shortMaxImages,omitempty"`
+	RequiresVisual          bool     `json:"requires_visual,omitempty"`
+	Values                  []string `json:"values,omitempty"`
+	Default                 string   `json:"default,omitempty"`
+	Required                bool     `json:"required,omitempty"`
+	Min                     int      `json:"min,omitempty"`
+	Max                     int      `json:"max,omitempty"`
+	Inline                  bool     `json:"inline,omitempty"`
 }
 
 var (
@@ -197,4 +202,107 @@ func canvasModelIcon(family, icon string) string {
 	default:
 		return icon
 	}
+}
+
+// For a flat Canvas form, keep only controls valid at every offered resolution.
+func canvasVideoSpecParameters(specs []jsplugin.VideoSpec) map[string]canvasMediaParameter {
+	var params map[string]canvasMediaParameter
+	var resolution canvasMediaParameter
+	for i, row := range specs {
+		v := row.Controls
+		if v == nil {
+			return nil
+		}
+		c := row.Combinations[0] // validated, one plain generation shape per row
+		next := map[string]canvasMediaParameter{
+			"aspect_ratio":    {Values: v.AspectRatios, Default: v.DefaultAspectRatio},
+			"duration":        {Min: v.MinSeconds, Max: v.MaxSeconds, Default: strconv.Itoa(v.DefaultSeconds)},
+			"reference_media": {Max: c.Total, FullReferenceMinSeconds: v.FullReferenceMinSeconds, ShortMaxImages: v.ShortMaxImages},
+		}
+		for j, field := range []string{"images", "videos", "audios"} {
+			if c.Maxima[j] > 0 {
+				next[field] = canvasMediaParameter{Max: c.Maxima[j]}
+			}
+		}
+		if c.VideoTotalSeconds > 0 {
+			p := next["videos"]
+			p.MaxTotalSeconds = c.VideoTotalSeconds
+			next["videos"] = p
+		}
+		if c.Maxima[1]+c.Maxima[2] > 0 {
+			next["reference_clips"] = canvasMediaParameter{Max: min(c.Total, strictestPositiveLimit(v.MaxAudioVideo, c.Maxima[1]+c.Maxima[2])), MinClipSeconds: v.MinClipSeconds, MaxTotalSeconds: v.MaxClipTotalSeconds}
+		}
+		for j, field := range []string{"first_frame", "last_frame"} {
+			if v.FrameInputs > j {
+				next[field] = canvasMediaParameter{Max: 1}
+			}
+		}
+		if i == 0 {
+			params = next
+		} else {
+			params = canvasCommonParameters(params, next)
+		}
+		resolution.Values = append(resolution.Values, row.Resolution)
+		if i == 0 || row.Preferred {
+			resolution.Default = row.Resolution
+		}
+	}
+	params["resolution"] = resolution
+	return params
+}
+
+// Zero means an unpublished upper bound on optional combined duration/count limits.
+func strictestPositiveLimit(a, b int) int {
+	if a == 0 || b == 0 {
+		return max(a, b)
+	}
+	return min(a, b)
+}
+
+func canvasCommonParameters(a, b map[string]canvasMediaParameter) map[string]canvasMediaParameter {
+	out := make(map[string]canvasMediaParameter, len(a))
+	for name, p := range a {
+		q, ok := b[name]
+		if !ok {
+			continue
+		}
+		if len(p.Values) > 0 || len(q.Values) > 0 {
+			var values []string
+			for _, v := range p.Values {
+				if slices.Contains(q.Values, v) {
+					values = append(values, v)
+				}
+			}
+			if len(values) == 0 {
+				continue
+			}
+			p.Values = values
+			if p.Default != q.Default || !slices.Contains(values, p.Default) {
+				p.Default = values[0]
+			}
+		}
+		p.Min, p.Max = max(p.Min, q.Min), min(p.Max, q.Max)
+		if p.Min > p.Max {
+			continue
+		}
+		if len(p.Values) == 0 && p.Default != "" {
+			n, err := strconv.Atoi(p.Default)
+			if err != nil || n < p.Min || n > p.Max || p.Default != q.Default {
+				p.Default = strconv.Itoa(p.Min)
+			}
+		}
+		p.Inline, p.Required, p.RequiresVisual = p.Inline && q.Inline, p.Required || q.Required, p.RequiresVisual || q.RequiresVisual
+		p.MinClipSeconds = max(p.MinClipSeconds, q.MinClipSeconds)
+		p.MaxTotalSeconds = strictestPositiveLimit(p.MaxTotalSeconds, q.MaxTotalSeconds)
+		if q.FullReferenceMinSeconds > 0 {
+			if p.FullReferenceMinSeconds == 0 {
+				p.ShortMaxImages = q.ShortMaxImages
+			} else {
+				p.ShortMaxImages = min(p.ShortMaxImages, q.ShortMaxImages)
+			}
+			p.FullReferenceMinSeconds = max(p.FullReferenceMinSeconds, q.FullReferenceMinSeconds)
+		}
+		out[name] = p
+	}
+	return out
 }

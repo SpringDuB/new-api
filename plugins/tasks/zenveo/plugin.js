@@ -58,9 +58,11 @@ for (const [wire, spec] of Object.entries(catalog)) {
   const title = spec.title || "Seedance 2.5";
   const quantity = spec.perSecond ? "seconds" : "requests";
   let name = wire;
+  let displayName = `${title} · ${spec.perSecond ? "按秒" : "按次"}`;
   if (spec.legacy) wireAliases.set(spec.legacy, wire);
   if ((spec.family === "sd25" || spec.family === "sd2") && resolutions.length === 1) {
     const rate = retailPrice(spec.costs[preferred], spec);
+    if (!spec.perSecond) displayName = `${title} · ${preferred} · ${rate} 元档`;
     name = `${spec.series || spec.family}-${preferred}-per-${spec.perSecond ? "second" : "video"}-${rate}`;
   }
   // Only the public ID is advertised. Additional vendor spellings are channel mapping targets.
@@ -79,21 +81,29 @@ for (const [wire, spec] of Object.entries(catalog)) {
   if (!spec.perSecond) usage.requests.unitLabel = { en: "video", zh: "条" };
   if (resolutions.length > 1) usage.resolution = { enum: resolutions, description: resolutionLabel };
   usageProfiles.push({ models: [name], schema: usage });
-  const allowed = poolTerms[name] || spec;
+  const allowed = { ...spec, ...poolTerms[name] };
+  const controls = {
+    aspectRatios: allowed.ratios, defaultAspectRatio: "16:9", minSeconds: allowed.min, maxSeconds: allowed.max,
+    defaultSeconds: name !== wire ? 5 : spec.defaultSeconds || 5,
+    ...(spec.frames ? { frameInputs: spec.frames } : {}),
+    ...(allowed.maxAudioVideo ? { maxAudioVideo: allowed.maxAudioVideo } : {}),
+    ...(spec.minClipSeconds ? { minClipSeconds: spec.minClipSeconds, maxClipTotalSeconds: spec.maxClipTotalSeconds } : {}),
+    ...(allowed.min < spec.fullReferenceMinSeconds ? { fullReferenceMinSeconds: spec.fullReferenceMinSeconds, shortMaxImages: spec.shortMaxImages } : {}),
+  };
   modelDefaults[name] = {
-    displayName: `${title} · ${spec.perSecond ? "按秒" : "按次"}`,
+    displayName,
     vendor: spec.family === "kling" ? "Kling" : "ByteDance",
     icon: spec.family === "kling" ? "Kling.Color" : "Doubao.Color",
     description: { en: `${title} video generation at ${resolutions.join(" or ")}`, zh: `${title} 视频生成，支持 ${resolutions.join("、")}` },
     tags: ["video", spec.perSecond ? "per_second" : "per_request", ...resolutions],
     billingExpr: tiers.join(" : "),
-    videoSpecs: resolutions.map(resolution => ({ resolution, preferred: resolution === preferred, combinations: [{
+    videoSpecs: resolutions.map(resolution => ({ resolution, preferred: resolution === preferred, controls, combinations: [{
       minima: [0, 0, 0], maxima: spec.media, total: allowed.total, ...(spec.videoSeconds ? { videoTotalSeconds: spec.videoSeconds } : {}),
     }] })),
   };
 }
 export const meta = {
-  apiVersion: 1, ...provider, version: "1.1.0", author: { name: "QuantumNous" }, website: provider.baseUrl,
+  apiVersion: 1, ...provider, version: "1.2.0", author: { name: "QuantumNous" }, website: provider.baseUrl,
   description: { en: "Video generation", zh: "视频生成" }, fetchMode: "per_task", protocols: ["openai_video"],
   requiredCapabilities: ["submit-no-retry@1"], models: Object.keys(modelDefaults), modelDefaults, usageProfiles,
 };
@@ -165,7 +175,7 @@ function videoReferences(req, spec, uploads = []) {
 }
 
 const videoFields = new Set(["model", "prompt", "seconds", "duration", "resolution", "ratio", "aspect_ratio", "size", "n",
-  "images", "videos", "audios", "files", "references", "input_reference", "start_image", "end_image"]);
+  "images", "videos", "audios", "files", "references", "input_reference", "start_image", "end_image", "first_frame", "last_frame"]);
 
 function videoOrder(ctx, uploadFiles = false) {
   const selected = ctx.upstreamModel || ctx.model;
@@ -221,7 +231,7 @@ function videoOrder(ctx, uploadFiles = false) {
     body.seconds = seconds;
   }
   if (ratio !== undefined) body[ratioField] = ratio;
-  if (!spec.frames && (req.start_image !== undefined || req.end_image !== undefined)) throw new Error("This model does not support frame inputs");
+  if (!spec.frames && ["first_frame", "last_frame", "start_image", "end_image"].some(key => req[key] !== undefined)) throw new Error("This model does not support frame inputs");
   const action = addProviderMedia(body, req, spec, ctx, uploadFiles);
   // Per-video prices count one order. Per-second prices here use the requested output duration.
   // A poll's processing time, quota or progress is never a delivered-duration measurement.

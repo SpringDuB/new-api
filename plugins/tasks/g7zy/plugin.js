@@ -5,7 +5,7 @@ const MODELS = {
   "fh-magi2": { name: "Magi-2 · FH", price: 3, min: 4, max: 30, seconds: 5, resolution: "1080p", media: [9, 3, 3], videoSeconds: 30 },
   "vm-magi2": { name: "Magi-2 · VM", price: 1.5, min: 4, max: 12, seconds: 5, resolution: "1080p", media: [10, 3, 3], videoSeconds: 90 },
   "seedance_v2.0_fast": { name: "Seedance 2.0 Fast · 特价", price: 0.8, min: 4, max: 15, seconds: 15, resolution: "720p", media: [9, 0, 0], videoSeconds: 0 },
-  [SHARED_SPECIAL]: { name: "Seedance 2.5 · 按次", price: 4.5, audioOnly: true, min: 5, max: 30, seconds: 5, resolution: "720p", media: [30, 10, 10], maxAudioVideo: 10, maxMedia: 30, videoSeconds: 30 },
+  [SHARED_SPECIAL]: { name: "Seedance 2.5", price: 4.5, audioOnly: true, min: 5, max: 30, seconds: 5, resolution: "720p", media: [30, 10, 10], maxAudioVideo: 10, maxMedia: 30, videoSeconds: 30 },
 };
 
 const RATIOS = ["auto", "1:1", "3:4", "4:3", "9:16", "16:9", "21:9"];
@@ -45,7 +45,8 @@ for (const [id, spec] of Object.entries(MODELS)) {
   en.push("documents: up to 4 TXT or MD files, 16 KiB each");
   zh.push("documents：最多 4 份 TXT 或 MD 文本，每份最多 16 KiB");
   modelDefaults[id] = {
-    displayName: spec.name, vendor: magi ? "Sand AI" : "ByteDance", icon: magi ? "Magi-2" : "Doubao.Color",
+    displayName: id === SHARED_SPECIAL ? `${spec.name} · ${spec.resolution} · ${spec.price} 元档` : spec.name,
+    vendor: magi ? "Sand AI" : "ByteDance", icon: magi ? "Magi-2" : "Doubao.Color",
     description: { en: en.join("; "), zh: zh.join("；") },
     tags: ["video", "image", ...(videos ? ["audio"] : []), "per_request", spec.resolution],
     billingExpr: 'tier("' + spec.resolution + '", u("requests") * ' + spec.price + ')',
@@ -53,6 +54,11 @@ for (const [id, spec] of Object.entries(MODELS)) {
   };
 }
 
+const special = MODELS[SHARED_SPECIAL];
+modelDefaults[SHARED_SPECIAL].videoSpecs[0].controls = {
+  aspectRatios: ["16:9", "9:16", "1:1", "4:3", "3:4", "21:9"], defaultAspectRatio: "16:9",
+  minSeconds: special.min, maxSeconds: special.max, defaultSeconds: special.seconds, maxAudioVideo: special.maxAudioVideo,
+};
 modelDefaults[SHARED_SPECIAL].description = {
   en: "720p video generation, 5–30 seconds, default 5 seconds and 16:9", zh: "720p 视频生成，支持 5–30 秒，默认 5 秒和 16:9 画幅",
 };
@@ -62,7 +68,7 @@ export const meta = {
   key: "g7zy",
   name: "Video Specials",
   icon: "text:Video",
-  version: "1.3.0",
+  version: "1.4.0",
   author: { name: "QuantumNous" },
   description: { en: "Seedance and Magi video generation", zh: "生成 Seedance 和 Magi 视频" },
   baseUrl: "https://transefr.api.g7zy.com",
@@ -193,7 +199,7 @@ function vendorBody(ctx) {
       });
       if (Math.min(width, height) !== 720 || !ratio) throw new Error("Unsupported size for this 720p video model");
       body.ratio = ratio;
-    } else if (RATIOS.includes(value) && !(shared && value === "auto")) body.ratio = value;
+    } else if ((shared ? modelDefaults[SHARED_SPECIAL].videoSpecs[0].controls.aspectRatios : RATIOS).includes(value)) body.ratio = value;
     else if (!shared && field === "size" && typeof value === "string" && /^[1-9]\d*x[1-9]\d*$/.test(value)) body.size = value;
     else throw new Error("invalid aspect ratio or video size");
   }

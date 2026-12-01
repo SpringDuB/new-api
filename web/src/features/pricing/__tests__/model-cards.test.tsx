@@ -116,6 +116,7 @@ describe('model cards', () => {
     expect(prices).toHaveTextContent('/ image')
     expect(screen.getByText('Reference images')).toBeVisible()
     await user.click(screen.getByRole('button', { name: '4K' }))
+    expect(screen.getByRole('button', { name: '4K' })).toHaveFocus()
     expect(prices).toHaveTextContent('0.18')
     expect(screen.getByText('Reference images ≤9')).toBeVisible()
     expect(onClick).not.toHaveBeenCalled()
@@ -191,7 +192,75 @@ describe('model cards', () => {
     expect(onClick).toHaveBeenCalledWith(model.model_name)
   })
 
-  it('keeps material limits and duration-specific surcharges tied to the selected provider', async () => {
+  it('shows one public quote for equal video prices without naming either plugin', () => {
+    render(
+      <ModelCard
+        onClick={vi.fn()}
+        presentation='directory'
+        model={pricingModel({
+          model_name: 'sd25-720p-per-video-4.5',
+          video_specs: ['Video Specials', '聆光 AI'].map((provider) => ({
+            provider,
+            resolution: '720p',
+            combinations: [
+              { minima: [0, 0, 0], maxima: [30, 10, 10], total: 30 },
+            ],
+            without_reference: [{ unit: 'request', amount: 4.5 }],
+            with_reference: [{ unit: 'request', amount: 4.5 }],
+          })),
+        })}
+      />
+    )
+    expect(screen.queryByText(/Video Specials|聆光 AI/)).not.toBeInTheDocument()
+    expect(screen.queryByLabelText('Provider')).not.toBeInTheDocument()
+    expect(screen.getByRole('group', { name: 'Pricing' })).toHaveTextContent(
+      /^\$4\.5 \/ call$/
+    )
+    expect(screen.getByText('720p')).toBeVisible()
+  })
+
+  it('quotes the same image price once and retains distinct action prices without exposing plugins', async () => {
+    const user = userEvent.setup()
+    render(
+      <ModelCard
+        onClick={vi.fn()}
+        model={pricingModel({
+          image_specs: [
+            {
+              provider: 'Image A',
+              resolution: '1K',
+              action: 'imagine',
+              rate: { unit: 'image', amount: 1 },
+            },
+            {
+              provider: 'Image B',
+              resolution: '1K',
+              action: 'imagine',
+              rate: { unit: 'image', amount: 1 },
+            },
+            {
+              provider: 'Image B',
+              resolution: '1K',
+              action: 'edits',
+              rate: { unit: 'request', amount: 3 },
+              minImages: 1,
+            },
+          ],
+        })}
+      />
+    )
+    expect(screen.queryByText(/^Image [AB]$/)).not.toBeInTheDocument()
+    expect(screen.getByRole('group', { name: 'Pricing' })).toHaveTextContent(
+      /^\$1 \/ image$/
+    )
+    await user.click(screen.getByRole('button', { name: 'Edit' }))
+    expect(screen.getByRole('group', { name: 'Pricing' })).toHaveTextContent(
+      /^\$3 \/ call$/
+    )
+    expect(screen.getByText('Reference images ≥1')).toBeVisible()
+  })
+
+  it('keeps different billing units, durations and material limits together without provider names', async () => {
     const user = userEvent.setup()
     const base = {
       resolution: '768P',
@@ -223,17 +292,22 @@ describe('model cards', () => {
         onClick={vi.fn()}
       />
     )
-    const prices = screen.getByRole('group', { name: 'Pricing' })
-    expect(prices).toHaveTextContent('$0.14')
+    expect(screen.queryByText(/^(MS|Other)$/)).not.toBeInTheDocument()
+    expect(screen.getByText('$0.14')).toBeVisible()
+    expect(screen.getByText('$6')).toBeVisible()
     await user.click(screen.getByRole('button', { name: 'Over 15 seconds' }))
-    expect(prices).not.toHaveTextContent('$0.14')
-    expect(prices).toHaveTextContent('After 5 images')
-    await user.click(screen.getByRole('button', { name: 'Other' }))
-    expect(prices).toHaveTextContent('$6')
-    expect(prices).not.toHaveTextContent('After 5 images')
-    expect(
-      screen.getByRole('group', { name: 'Reference material limits' })
-    ).toHaveTextContent('Images ≤1')
+    expect(screen.queryByText('$0.14')).not.toBeInTheDocument()
+    const prices = screen.getAllByRole('group', { name: 'Pricing' })
+    expect(prices).toHaveLength(2)
+    expect(prices[0]).toHaveTextContent('$0.24')
+    expect(prices[0]).toHaveTextContent('After 5 images')
+    expect(prices[1]).toHaveTextContent('$6 / call')
+    expect(prices[1]).not.toHaveTextContent('After 5 images')
+    const materials = screen.getAllByRole('group', {
+      name: 'Reference material limits',
+    })
+    expect(materials[0]).toHaveTextContent('Images ≤9')
+    expect(materials[1]).toHaveTextContent('Images ≤1')
   })
 
   it.each([

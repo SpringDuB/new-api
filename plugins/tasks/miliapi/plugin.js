@@ -2,7 +2,7 @@
 // Public default-group catalog and video input guide: https://miliapi.com/api/pricing and /docs.
 const provider = { key: "miliapi", name: "米粒 API", baseUrl: "https://miliapi.com" };
 const ratioField = "ratio";
-const seedance = { family: "sd25", min: 4, max: 30, defaultSeconds: 30, media: [30, 10, 10], total: 30, ratios: ["16:9", "9:16", "1:1", "4:3", "3:4", "21:9", "auto"], videoSeconds: 30 };
+const seedance = { family: "sd25", min: 4, max: 30, defaultSeconds: 30, minClipSeconds: 2, maxClipTotalSeconds: 30, fullReferenceMinSeconds: 5, shortMaxImages: 9, media: [30, 10, 10], total: 30, ratios: ["16:9", "9:16", "1:1", "4:3", "3:4", "21:9", "auto"], videoSeconds: 30 };
 const kling = { family: "kling", perSecond: true, min: 3, max: 30, media: [10, 5, 0], total: 15, ratios: ["16:9", "9:16", "1:1", "21:9"] };
 const catalog = {
   "ak-seedance2.5": { ...seedance, costs: { "720p": 350 } },
@@ -14,12 +14,13 @@ const catalog = {
 function addProviderMedia(body, req, spec, ctx) {
   if (spec.family === "kling") {
     if (ctx.files?.length) throw new Error("Supply Kling reference media as URLs");
-    const first = oneField(req, ["input_reference", "start_image"]);
-    if (first !== undefined || req.end_image !== undefined) {
-      if (first === undefined || (req.end_image !== undefined && spec.frames < 2)) throw new Error("Unsupported frame combination");
+    const first = oneField(req, ["input_reference", "start_image", "first_frame"]);
+    const last = oneField(req, ["end_image", "last_frame"]);
+    if (first !== undefined || last !== undefined) {
+      if (first === undefined || (last !== undefined && spec.frames < 2)) throw new Error("Unsupported frame combination");
       if (["images", "videos", "audios", "files", "references"].some(key => req[key] !== undefined)) throw new Error("Use frame or reference mode separately");
       body.start_image = mediaURL(first);
-      if (req.end_image !== undefined) body.end_image = mediaURL(req.end_image);
+      if (last !== undefined) body.end_image = mediaURL(last);
       return "first_tail_to_video";
     }
     const references = videoReferences(req, spec);
@@ -38,7 +39,7 @@ function addProviderMedia(body, req, spec, ctx) {
     return references.length ? "reference_to_video" : "text_to_video";
   }
   const refs = videoReferences(req, spec, ctx.files);
-  if (body.seconds < 5 && (refs.length > 9 || refs.some(ref => ref.type !== "image"))) throw new Error("This reference combination requires at least 5 seconds");
+  if (body.seconds < spec.fullReferenceMinSeconds && (refs.length > spec.shortMaxImages || refs.some(ref => ref.type !== "image"))) throw new Error("This reference combination requires at least 5 seconds");
   let referenceSeconds = 0;
   const files = [];
   for (const { type, item, upload } of refs) {
@@ -55,13 +56,13 @@ function addProviderMedia(body, req, spec, ctx) {
     const kind = fileKind(file.name || file.url);
     if (kind !== type) throw new Error("Use a matching file extension or supply the reference filename");
     if (type !== "image") {
-      if (!Number.isFinite(item.seconds) || item.seconds < 2 || item.seconds > 30) throw new Error("Supply the reference audio or video duration in seconds (2–30)");
+      if (!Number.isFinite(item.seconds) || item.seconds < spec.minClipSeconds || item.seconds > spec.maxClipTotalSeconds) throw new Error("Supply the reference audio or video duration in seconds (2–30)");
       referenceSeconds += item.seconds;
       file.seconds = item.seconds;
     }
     files.push(file);
   }
-  if (referenceSeconds > 30) throw new Error("Reference audio and video duration exceeds 30 seconds in total");
+  if (referenceSeconds > spec.maxClipTotalSeconds) throw new Error("Reference audio and video duration exceeds 30 seconds in total");
   if (files.length) body.files = files;
   return files.length ? "reference_to_video" : "text_to_video";
 }
@@ -94,9 +95,11 @@ for (const [wire, spec] of Object.entries(catalog)) {
   const title = spec.title || "Seedance 2.5";
   const quantity = spec.perSecond ? "seconds" : "requests";
   let name = wire;
+  let displayName = `${title} · ${spec.perSecond ? "按秒" : "按次"}`;
   if (spec.legacy) wireAliases.set(spec.legacy, wire);
   if ((spec.family === "sd25" || spec.family === "sd2") && resolutions.length === 1) {
     const rate = retailPrice(spec.costs[preferred], spec);
+    if (!spec.perSecond) displayName = `${title} · ${preferred} · ${rate} 元档`;
     name = `${spec.series || spec.family}-${preferred}-per-${spec.perSecond ? "second" : "video"}-${rate}`;
   }
   // Only the public ID is advertised. Additional vendor spellings are channel mapping targets.
@@ -115,21 +118,29 @@ for (const [wire, spec] of Object.entries(catalog)) {
   if (!spec.perSecond) usage.requests.unitLabel = { en: "video", zh: "条" };
   if (resolutions.length > 1) usage.resolution = { enum: resolutions, description: resolutionLabel };
   usageProfiles.push({ models: [name], schema: usage });
-  const allowed = poolTerms[name] || spec;
+  const allowed = { ...spec, ...poolTerms[name] };
+  const controls = {
+    aspectRatios: allowed.ratios, defaultAspectRatio: "16:9", minSeconds: allowed.min, maxSeconds: allowed.max,
+    defaultSeconds: name !== wire ? 5 : spec.defaultSeconds || 5,
+    ...(spec.frames ? { frameInputs: spec.frames } : {}),
+    ...(allowed.maxAudioVideo ? { maxAudioVideo: allowed.maxAudioVideo } : {}),
+    ...(spec.minClipSeconds ? { minClipSeconds: spec.minClipSeconds, maxClipTotalSeconds: spec.maxClipTotalSeconds } : {}),
+    ...(allowed.min < spec.fullReferenceMinSeconds ? { fullReferenceMinSeconds: spec.fullReferenceMinSeconds, shortMaxImages: spec.shortMaxImages } : {}),
+  };
   modelDefaults[name] = {
-    displayName: `${title} · ${spec.perSecond ? "按秒" : "按次"}`,
+    displayName,
     vendor: spec.family === "kling" ? "Kling" : "ByteDance",
     icon: spec.family === "kling" ? "Kling.Color" : "Doubao.Color",
     description: { en: `${title} video generation at ${resolutions.join(" or ")}`, zh: `${title} 视频生成，支持 ${resolutions.join("、")}` },
     tags: ["video", spec.perSecond ? "per_second" : "per_request", ...resolutions],
     billingExpr: tiers.join(" : "),
-    videoSpecs: resolutions.map(resolution => ({ resolution, preferred: resolution === preferred, combinations: [{
+    videoSpecs: resolutions.map(resolution => ({ resolution, preferred: resolution === preferred, controls, combinations: [{
       minima: [0, 0, 0], maxima: spec.media, total: allowed.total, ...(spec.videoSeconds ? { videoTotalSeconds: spec.videoSeconds } : {}),
     }] })),
   };
 }
 export const meta = {
-  apiVersion: 1, ...provider, version: "1.1.0", author: { name: "QuantumNous" }, website: provider.baseUrl,
+  apiVersion: 1, ...provider, version: "1.2.0", author: { name: "QuantumNous" }, website: provider.baseUrl,
   description: { en: "Video generation", zh: "视频生成" }, fetchMode: "per_task", protocols: ["openai_video"],
   requiredCapabilities: ["submit-no-retry@1"], models: Object.keys(modelDefaults), modelDefaults, usageProfiles,
 };
@@ -201,7 +212,7 @@ function videoReferences(req, spec, uploads = []) {
 }
 
 const videoFields = new Set(["model", "prompt", "seconds", "duration", "resolution", "ratio", "aspect_ratio", "size", "n",
-  "images", "videos", "audios", "files", "references", "input_reference", "start_image", "end_image"]);
+  "images", "videos", "audios", "files", "references", "input_reference", "start_image", "end_image", "first_frame", "last_frame"]);
 
 function videoOrder(ctx, uploadFiles = false) {
   const selected = ctx.upstreamModel || ctx.model;
@@ -257,7 +268,7 @@ function videoOrder(ctx, uploadFiles = false) {
     body.seconds = seconds;
   }
   if (ratio !== undefined) body[ratioField] = ratio;
-  if (!spec.frames && (req.start_image !== undefined || req.end_image !== undefined)) throw new Error("This model does not support frame inputs");
+  if (!spec.frames && ["first_frame", "last_frame", "start_image", "end_image"].some(key => req[key] !== undefined)) throw new Error("This model does not support frame inputs");
   const action = addProviderMedia(body, req, spec, ctx, uploadFiles);
   // Per-video prices count one order. Per-second prices here use the requested output duration.
   // A poll's processing time, quota or progress is never a delivered-duration measurement.

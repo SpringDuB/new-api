@@ -1137,6 +1137,7 @@ func TestRegistryRejectsInvalidModelDefaults(t *testing.T) {
 		{"null reference limit", `{image:{imageSpecs:[{maxImages:null}]}}`, "invalid field"},
 		{"unknown material count", `{video:{videoSpecs:[{resolution:"720p",combinations:[{minima:[0,0,0],maxima:[1,null,0],total:1}]}]}}`, "expected three maxima counts"},
 		{"incompatible limits", `{video:{videoSpecs:[{resolution:"720p",combinations:[{minima:[1,0,0],maxima:[2,2,0],total:2}]}]}}`, "counts exceed combined limit"},
+		{"invalid output duration", `{video:{videoSpecs:[{resolution:"720p",controls:{aspectRatios:["1:1"],defaultAspectRatio:"1:1",minSeconds:4,maxSeconds:15,defaultSeconds:30},combinations:[{minima:[0,0,0],maxima:[1,0,0],total:1}]}]}}`, "invalid video controls"},
 		{"null defaults", `null`, "modelDefaults must be an object"},
 		{"array defaults", `[]`, "modelDefaults must be an object"},
 		{"null model", `{video: null}`, `model "video" must be an object`},
@@ -1279,7 +1280,7 @@ func TestRegistryModelDefaultsLookupAndSnapshotsAreIndependent(t *testing.T) {
 	registry := NewRegistry()
 	plugin, err := registry.Register(routingTestPluginSource("defaults-snapshot", 0, `["video", "image"]`, `
 		modelDefaults: {
-			video: {displayName: "Video Model", description: {en: "Video generation"}, tags: ["video"], videoSpecs:[{resolution:"720p",combinations:[{minima:[0,0,0],maxima:[9,3,0],total:12}]}], billingExpr: "0.4"},
+			video: {displayName: "Video Model", description: {en: "Video generation"}, tags: ["video"], videoSpecs:[{resolution:"720p",controls:{aspectRatios:["1:1"],defaultAspectRatio:"1:1",minSeconds:4,maxSeconds:15,defaultSeconds:5},combinations:[{minima:[0,0,0],maxima:[9,3,0],total:12}]}], billingExpr: "0.4"},
 			image: {displayName: "Image Model", billingExpr: "0.02"},
 		},`, ""), Options{})
 	require.NoError(t, err)
@@ -1296,6 +1297,7 @@ func TestRegistryModelDefaultsLookupAndSnapshotsAreIndependent(t *testing.T) {
 	require.True(t, ok)
 	selected.Description["en"] = "Changed lookup"
 	selected.Tags[0] = "changed lookup"
+	selected.VideoSpecs[0].Controls.AspectRatios[0] = "auto"
 	selected.VideoSpecs[0].Resolution = "480p"
 	selected.VideoSpecs[0].Combinations[0].Total = 1
 
@@ -1304,6 +1306,9 @@ func TestRegistryModelDefaultsLookupAndSnapshotsAreIndependent(t *testing.T) {
 	defaults := snapshot.Override[0].ModelDefaults["video"]
 	defaults.Description["en"] = "Changed snapshot"
 	defaults.Tags[0] = "changed snapshot"
+	defaults.VideoSpecs[0].Controls.MinSeconds = 100
+	assert.Equal(t, 4, plugin.Meta.ModelDefaults["video"].VideoSpecs[0].Controls.MinSeconds)
+	assert.Equal(t, []string{"1:1"}, plugin.Meta.ModelDefaults["video"].VideoSpecs[0].Controls.AspectRatios)
 	defaults.VideoSpecs[0].Combinations[0].Total = 2
 	assert.Equal(t, "720p", plugin.Meta.ModelDefaults["video"].VideoSpecs[0].Resolution)
 	assert.Equal(t, 12, plugin.Meta.ModelDefaults["video"].VideoSpecs[0].Combinations[0].Total)

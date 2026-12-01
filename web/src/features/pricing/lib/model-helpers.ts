@@ -118,3 +118,15 @@ export function resolutionHeight(value: string): number {
   }
   return Number(match[1]) * (match[2].toLowerCase() === 'k' ? 540 : 1)
 }
+
+/** Collect catalog rows with the same customer-facing price terms. */
+export function groupSpecQuotes<T>(rows: T[], quoteKey: (row: T) => string) {
+  const groups = new Map<string, T[]>()
+  for (const row of rows) {
+    const key = quoteKey(row)
+    const group = groups.get(key)
+    if (group) group.push(row)
+    else groups.set(key, [row])
+  }
+  return groups
+}
