@@ -293,13 +293,54 @@ func TestCanvasLecAPIVideoPoolRatios(t *testing.T) {
 			defaults, ok := plugin.Meta.DefaultsForModel(tc.name)
 			require.True(t, ok)
 			for _, lang := range []string{"en", "zh"} {
-				params := canvasDocumentedParameters(defaults.Description[lang], "video")
+				params := canvasDocumentedParameters(defaults.Description[lang], "video", 0)
 				assert.Equal(t, tc.ratios, params["aspect_ratio"].Values, lang)
 				assert.Equal(t, "16:9", params["aspect_ratio"].Default, lang)
 				assert.NotEmpty(t, params["resolution"].Values, lang)
 				assert.Positive(t, params["duration"].Max, lang)
 			}
 		})
+	}
+}
+
+func TestCanvasLecAPIImageReferenceLimits(t *testing.T) {
+	generation := jsplugin.DefaultRegistry.Generation()
+	plugin, ok := generation.Get("lecapi")
+	require.True(t, ok)
+	channel := &model.Channel{Type: constant.ChannelTypeTaskPlugin, Status: common.ChannelStatusEnabled}
+	channel.SetSetting(dto.ChannelSettings{TaskPluginKey: "lecapi"})
+	for _, tc := range []struct {
+		model string
+		max   int
+	}{
+		{"st-gpt-image-2", 9},
+		{"st-image-2.5", 9},
+		{"st-gpt-image-2.6", 9},
+		{"nw-nano-banana-2-1", 9},
+		{"tinysnow-banana-3-1", 9},
+		{"tinysnow-banana-3", 9},
+		{"ty-seedream-5-5", 8},
+	} {
+		t.Run(tc.model, func(t *testing.T) {
+			defaults, ok := plugin.Meta.DefaultsForModel(tc.model)
+			require.True(t, ok)
+			for _, lang := range []string{"en", "zh"} {
+				capabilities, params, _, _ := canvasMediaCapabilities(generation, tc.model, defaults.Description[lang], []*model.Channel{channel})
+				require.Equal(t, []string{"image"}, capabilities)
+				assert.Equal(t, tc.max, params["images"].Max, lang)
+			}
+		})
+	}
+	for _, tc := range []struct {
+		model, description string
+		max                int
+	}{
+		{"st-gpt-image-2", "images: up to 2 items", 2},
+		{"st-gpt-image-2", "images: not supported by this model", 0},
+		{"ty-seedream-5-5", "images: public HTTPS URLs", 1},
+	} {
+		_, params, _, _ := canvasMediaCapabilities(generation, tc.model, tc.description, []*model.Channel{channel})
+		assert.Equal(t, tc.max, params["images"].Max, tc.model+": "+tc.description)
 	}
 }
 

@@ -31,7 +31,7 @@ var (
 
 // The model detail page already publishes these named parameter notes. Only
 // known request fields and their machine-readable values cross the bridge.
-func canvasDocumentedParameters(description, kind string) map[string]canvasMediaParameter {
+func canvasDocumentedParameters(description, kind string, imageReferenceLimit int) map[string]canvasMediaParameter {
 	result := make(map[string]canvasMediaParameter)
 	headings := canvasParamHeading.FindAllStringSubmatchIndex(description, -1)
 	for i, heading := range headings {
@@ -94,15 +94,21 @@ func canvasDocumentedParameters(description, kind string) map[string]canvasMedia
 			if kind == "image" && name != "images" {
 				continue
 			}
-			// Without a declared count, permit one, not an inferred family-wide limit.
-			param.Max = 1
+			// Models without a known count keep the conservative one-reference default.
+			param.Max = max(1, imageReferenceLimit)
 			if match := canvasParamMax.FindStringSubmatch(note); len(match) > 0 {
 				param.Max, _ = strconv.Atoi(match[1])
 			} else if match := canvasParamRange.FindStringSubmatch(note); len(match) > 0 {
 				param.Min, _ = strconv.Atoi(match[1])
 				param.Max, _ = strconv.Atoi(match[2])
 			}
-			if param.Max < 1 || param.Max > 64 || param.Min < 0 || param.Min > param.Max {
+			if param.Max < 1 || param.Max > 64 {
+				continue
+			}
+			if imageReferenceLimit > 0 {
+				param.Max = min(param.Max, imageReferenceLimit)
+			}
+			if param.Min < 0 || param.Min > param.Max {
 				continue
 			}
 			if param.Required && param.Min == 0 {

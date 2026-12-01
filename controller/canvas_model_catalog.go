@@ -257,15 +257,25 @@ func canvasMediaCapabilities(generation *jsplugin.RoutingGeneration, name, descr
 	}
 	var params map[string]canvasMediaParameter
 	if documented && len(capabilities) == 1 {
-		params = canvasDocumentedParameters(description, capabilities[0])
-		if capabilities[0] == "video" {
+		kind := capabilities[0]
+		imageReferenceLimit := 0
+		if kind == "image" && plugins["lecapi"] {
+			// These LecAPI families support up to nine references in Canvas, even
+			// when their descriptions omit the count. Keep any lower declared limit.
+			switch canvasModelFamily(lookup, "", "") {
+			case "gpt-image-2", "banana":
+				imageReferenceLimit = 9
+			}
+		}
+		params = canvasDocumentedParameters(description, kind, imageReferenceLimit)
+		if kind == "video" {
 			if audio := params["audios"]; audio.Max > 0 && audioRequiresVisual {
 				audio.RequiresVisual = true
 				params["audios"] = audio
 			}
 			// An edited display description may omit the active plugin's controls.
 			if sameVideoContract && videoDescription != description {
-				defaults := canvasDocumentedParameters(videoDescription, "video")
+				defaults := canvasDocumentedParameters(videoDescription, "video", 0)
 				for _, field := range []string{"aspect_ratio", "resolution", "duration"} {
 					if param, ok := defaults[field]; ok {
 						if _, documented := params[field]; !documented {
@@ -309,7 +319,7 @@ func canvasPluginVideoContract(meta jsplugin.Meta, name string, route *model.Cha
 		return jsplugin.ModelDefaults{}, 0
 	}
 	description := defaults.Description["en"]
-	params := canvasDocumentedParameters(description, "video")
+	params := canvasDocumentedParameters(description, "video", 0)
 	if params["first_frame"].Max == 0 {
 		return defaults, 0
 	}
