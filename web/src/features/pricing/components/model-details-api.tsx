@@ -80,7 +80,7 @@ function sampleKind(path: string, model: PricingModel): SampleKind | null {
 function requestBody(
   kind: SampleKind,
   model: PricingModel
-): Record<string, unknown> {
+): Record<string, unknown> | undefined {
   if (kind === 'image' || kind === 'video') {
     return getDocumentedRequestBody(model, kind)
   }
@@ -112,10 +112,11 @@ function buildSample(
   language: Language,
   endpoint: Endpoint,
   baseUrl: string,
-  model: PricingModel
+  model: PricingModel,
+  payload: Record<string, unknown>
 ): string {
   const url = baseUrl + endpoint.path
-  const body = JSON.stringify(requestBody(endpoint.kind, model), null, 2)
+  const body = JSON.stringify(payload, null, 2)
   const isAudio = endpoint.kind === 'speech'
   const multipart = endpoint.kind === 'transcription'
   const anthropic = endpoint.kind === 'anthropic'
@@ -249,14 +250,15 @@ export function ModelDetailsApi(props: {
   const [language, setLanguage] = useState<Language>('curl')
   const endpoint =
     endpoints.find((item) => item.type === selectedType) ?? endpoints[0]
-  if (!endpoint) {
+  const payload = endpoint && requestBody(endpoint.kind, props.model)
+  if (!endpoint || !payload) {
     return (
       <p className='text-muted-foreground text-sm'>
         {t('API examples are not available for this model yet.')}
       </p>
     )
   }
-  const code = buildSample(language, endpoint, baseUrl, props.model)
+  const code = buildSample(language, endpoint, baseUrl, props.model, payload)
   return (
     <section className='stolas-model-api space-y-5'>
       <div className='flex flex-wrap items-center gap-2 rounded-lg border px-3 py-2.5'>
