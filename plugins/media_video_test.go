@@ -44,15 +44,11 @@ func TestMediaVideoRetailRouting(t *testing.T) {
 		{"ling-light", "sd25-720p-per-video-3.5", "", "seedance2.5-LL-XS", "720p", 5, 3.5},
 		{"ling-light", "sd25-720p-per-video-4.5", "seedance2.5-LL-EC", "seedance2.5-LL-EC", "720p", 15, 4.5},
 		{"g7zy", "sd25-720p-per-video-4.5", "", "seedance_v2.5", "720p", 15, 4.5},
+		{"g7zy", "sd25-720p-per-video-4.5", "seedance-2-5-special", "seedance_v2.5", "720p", 5, 4.5},
 		{"g7zy", "sd25-720p-per-video-4.5", "seedance_v2.5_full", "seedance_v2.5_full", "720p", 5, 4.5},
 		{"zenveo", "sd25-720p-per-video-4", "", "活动seedanco2.5-720", "720p", 15, 4},
+		{"zenveo", "sd25-720p-per-video-4", "活动seedanco2.5-720", "活动seedanco2.5-720", "720p", 5, 4},
 		{"zenveo", "sd25-720p-per-video-4", "活动2seadanco2.5-720", "活动2seadanco2.5-720", "720p", 15, 4},
-		{"zenveo", "sd25-720p-per-video-4", "新货seadanco2.5-720", "新货seadanco2.5-720", "720p", 15, 4},
-		{"zenveo", "sd25-720p-per-video-5", "", "按条seedance2.5-720", "720p", 10, 5},
-		{"zenveo", "sd25-720p-per-video-6", "", "全天seedance2.5", "720p", 10, 6},
-		{"zenveo", "sd25-720p-per-second-0.3", "私seadanco2.5-720", "私seadanco2.5-720", "720p", 10, 3},
-		{"zenveo", "seedance-2.0-mini", "", "seedance-2.0-mini", "480p", 5, 0.6},
-		{"zenveo", "seedance-2.0-mini", "", "seedance-2.0-mini", "720p", 5, 0.9},
 	} {
 		t.Run(tc.key+"/"+tc.public+"/"+tc.resolution, func(t *testing.T) {
 			p, ok := gen.Get(tc.key)
@@ -74,12 +70,21 @@ func TestMediaVideoRetailRouting(t *testing.T) {
 			assert.Equal(t, "Bearer fixture", submit.Headers["Authorization"])
 			assert.NotEmpty(t, submit.Headers["Idempotency-Key"])
 			assert.Equal(t, tc.wire, submit.Body["model"])
-			assert.EqualValues(t, tc.seconds, submit.Body["seconds"])
-			if tc.key == "zenveo" && tc.public == "sd25-720p-per-video-4" {
-				assert.NotContains(t, submit.Body, "resolution", "this upstream uses the fixed-resolution model ID")
+			if tc.key == "zenveo" {
+				// An unpinned channel uses both offers, but rebuilding a submission never changes offers.
+				driver["publicTaskId"] = "task_public_a"
+				want := tc.mapped
+				if want == "" {
+					want = "活动2seadanco2.5-720"
+				}
+				for range 2 {
+					require.NoError(t, p.Engine.CallInto(t.Context(), &submit, "buildSubmitRequest", driver))
+					assert.Equal(t, want, submit.Body["model"])
+				}
 			}
-			if tc.key == "zenveo" && tc.public == "seedance-2.0-mini" {
-				assert.Equal(t, tc.resolution, submit.Body["resolution"])
+			assert.EqualValues(t, tc.seconds, submit.Body["seconds"])
+			if tc.key == "zenveo" {
+				assert.NotContains(t, submit.Body, "resolution", "this upstream uses the fixed-resolution model ID")
 			}
 			adaptor := taskplugin.New(p)
 			assert.True(t, adaptor.DisableSubmitRetry())
@@ -91,6 +96,17 @@ func TestMediaVideoRetailRouting(t *testing.T) {
 			require.NoError(t, err)
 			assert.InDelta(t, tc.amount, amount, 1e-8)
 		})
+	}
+	// These are the IDs a new plugin channel offers in the model picker, not wire aliases.
+	for key, public := range map[string][]string{
+		"zenveo":     {"sd25-720p-per-video-4"},
+		"miliapi":    {"sd25-720p-per-video-4", "sd25-720p-per-video-5.5", "nv-kling4.0", "nv-kling4.0-flash"},
+		"ling-light": {"sd25-720p-per-video-3.5", "sd25-720p-per-video-4.5"},
+		"g7zy":       {"fh-magi2", "vm-magi2", "seedance_v2.0_fast", "sd25-720p-per-video-4.5"},
+	} {
+		p, ok := gen.Get(key)
+		require.True(t, ok)
+		assert.ElementsMatch(t, public, p.Meta.Models, key)
 	}
 	for public, providers := range map[string][]string{"sd25-720p-per-video-4": {"miliapi", "zenveo"}, "sd25-720p-per-video-4.5": {"g7zy", "ling-light"}} {
 		var keys []string
@@ -112,7 +128,7 @@ func TestMediaVideoReferencesAndPriceBoundaries(t *testing.T) {
 	}{
 		{"miliapi", "sd25-720p-per-video-4", map[string]any{"images": []string{image}}, "files", []any{map[string]any{"url": image}}},
 		{"ling-light", "sd25-720p-per-video-4.5", map[string]any{"images": []string{image}}, "references", []any{map[string]any{"type": "image", "role": "reference", "source": image}}},
-		{"zenveo", "sd25-720p-per-video-5", map[string]any{"images": []string{image}}, "images", []any{image}},
+		{"zenveo", "sd25-720p-per-video-4", map[string]any{"images": []string{image}}, "images", []any{image}},
 		{"miliapi", "nv-kling4.0", map[string]any{"input_reference": image, "end_image": image + "2"}, "start_image", image},
 		{"miliapi", "nv-kling4.0", map[string]any{"references": klingRefs}, "images", []any{map[string]any{"url": image, "id": "coast"}}},
 	} {
@@ -129,12 +145,16 @@ func TestMediaVideoReferencesAndPriceBoundaries(t *testing.T) {
 	}{
 		{"miliapi", "sd25-720p-per-video-4", "bd-seedance2.5", nil},
 		{"ling-light", "sd25-720p-per-video-4.5", "seedance2.5-LL-XS", nil},
-		{"zenveo", "sd25-720p-per-video-5", "SD2.5-720", nil},
+		{"zenveo", "sd25-720p-per-video-4", "新货seadanco2.5-720", nil}, // ¥3.90 cost, despite sharing the former ¥4 retail tier
+		{"zenveo", "sd25-720p-per-video-4", "SD2.5-720", nil},
+		{"zenveo", "sd25-720p-per-video-5", "", nil},
+		{"zenveo", "活动seedanco2.5-720", "", nil}, // private mapping target, not a client model
+		{"ling-light", "seedance2.5-LL-XS", "", nil},
 		{"miliapi", "nv-kling4.0", "", map[string]any{"seconds": 31}},
 		{"miliapi", "nv-kling4.0", "", map[string]any{"start_image": image, "references": klingRefs}},
-		{"zenveo", "SD2.5-720", "", map[string]any{"metadata": map[string]any{"duration": 1000}}},
-		{"zenveo", "SD2.5-720", "", map[string]any{"seconds": -1}},
-		{"zenveo", "sd25-720p-per-video-5", "", map[string]any{"n": 2}},
+		{"zenveo", "sd25-720p-per-video-4", "", map[string]any{"metadata": map[string]any{"duration": 1000}}},
+		{"zenveo", "sd25-720p-per-video-4", "", map[string]any{"seconds": -1}},
+		{"zenveo", "sd25-720p-per-video-4", "", map[string]any{"n": 2}},
 		{"miliapi", "nv-kling4.0-flash", "", map[string]any{"resolution": "1080p"}},
 		{"miliapi", "sd25-720p-per-video-4", "", map[string]any{"seconds": 4, "videos": []string{"https://cdn.example/clip.mp4"}}},
 		{"ling-light", "sd25-720p-per-video-3.5", "", map[string]any{"ratio": "auto"}},

@@ -17,7 +17,7 @@ const poolTerms = {
   "sd25-720p-per-video-4.5": { min: 5, total: 30, maxAudioVideo: 10 },
 };
 const routes = new Map();
-const pools = new Map();
+const wireAliases = new Map();
 const modelDefaults = {};
 const usageProfiles = [];
 for (const [wire, spec] of Object.entries(catalog)) {
@@ -25,18 +25,19 @@ for (const [wire, spec] of Object.entries(catalog)) {
   const preferred = spec.defaultResolution || resolutions[0];
   const title = spec.title || "Seedance 2.5";
   const quantity = spec.perSecond ? "seconds" : "requests";
-  const names = [wire];
-  // A vendor spelling can be a channel mapping target without becoming a public endpoint.
-  if (spec.legacy) routes.set(spec.legacy, wire);
+  let name = wire;
+  if (spec.legacy) wireAliases.set(spec.legacy, wire);
   if ((spec.family === "sd25" || spec.family === "sd2") && resolutions.length === 1) {
     const rate = retailPrice(spec.costs[preferred], spec);
-    const pool = `${spec.series || spec.family}-${preferred}-per-${spec.perSecond ? "second" : "video"}-${rate}`;
-    if (!pools.has(pool)) {
-      pools.set(pool, new Set());
-      names.push(pool); // This provider's first member is the default when the channel has no mapping.
-    }
-    pools.get(pool).add(wire);
+    name = `${spec.series || spec.family}-${preferred}-per-${spec.perSecond ? "second" : "video"}-${rate}`;
   }
+  // Only the public ID is advertised. Additional vendor spellings are channel mapping targets.
+  const members = routes.get(name);
+  if (members) {
+    members.push(wire);
+    continue;
+  }
+  routes.set(name, [wire]);
   const tiers = resolutions.map((resolution, index) => {
     const price = retailPrice(spec.costs[resolution], spec);
     const tier = `tier("${resolution}", u("${quantity}") * ${price})`;
@@ -45,26 +46,22 @@ for (const [wire, spec] of Object.entries(catalog)) {
   const usage = { [quantity]: { type: "number", unit: spec.perSecond ? "second" : "count", description: unitPrice } };
   if (!spec.perSecond) usage.requests.unitLabel = { en: "video", zh: "条" };
   if (resolutions.length > 1) usage.resolution = { enum: resolutions, description: resolutionLabel };
-  usageProfiles.push({ models: names, schema: usage });
-  for (const name of names) {
-    if (routes.has(name)) throw new Error("Duplicate provider route: " + name);
-    routes.set(name, wire);
-    const allowed = poolTerms[name] || spec;
-    modelDefaults[name] = {
-      displayName: `${title} · ${spec.perSecond ? "按秒" : "按次"}`,
-      vendor: spec.family === "kling" ? "Kling" : "ByteDance",
-      icon: spec.family === "kling" ? "Kling.Color" : "Doubao.Color",
-      description: { en: `${title} video generation at ${resolutions.join(" or ")}`, zh: `${title} 视频生成，支持 ${resolutions.join("、")}` },
-      tags: ["video", spec.perSecond ? "per_second" : "per_request", ...resolutions],
-      billingExpr: tiers.join(" : "),
-      videoSpecs: resolutions.map(resolution => ({ resolution, preferred: resolution === preferred, combinations: [{
-        minima: [0, 0, 0], maxima: spec.media, total: allowed.total, ...(spec.videoSeconds ? { videoTotalSeconds: spec.videoSeconds } : {}),
-      }] })),
-    };
-  }
+  usageProfiles.push({ models: [name], schema: usage });
+  const allowed = poolTerms[name] || spec;
+  modelDefaults[name] = {
+    displayName: `${title} · ${spec.perSecond ? "按秒" : "按次"}`,
+    vendor: spec.family === "kling" ? "Kling" : "ByteDance",
+    icon: spec.family === "kling" ? "Kling.Color" : "Doubao.Color",
+    description: { en: `${title} video generation at ${resolutions.join(" or ")}`, zh: `${title} 视频生成，支持 ${resolutions.join("、")}` },
+    tags: ["video", spec.perSecond ? "per_second" : "per_request", ...resolutions],
+    billingExpr: tiers.join(" : "),
+    videoSpecs: resolutions.map(resolution => ({ resolution, preferred: resolution === preferred, combinations: [{
+      minima: [0, 0, 0], maxima: spec.media, total: allowed.total, ...(spec.videoSeconds ? { videoTotalSeconds: spec.videoSeconds } : {}),
+    }] })),
+  };
 }
 export const meta = {
-  apiVersion: 1, ...provider, version: "1.0.0", author: { name: "QuantumNous" }, website: provider.baseUrl,
+  apiVersion: 1, ...provider, version: "1.1.0", author: { name: "QuantumNous" }, website: provider.baseUrl,
   description: { en: "Video generation", zh: "视频生成" }, fetchMode: "per_task", protocols: ["openai_video"],
   requiredCapabilities: ["submit-no-retry@1"], models: Object.keys(modelDefaults), modelDefaults, usageProfiles,
 };
@@ -140,15 +137,20 @@ const videoFields = new Set(["model", "prompt", "seconds", "duration", "resoluti
 
 function videoOrder(ctx, uploadFiles = false) {
   const selected = ctx.upstreamModel || ctx.model;
-  const wire = routes.get(selected);
-  const poolName = pools.has(ctx.model) ? ctx.model : selected;
-  const pool = pools.get(poolName);
-  const originalWire = routes.get(ctx.model);
-  const changedRoute = originalWire && originalWire !== wire && !pools.has(ctx.model);
-  if (!wire || changedRoute || (pool && !pool.has(wire))) {
-    throw new Error("Model mapping is outside this video price tier");
+  const name = routes.has(ctx.model) ? ctx.model : selected;
+  const members = routes.get(name);
+  if (!members) throw new Error("Model mapping is outside this video price tier");
+  let wire;
+  if (selected === name) {
+    // The host task ID is stable across hook calls. Spread unpinned orders over equivalent offers.
+    const id = ctx.publicTaskId;
+    wire = members[id && members.length > 1 ? id.charCodeAt(id.length - 1) % members.length : 0];
+  } else {
+    wire = wireAliases.get(selected) || selected;
+    if (!members.includes(wire)) throw new Error("Model mapping is outside this video price tier");
   }
-  const spec = poolTerms[poolName] ? { ...catalog[wire], ...poolTerms[poolName] } : catalog[wire];
+  const pool = name !== members[0];
+  const spec = poolTerms[name] ? { ...catalog[wire], ...poolTerms[name] } : catalog[wire];
   const req = ctx.requestBody;
   if (!req || typeof req !== "object" || Array.isArray(req)) throw new Error("Video request must be an object");
   for (const field of Object.keys(req)) {
