@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useNavigate, useParams, useSearch } from '@tanstack/react-router'
+import { Link, useNavigate, useParams, useSearch } from '@tanstack/react-router'
 import { ArrowLeft, ChevronDown, Code2, HeartPulse, Layers } from 'lucide-react'
 import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
@@ -43,6 +43,7 @@ import '@/styles/stolas-model-details.css'
 import { DEFAULT_TOKEN_UNIT } from '../constants'
 import { useBillingTime } from '../hooks/use-billing-time'
 import { usePricingData } from '../hooks/use-pricing-data'
+import { ARK_VIDEO_PATH, ARK_VIDEO_TYPE } from '../lib/ark-video'
 import {
   getDynamicPriceUnitLabelKey,
   getDynamicPricingSummary,
@@ -202,6 +203,15 @@ function ModelHeader(props: { model: PricingModel }) {
         <p className='stolas-model-detail-description'>{description}</p>
       )}
       <div className='mt-5 flex flex-wrap items-center gap-3'>
+        {model.supported_endpoint_types?.includes(ARK_VIDEO_TYPE) && (
+          <Link
+            to='/docs'
+            search={{ endpoint: 'ark-video-create', model: model.model_name }}
+            className='text-primary font-mono text-xs break-all hover:underline'
+          >
+            POST {ARK_VIDEO_PATH}
+          </Link>
+        )}
         {status?.canvas_enabled && (
           <Button
             variant='secondary'
@@ -780,12 +790,7 @@ export function ModelDetails() {
           usdExchangeRate={usdExchangeRate ?? 1}
           tokenUnit={tokenUnit}
           showRechargePrice={search.rechargePrice ?? false}
-          endpointMap={
-            (endpointMap as Record<
-              string,
-              { path?: string; method?: string }
-            >) || {}
-          }
+          endpointMap={endpointMap}
         />
       </div>
     </PublicLayout>

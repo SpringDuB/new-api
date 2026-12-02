@@ -27,6 +27,11 @@ import { CopyButton } from '@/components/copy-button'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useStatus } from '@/hooks/use-status'
 
+import {
+  ARK_VIDEO_PATH,
+  ARK_VIDEO_TYPE,
+  arkVideoRequest,
+} from '../lib/ark-video'
 import { getModelCategory } from '../lib/model-categories'
 import {
   getDocumentedRequestBody,
@@ -43,11 +48,17 @@ type SampleKind =
   | 'gemini'
   | 'image'
   | 'video'
+  | 'ark-video'
   | 'embeddings'
   | 'rerank'
   | 'speech'
   | 'transcription'
-type Endpoint = { type: string; path: string; method: string; kind: SampleKind }
+type Endpoint = {
+  type: string
+  path: string
+  method: string
+  kind: SampleKind
+}
 const LANGUAGES: Record<Language, string> = {
   curl: 'cURL',
   python: 'Python',
@@ -64,6 +75,7 @@ function sampleKind(path: string, model: PricingModel): SampleKind | null {
   if (path.endsWith('/messages')) return 'anthropic'
   if (path.includes(':generateContent')) return 'gemini'
   if (path.endsWith('/images/generations')) return 'image'
+  if (path === ARK_VIDEO_PATH) return 'ark-video'
   if (path.endsWith('/videos')) return 'video'
   if (path.endsWith('/embeddings')) return 'embeddings'
   if (path.endsWith('/rerank')) return 'rerank'
@@ -80,12 +92,18 @@ function sampleKind(path: string, model: PricingModel): SampleKind | null {
 function requestBody(
   kind: SampleKind,
   model: PricingModel
-): Record<string, unknown> {
+): Record<string, unknown> | undefined {
+  if (kind === 'ark-video') {
+    const example = getDocumentedRequestBody(model, 'video')
+    return example && arkVideoRequest(example)
+  }
   if (kind === 'image' || kind === 'video') {
     return getDocumentedRequestBody(model, kind)
   }
   if (kind === 'gemini') {
-    return { contents: [{ parts: [{ text: 'Explain how a rainbow forms.' }] }] }
+    return {
+      contents: [{ parts: [{ text: 'Explain how a rainbow forms.' }] }],
+    }
   }
   const body: Record<string, unknown> = { model: model.model_name }
   if (kind === 'chat' || kind === 'anthropic') {
@@ -112,10 +130,11 @@ function buildSample(
   language: Language,
   endpoint: Endpoint,
   baseUrl: string,
-  model: PricingModel
+  model: PricingModel,
+  payload: Record<string, unknown>
 ): string {
   const url = baseUrl + endpoint.path
-  const body = JSON.stringify(requestBody(endpoint.kind, model), null, 2)
+  const body = JSON.stringify(payload, null, 2)
   const isAudio = endpoint.kind === 'speech'
   const multipart = endpoint.kind === 'transcription'
   const anthropic = endpoint.kind === 'anthropic'
@@ -248,15 +267,18 @@ export function ModelDetailsApi(props: {
   const [selectedType, setSelectedType] = useState('')
   const [language, setLanguage] = useState<Language>('curl')
   const endpoint =
-    endpoints.find((item) => item.type === selectedType) ?? endpoints[0]
-  if (!endpoint) {
+    endpoints.find((item) => item.type === selectedType) ??
+    endpoints.find((item) => item.type === ARK_VIDEO_TYPE) ??
+    endpoints[0]
+  const payload = endpoint && requestBody(endpoint.kind, props.model)
+  if (!endpoint || !payload) {
     return (
       <p className='text-muted-foreground text-sm'>
         {t('API examples are not available for this model yet.')}
       </p>
     )
   }
-  const code = buildSample(language, endpoint, baseUrl, props.model)
+  const code = buildSample(language, endpoint, baseUrl, props.model, payload)
   return (
     <section className='stolas-model-api space-y-5'>
       <div className='flex flex-wrap items-center gap-2 rounded-lg border px-3 py-2.5'>
@@ -306,7 +328,7 @@ export function ModelDetailsApi(props: {
           'Set NEW_API_KEY to your API key. Replace example media URLs and file paths with your own before sending the request.'
         )}
       </p>
-      {endpoint.kind === 'video' && (
+      {(endpoint.kind === 'video' || endpoint.kind === 'ark-video') && (
         <section className='stolas-model-video-workflow'>
           <h3 className='mb-3 text-sm font-medium'>
             {t('Retrieve your video')}
@@ -319,18 +341,28 @@ export function ModelDetailsApi(props: {
               </code>
               <p className='text-muted-foreground mt-1 text-xs'>
                 {t(
-                  'Query the task until its status is completed. Stop if it fails.'
+                  endpoint.kind === 'ark-video'
+                    ? 'Query the task until it succeeds or fails.'
+                    : 'Query the task until its status is completed. Stop if it fails.'
                 )}
               </p>
             </li>
-            <li>
-              <code>
-                GET {endpoint.path}/{'{task_id}'}/content
-              </code>
-              <p className='text-muted-foreground mt-1 text-xs'>
-                {t('Download the completed video using the same API key.')}
-              </p>
-            </li>
+            {endpoint.kind === 'ark-video' ? (
+              <li>
+                {t(
+                  'When status is succeeded, download the video from content.video_url.'
+                )}
+              </li>
+            ) : (
+              <li>
+                <code>
+                  GET {endpoint.path}/{'{task_id}'}/content
+                </code>
+                <p className='text-muted-foreground mt-1 text-xs'>
+                  {t('Download the completed video using the same API key.')}
+                </p>
+              </li>
+            )}
           </ol>
         </section>
       )}

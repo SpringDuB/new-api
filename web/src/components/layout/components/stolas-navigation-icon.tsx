@@ -72,6 +72,7 @@ const DESTINATION_ICONS = [
   ['admin', Settings02Icon],
   ['settings', Settings02Icon],
   ['canvas', PenTool03Icon],
+  ['/docs', BookOpen01Icon],
   ['docs', BookOpen01Icon],
 ] as const
 

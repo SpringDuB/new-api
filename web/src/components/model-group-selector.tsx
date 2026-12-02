@@ -111,6 +111,7 @@ const ModelTriggerButton = React.forwardRef<
     ref={ref}
     variant='outline'
     role='combobox'
+    aria-label={currentLabel}
     size='sm'
     disabled={isDisabled}
     className={cn(

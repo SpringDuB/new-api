@@ -23,6 +23,7 @@ import { ModelCapabilities } from '../components/model-capabilities'
 import {
   getDocumentedParameters,
   getDocumentedRequestBody,
+  getDocumentedRequestExamples,
   resolveCatalogApiBaseUrl,
 } from '../lib/model-documentation'
 import type { PricingModel } from '../types'
@@ -61,6 +62,52 @@ describe('published model capabilities', () => {
     ).toBe(true)
     expect(screen.queryByText('video_input')).not.toBeInTheDocument()
     expect(screen.queryByText('Context')).not.toBeInTheDocument()
+  })
+  it('keeps reference alternatives separate at the documented resolution', () => {
+    const item: PricingModel = {
+      ...model,
+      description:
+        'prompt: required string; resolution: options: 480p / 720p, default 720p; aspect_ratio: Aspect ratios by resolution: 480p (1:1) | 720p (9:16); images: optional array; videos: optional array; audios: optional array; seed: not supported by this model',
+      video_specs: [
+        {
+          resolution: '480p',
+          combinations: [{ minima: [0, 1, 0], maxima: [0, 1, 1], total: 2 }],
+        },
+        {
+          resolution: '720p',
+          preferred: true,
+          combinations: [
+            { minima: [1, 0, 0], maxima: [1, 0, 1], total: 2 },
+            { minima: [0, 0, 0], maxima: [1, 0, 0], total: 1 },
+          ],
+        },
+      ],
+    }
+    const examples = getDocumentedRequestExamples(item, 'video')
+    expect(examples?.basic).toEqual(getDocumentedRequestBody(item, 'video'))
+    expect(examples?.basic).toEqual({
+      model: item.model_name,
+      prompt: expect.any(String),
+    })
+    expect(examples?.settings).toEqual({
+      ...examples?.basic,
+      resolution: '720p',
+      aspect_ratio: '9:16',
+    })
+    expect(examples?.audios).toEqual({
+      ...examples?.basic,
+      images: ['https://example.com/reference.png'],
+      audios: ['https://example.com/reference.mp3'],
+    })
+    expect(examples?.videos).toBeUndefined()
+  })
+  it('does not invent a payload when a required field has no documented example value', () => {
+    const item = {
+      ...model,
+      description: 'prompt: required; custom_options: required object',
+    }
+    expect(getDocumentedRequestExamples(item, 'video')).toBeUndefined()
+    expect(getDocumentedRequestBody(item, 'video')).toBeUndefined()
   })
   it('parses new model fields on selection without a per-model definition', () => {
     const { rerender } = render(<ModelCapabilities model={model} />)

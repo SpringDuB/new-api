@@ -78,7 +78,22 @@ export type VideoUnitRate = {
   amount: number
 }
 
+export type VideoControls = {
+  aspectRatios: readonly string[]
+  defaultAspectRatio: string
+  minSeconds: number
+  maxSeconds: number
+  defaultSeconds: number
+  frameInputs?: number
+  maxAudioVideo?: number
+  minClipSeconds?: number
+  maxClipTotalSeconds?: number
+  fullReferenceMinSeconds?: number
+  shortMaxImages?: number
+}
+
 export type CatalogVideoSpec = {
+  controls?: VideoControls
   provider?: string
   duration_tier?: string
   duration_label?: Record<string, string>
@@ -187,7 +202,7 @@ export type PricingData = {
   vendors: PricingVendor[]
   group_ratio: Record<string, number>
   usable_group: Record<string, { desc: string; ratio: number }>
-  supported_endpoint: Record<string, string>
+  supported_endpoint: Record<string, { path?: string; method?: string }>
   auto_groups: string[]
 }
 
