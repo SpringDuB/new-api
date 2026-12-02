@@ -309,11 +309,11 @@ func TestCanvasPublishedMediaPools(t *testing.T) {
 				return payload.Data
 			}
 			// The square and the signed-in Canvas must agree even with mapped vendor IDs.
-			const four, special = "sd25-720p-per-video-4", "sd25-720p-per-video-4.5"
-			require.NoError(t, db.Model(token).Updates(map[string]any{"model_limits_enabled": true, "model_limits": four + "," + special}).Error)
+			const three, special = "sd25-720p-per-video-3", "sd25-720p-per-video-4.5"
+			require.NoError(t, db.Model(token).Updates(map[string]any{"model_limits_enabled": true, "model_limits": three + "," + special}).Error)
 			var mili *model.Channel
 			for _, spec := range []struct{ plugin, id, target, group string }{
-				{"zenveo", four, "活动2seadanco2.5-720", "default"}, {"miliapi", four, "ak-seedance2.5", "default"},
+				{"zenveo", three, "活动2seadanco2.5-720", "default"}, {"miliapi", three, "ak-seedance2.5", "default"},
 				{"ling-light", special, "seedance2.5-LL-EC", "default"}, {"g7zy", special, "seedance_v2.5_full", "private"},
 			} {
 				mapping, err := common.Marshal(map[string]string{spec.id: spec.target})
@@ -330,7 +330,7 @@ func TestCanvasPublishedMediaPools(t *testing.T) {
 			model.InvalidatePricingCache()
 			pools := catalog()
 			require.Len(t, pools, 2)
-			for i, id := range []string{four, special} {
+			for i, id := range []string{three, special} {
 				entry := pools[i]
 				require.Equal(t, id, entry.ID)
 				assert.True(t, entry.ParametersAuthoritative)
@@ -343,7 +343,7 @@ func TestCanvasPublishedMediaPools(t *testing.T) {
 				assert.Equal(t, 10, entry.Parameters["audios"].Max)
 				assert.NotContains(t, entry.Parameters, "first_frame")
 				require.NotNil(t, entry.Price)
-				assert.Equal(t, []canvasPriceAmount{{Unit: "request", Amount: 4 + float64(i)/2}}, entry.Price.Estimate)
+				assert.Equal(t, []canvasPriceAmount{{Unit: "request", Amount: map[string]float64{three: 3, special: 4.5}[id]}}, entry.Price.Estimate)
 			}
 			assert.Equal(t, 2, pools[0].Parameters["reference_clips"].MinClipSeconds)
 			assert.Equal(t, 30, pools[0].Parameters["reference_media"].Max)
@@ -353,6 +353,42 @@ func TestCanvasPublishedMediaPools(t *testing.T) {
 			require.Len(t, pools, 2)
 			assert.Zero(t, pools[0].Parameters["reference_clips"].MinClipSeconds, "disabled routes must not constrain the remaining offer")
 			assert.Equal(t, "720p", pools[0].Parameters["resolution"].Default)
+			// The client keeps the official ID while this channel pins an Ark price offer.
+			const flash = "doubao-seedance-2-5-flash-261115"
+			mapped, err := common.Marshal(map[string]string{flash: flash + "-tier46"})
+			require.NoError(t, err)
+			ch := &model.Channel{Name: "not-public-ark", Group: "default", Key: "fixture", Type: constant.ChannelTypeTaskPlugin, Status: common.ChannelStatusEnabled, Models: flash, ModelMapping: common.GetPointer(string(mapped))}
+			ch.SetSetting(dto.ChannelSettings{TaskPluginKey: "doubao"})
+			require.NoError(t, ch.Insert())
+			require.NoError(t, db.Model(token).Update("model_limits", flash).Error)
+			model.InitChannelCache()
+			model.InvalidatePricingCache()
+			entries := catalog()
+			require.Len(t, entries, 1)
+			assert.Equal(t, flash, entries[0].ID)
+			assert.Equal(t, []string{"720p"}, entries[0].Parameters["resolution"].Values)
+			require.NotNil(t, entries[0].Price)
+			engine.GET("/api/pricing", GetPricing)
+			rec := httptest.NewRecorder()
+			engine.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/pricing", nil))
+			require.Equal(t, http.StatusOK, rec.Code)
+			var square struct{ Data []catalogPricingModel }
+			require.NoError(t, common.Unmarshal(rec.Body.Bytes(), &square))
+			idx := slices.IndexFunc(square.Data, func(p catalogPricingModel) bool { return p.ModelName == flash })
+			require.GreaterOrEqual(t, idx, 0)
+			row := square.Data[idx]
+			assert.NotContains(t, rec.Body.String(), "-tier46")
+			assert.Contains(t, row.SupportedEndpointTypes, constant.EndpointTypeArkVideo)
+			assert.Contains(t, row.SupportedEndpointTypes, constant.EndpointTypeOpenAIVideo)
+			assert.Contains(t, row.BillingExpr, "25.392")
+			assert.Contains(t, row.BillingExpr, "15.456")
+			assert.NotEmpty(t, row.VideoSpecs)
+			assert.NotEmpty(t, row.Description)
+			// An additional channel selling the unmapped model makes a single discounted quote incorrect.
+			unbound := &model.Channel{Type: constant.ChannelTypeTaskPlugin}
+			unbound.SetSetting(dto.ChannelSettings{TaskPluginKey: "doubao"})
+			original := model.Pricing{ModelName: flash}
+			assert.Equal(t, original, catalogReachablePricing(original, []*model.Channel{ch, unbound}, jsplugin.DefaultRegistry.Generation()))
 		})
 	}
 }
@@ -362,12 +398,13 @@ func TestCanvasLecAPIVideoPoolRatios(t *testing.T) {
 	require.NoError(t, err)
 	plugin, err := jsplugin.NewRegistry().RegisterFactory(source, jsplugin.Options{Key: "lecapi"})
 	require.NoError(t, err)
+	assert.NotContains(t, plugin.Meta.Models, "seedance-2-5-per-token", "the only upstream for this legacy pool was retired")
 	for _, tc := range []struct {
 		name   string
 		ratios []string
 	}{
 		{"seedance-2-5-per-second", []string{"16:9", "9:16", "1:1", "4:3", "3:4", "21:9"}},
-		{"seedance-2-5-per-token", []string{"16:9", "9:16", "1:1", "21:9", "4:3", "3:4", "adaptive"}},
+		{"sd25-720p-per-video-3", []string{"16:9", "9:16", "1:1", "4:3", "3:4", "21:9"}},
 		{"seedance-2-0-per-second", []string{"16:9", "9:16", "1:1", "4:3", "3:4", "21:9"}},
 
 		{"seedance-2-0-fast-per-second", []string{"16:9", "9:16", "1:1", "4:3", "3:4", "21:9", "auto"}},

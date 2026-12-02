@@ -1,6 +1,6 @@
-// LecAPI public media catalog and pricing snapshot: 2026-11-30.
+// LecAPI public media catalog and pricing snapshot: 2026-12-02.
 // Sources: https://api.lecapi.net/api/media-models/catalog, /api/pricing, and authenticated /v1/models.
-// Catalog version: sha256:a2dd8715c791a0b2527913181235b9e26300e5857d97efeef56dd80e02194fce.
+// Catalog version: sha256:c67c74cc24f52e622e51e4f2d926627d7962bf7dc74fe418fb5f32e61c5898e2.
 // Pricing version: a42d372ccf0b5dd13ecf71203521f9d2.
 // New routes were cross-checked against public pricing and the authenticated /v1/models list.
 // The catalog determines media kinds; this plugin serves only image and video generation.
@@ -10,6 +10,202 @@
 // TinySnow Image 2 follows its Base64-only docs rather than the url capability.
 // Missing or unverifiable prices remain unconfigured.
 const MODELS = {
+  "lec-ac-magi-2": {
+    kind: "video", name: "MAGI-2（AC）", icon: "SandAI.Color",
+    tags: ["image", "video", "audio", "per_request"],
+    max_reference_total: 20,
+    parameters: {
+      prompt: { type: "string", required: true, maxLength: 5000 },
+      duration: { type: "integer", required: true, default: 5, min: 4, max: 30, step: 1 },
+      aspect_ratio: { type: "enum", default: "16:9", values: ["16:9", "9:16", "1:1", "4:3", "3:4", "21:9"] },
+      resolution: { type: "enum", default: "1080p", values: ["1080p"] },
+      images: { type: "array", constraints: { max_items: 10, url_schemes: ["https"] } },
+      videos: { type: "array", constraints: { max_items: 5, url_schemes: ["https"] } },
+      audios: { type: "array", constraints: { max_items: 5, url_schemes: ["https"] } },
+    },
+    billing: { billing_unit: "request", resolution_prices: { "1080p": 3.5 } },
+  },
+  "lec-ap-magi-2-12s": {
+    kind: "video", name: "MAGI-2 12s（AP）", icon: "SandAI.Color",
+    tags: ["image", "video", "audio", "per_request"],
+    face_policy: "supported",
+    max_reference_total: 20,
+    parameters: {
+      prompt: { type: "string", required: true, maxLength: 10000 },
+      duration: { type: "integer", default: 5, min: 4, max: 12, step: 1 },
+      aspect_ratio: { type: "enum", default: "16:9", values: ["16:9", "9:16", "1:1", "4:3", "3:4", "21:9"] },
+      resolution: { type: "enum", default: "1080p", values: ["1080p"] },
+      images: { type: "array", constraints: { max_items: 10, url_schemes: ["https"] } },
+      videos: { type: "array", constraints: { max_items: 5, url_schemes: ["https"] } },
+      audios: { type: "array", constraints: { max_items: 5, url_schemes: ["https"] } },
+    },
+    billing: { billing_unit: "request", resolution_prices: { "1080p": 1.3 } },
+  },
+  "lec-ap-seedance-2-5-wj": {
+    kind: "video", name: "Seedance 2.5（AP）", icon: "Doubao.Color",
+    tags: ["image", "video", "audio", "per_request"],
+    face_policy: "supported",
+    max_reference_total: 50,
+    parameters: {
+      prompt: { type: "string", required: true, maxLength: 10000 },
+      duration: { type: "integer", default: 5, min: 4, max: 30, step: 1 },
+      aspect_ratio: { type: "enum", default: "16:9", values: ["16:9", "9:16", "1:1", "4:3", "3:4", "21:9"] },
+      resolution: { type: "enum", default: "720p", values: ["720p"] },
+      images: { type: "array", constraints: { max_items: 30, url_schemes: ["https"] } },
+      videos: { type: "array", constraints: { max_items: 10, url_schemes: ["https"] } },
+      audios: { type: "array", constraints: { max_items: 10, url_schemes: ["https"] } },
+    },
+    billing: { billing_unit: "request", resolution_prices: { "720p": 3.5 } },
+  },
+  "lec-hc-seedance-2-5-720p": {
+    kind: "video", name: "Seedance 2.5 301010（HC）", icon: "Doubao.Color",
+    tags: ["image", "video", "audio", "per_request"],
+    face_policy: "native",
+    parameters: {
+      prompt: { type: "string", required: true },
+      duration: { type: "integer", required: true, default: 5, min: 4, max: 30, step: 1 },
+      aspect_ratio: { type: "enum", default: "16:9", values: ["16:9", "9:16", "1:1", "4:3", "3:4", "21:9"] },
+      resolution: { type: "enum", default: "720p", values: ["720p"] },
+      images: { type: "array", constraints: { max_items: 30, url_schemes: ["https"] } },
+      videos: { type: "array", constraints: { max_items: 10, url_schemes: ["https"] } },
+      audios: { type: "array", constraints: { max_items: 10, url_schemes: ["https"] } },
+    },
+    billing: { billing_unit: "request", resolution_prices: { "720p": 2.8 } },
+  },
+  "lec-hn-wan-3-0-lm": {
+    kind: "video", name: "Wan 3.0（HN）", icon: "Wan.Color",
+    tags: ["image", "audio", "per_request"],
+    face_policy: "supported",
+    max_reference_total: 15,
+    parameters: {
+      prompt: { type: "string", required: true, maxLength: 10000 },
+      duration: { type: "integer", default: 5, min: 5, max: 20, step: 1 },
+      aspect_ratio: { type: "enum", default: "16:9", values: ["16:9", "9:16", "1:1", "4:3", "3:4", "21:9"] },
+      resolution: { type: "enum", default: "480p", values: ["480p"] },
+      images: { type: "array", constraints: { max_items: 10, url_schemes: ["https"] } },
+      audios: { type: "array", constraints: { max_items: 5, url_schemes: ["https"] } },
+    },
+    billing: { billing_unit: "request", resolution_prices: { "480p": 1.5 } },
+  },
+  "lec-io-seedance-2-5": {
+    kind: "video", name: "Seedance 2.5（IO）", icon: "Doubao.Color",
+    tags: ["image", "video", "audio", "per_request"],
+    max_reference_total: 50,
+    parameters: {
+      prompt: { type: "string", required: true, maxLength: 10000 },
+      duration: { type: "integer", default: 5, min: 4, max: 30, step: 1 },
+      aspect_ratio: { type: "enum", default: "16:9", values: ["16:9", "9:16", "1:1", "4:3", "3:4", "21:9"] },
+      resolution: { type: "enum", default: "720p", values: ["720p"] },
+      images: { type: "array", constraints: { max_items: 30, url_schemes: ["https"] } },
+      videos: { type: "array", constraints: { max_items: 10, url_schemes: ["https"] } },
+      audios: { type: "array", constraints: { max_items: 10, url_schemes: ["https"] } },
+    },
+    billing: { billing_unit: "request", resolution_prices: { "720p": 3.5 } },
+  },
+  "lec-mf-seedance-2-5-mt": {
+    kind: "video", name: "Seedance 2.5 MT（MF）", icon: "Doubao.Color",
+    tags: ["image", "video", "audio", "per_request"],
+    face_policy: "native",
+    max_reference_total: 30,
+    parameters: {
+      prompt: { type: "string", required: true, maxLength: 10000 },
+      duration: { type: "integer", default: 4, min: 4, max: 30, step: 1 },
+      aspect_ratio: { type: "enum", default: "16:9", values: ["16:9", "9:16", "1:1", "4:3", "3:4", "21:9"] },
+      resolution: { type: "enum", default: "720p", values: ["720p"] },
+      images: { type: "array", constraints: { max_items: 30, url_schemes: ["https"] } },
+      videos: { type: "array", constraints: { max_items: 10, url_schemes: ["https"] } },
+      audios: { type: "array", constraints: { max_items: 10, url_schemes: ["https"] } },
+    },
+    billing: { billing_unit: "request", resolution_prices: { "720p": 4.5 } },
+  },
+  "lec-mw-wan-3-0-deal": {
+    kind: "video", name: "Wan 3.0（MW）", icon: "Wan.Color",
+    tags: ["image", "video", "audio", "per_request"],
+    max_reference_total: 20,
+    parameters: {
+      prompt: { type: "string", required: true, maxLength: 5000 },
+      duration: { type: "integer", default: 5, min: 5, max: 30, step: 1 },
+      aspect_ratio: { type: "enum", default: "16:9", values: ["16:9", "9:16", "4:3", "3:4", "1:1"] },
+      resolution: { type: "enum", default: "480p", values: ["480p"] },
+      images: { type: "array", constraints: { max_items: 10, url_schemes: ["http", "https"] } },
+      videos: { type: "array", constraints: { max_items: 5, url_schemes: ["http", "https"] } },
+      audios: { type: "array", constraints: { max_items: 5, url_schemes: ["http", "https"] } },
+    },
+    billing: { billing_unit: "request", resolution_prices: { "480p": 1.3 } },
+  },
+  "lec-tt-gemini-omni-1-2-flash": {
+    kind: "video", name: "Gemini Omni 1.2 Flash（TT）", icon: "Gemini.Color",
+    tags: ["image", "per_request"],
+    max_reference_total: 7,
+    parameters: {
+      prompt: { type: "string", required: true, maxLength: 10000 },
+      duration: { type: "integer", default: 5, min: 3, max: 15, step: 1 },
+      aspect_ratio: { type: "enum", default: "16:9", values: ["16:9", "9:16"] },
+      resolution: { type: "enum", default: "720p", values: ["720p"] },
+      images: { type: "array", constraints: { max_items: 7, url_schemes: ["https"] } },
+    },
+    billing: { billing_unit: "request", resolution_prices: { "720p": 1.5 } },
+  },
+  "lec-vg-sd-2-0-mini-cc": {
+    kind: "video", name: "Seedance 2.0 Mini CC（VG）", icon: "Doubao.Color",
+    tags: ["image", "audio", "per_request"],
+    max_reference_total: 12,
+    parameters: {
+      prompt: { type: "string", required: true },
+      duration: { type: "integer", required: true, default: 5, min: 4, max: 15, step: 1 },
+      aspect_ratio: { type: "enum", default: "16:9", values: ["16:9", "9:16", "1:1", "4:3", "3:4", "21:9"] },
+      resolution: { type: "enum", default: "720p", values: ["720p"] },
+      images: { type: "array", constraints: { max_items: 9, url_schemes: ["http", "https"], allow_data_url: true } },
+      audios: { type: "array", constraints: { max_items: 3, url_schemes: ["http", "https"], allow_data_url: true } },
+    },
+    billing: { billing_unit: "request", resolution_prices: { "720p": 0.8 } },
+  },
+  "lec-vg-sd-2-5-max": {
+    kind: "video", name: "Seedance 2.5 Max（VG）", icon: "Doubao.Color",
+    tags: ["image", "video", "audio", "per_request"],
+    max_reference_total: 50,
+    parameters: {
+      prompt: { type: "string", required: true },
+      duration: { type: "integer", default: 30, min: 30, max: 30, values: [30] },
+      aspect_ratio: { type: "enum", default: "16:9", values: ["16:9", "9:16", "1:1", "4:3", "3:4", "21:9"] },
+      resolution: { type: "enum", default: "720p", values: ["720p"] },
+      images: { type: "array", constraints: { max_items: 30, url_schemes: ["http", "https"], allow_data_url: true } },
+      videos: { type: "array", constraints: { max_items: 10, url_schemes: ["https"] } },
+      audios: { type: "array", constraints: { max_items: 10, url_schemes: ["http", "https"], allow_data_url: true } },
+    },
+    billing: { billing_unit: "request", resolution_prices: { "720p": 4.5 } },
+  },
+  "lec-vp-seedance-2-5-n": {
+    kind: "video", name: "Seedance 2.5 N（VP）", icon: "Doubao.Color",
+    tags: ["image", "video", "audio", "per_request"],
+    face_policy: "supported",
+    max_reference_total: 50,
+    parameters: {
+      prompt: { type: "string", required: true },
+      duration: { type: "integer", required: true, default: 5, min: 5, max: 30, step: 1 },
+      aspect_ratio: { type: "enum", default: "16:9", values: ["16:9", "9:16", "1:1", "4:3", "3:4", "21:9"] },
+      resolution: { type: "enum", default: "720p", values: ["720p", "480p"] },
+      images: { type: "array", constraints: { max_items: 30, url_schemes: ["https"], mime_types: ["image/png", "image/jpeg", "image/webp"], max_bytes: 20971520 } },
+      videos: { type: "array", constraints: { max_items: 10, url_schemes: ["https"], mime_types: ["video/mp4", "video/webm", "video/quicktime"], max_bytes: 20971520 } },
+      audios: { type: "array", constraints: { max_items: 10, url_schemes: ["https"], mime_types: ["audio/aac", "audio/flac", "audio/mp4", "audio/mpeg", "audio/ogg", "audio/wav", "audio/x-wav"], max_bytes: 20971520 } },
+    },
+    billing: { billing_unit: "request", resolution_prices: { "480p": 3.5, "720p": 4.2 } },
+  },
+  "lec-zv-seedance-2-5": {
+    kind: "video", name: "Seedance 2.5（ZV）", icon: "Doubao.Color",
+    tags: ["image", "video", "audio", "per_request"],
+    max_reference_total: 50,
+    parameters: {
+      prompt: { type: "string", required: true, maxLength: 20000 },
+      duration: { type: "integer", default: 5, min: 5, max: 30, step: 1 },
+      aspect_ratio: { type: "enum", default: "16:9", values: ["16:9", "9:16", "1:1", "4:3", "3:4", "21:9"] },
+      resolution: { type: "enum", default: "720p", values: ["720p"] },
+      images: { type: "array", constraints: { max_items: 30, url_schemes: ["https"] } },
+      videos: { type: "array", constraints: { max_items: 10, url_schemes: ["https"] } },
+      audios: { type: "array", constraints: { max_items: 10, url_schemes: ["https"] } },
+    },
+    billing: { billing_unit: "request", resolution_prices: { "720p": 4 } },
+  },
   "lec-qora-seedance-2-5-flash": {
     kind: "video",
     name: "Seedance 2.5 Flash 官渠（QR）",
@@ -312,19 +508,17 @@ const MODELS = {
     billing: { billing_unit: "request", price_per_request: 5 },
   },
   "lec-rs-seedance-2-0-fast": {
-    retired: true,
-    kind: "video",
-    name: "Seedance 2.0 Fast（RS）",
-    icon: "Doubao.Color",
-    tags: ["fast", "720p", "image", "face", "per_request"],
+    kind: "video", name: "Seedance 2.0 Fast（RS）", icon: "Doubao.Color",
+    tags: ["image", "per_request"],
+    face_policy: "supported",
     parameters: {
       prompt: { type: "string", required: true },
       duration: { type: "integer", default: 10, values: [5, 10, 15], min: 5, max: 15 },
       aspect_ratio: { type: "enum", default: "16:9", values: ["16:9", "9:16", "1:1", "4:3", "3:4"] },
-      images: { type: "array", constraints: { max_items: 9, url_schemes: ["http", "https"] } },
       resolution: { type: "enum", default: "720p", values: ["720p"] },
+      images: { type: "array", constraints: { max_items: 9, url_schemes: ["http", "https"] } },
     },
-    billing: { billing_unit: "request", price_per_request: 1, resolution_prices: { "720p": 1 } },
+    billing: { billing_unit: "request", resolution_prices: { "720p": 1 } },
   },
   "lec-mj-seedance-2-5-fd-720p": {
     retired: true,
@@ -640,7 +834,7 @@ const MODELS = {
       audios: { type: "array", constraints: { max_items: 10, url_schemes: ["https"] } },
       resolution: { type: "enum", default: "720p", values: ["720p"] },
     },
-    billing: { billing_unit: "request", price_per_request: 5, resolution_prices: { "720p": 5 } },
+    billing: { billing_unit: "request", price_per_request: 3.5, resolution_prices: { "720p": 3.5 } },
   },
   "lec-ty-seedance-2-5-1050-flxd": {
     kind: "video",
@@ -673,19 +867,16 @@ const MODELS = {
     billing: { billing_unit: "request", price: 0.13 },
   },
   "lec-vw-seedance-2-0-fast": {
-    retired: true,
-    kind: "video",
-    name: "Seedance 2.0 Fast（VW）",
-    icon: "Doubao.Color",
-    tags: ["fast", "image", "per_request"],
+    kind: "video", name: "Seedance 2.0 Fast（VW）", icon: "Doubao.Color",
+    tags: ["image", "per_request"],
     parameters: {
       prompt: { type: "string", required: true },
+      duration: { type: "integer", default: 15, min: 15, max: 15, values: [15] },
       aspect_ratio: { type: "enum", default: "auto", values: ["auto", "16:9", "9:16", "1:1", "4:3", "3:4", "21:9"] },
-      images: { type: "array", required: true, constraints: { min_items: 1, max_items: 9, url_schemes: ["https"], max_bytes: 15728640 } },
       resolution: { type: "enum", default: "720p", values: ["720p"] },
-      duration: { type: "integer", default: 15, values: [15], min: 15, max: 15 },
+      images: { type: "array", required: true, constraints: { min_items: 1, max_items: 9, url_schemes: ["https"], max_bytes: 15728640 } },
     },
-    billing: { billing_unit: "request", price_per_request: 1.3 },
+    billing: { billing_unit: "request", resolution_prices: { "720p": 0.9 } },
   },
   "lec-ac-image-2-5-flare": {
     kind: "image",
@@ -1156,7 +1347,7 @@ const MODELS = {
       audios: { type: "array", constraints: { max_items: 10, url_schemes: ["https"] } },
       resolution: { type: "enum", default: "720p", values: ["720p"] },
     },
-    billing: { billing_unit: "request", resolution_prices: { "720p": 5 }, price_per_request: 5 },
+    billing: { billing_unit: "request", resolution_prices: { "720p": 3.5 }, price_per_request: 3.5 },
     max_reference_total: 50,
   },
   "lec-nw-image-2": {
@@ -1535,21 +1726,19 @@ const MODELS = {
     billing: { billing_unit: "request", resolution_prices: { "720p": 4 }, price_per_request: 4 },
   },
   "lec-vg-seedance-2-0-full-933": {
-    retired: true,
-    kind: "video",
-    name: "Seedance 2.0 满血 933（VG）",
-    icon: "Doubao.Color",
-    tags: ["full", "933", "720p", "image", "audio", "face", "supported", "per_request"],
+    kind: "video", name: "Seedance 2.0 满血 933（VG）", icon: "Doubao.Color",
+    tags: ["image", "audio", "per_request"],
+    face_policy: "supported",
+    max_reference_total: 12,
     parameters: {
       prompt: { type: "string", required: true },
       duration: { type: "integer", required: true, default: 4, min: 4, max: 15, step: 1 },
-      aspect_ratio: { type: "enum", default: "16:9", values: ["16:9", "9:16"] },
-      images: { type: "array", constraints: { max_items: 9, url_schemes: ["http", "https"], allow_data_url: true, allow_files: true } },
-      videos: { type: "array", constraints: { max_items: 0, url_schemes: ["http", "https"], allow_data_url: true, allow_files: true } },
-      audios: { type: "array", constraints: { max_items: 3, url_schemes: ["http", "https"], allow_data_url: true, allow_files: true } },
+      aspect_ratio: { type: "enum", default: "16:9", values: ["16:9", "9:16", "1:1", "4:3", "3:4", "21:9"] },
       resolution: { type: "enum", default: "720p", values: ["720p"] },
+      images: { type: "array", constraints: { max_items: 9, url_schemes: ["http", "https"], allow_data_url: true } },
+      audios: { type: "array", constraints: { max_items: 3, url_schemes: ["http", "https"], allow_data_url: true } },
     },
-    billing: { billing_unit: "request", resolution_prices: { "720p": 2.5 }, price_per_request: 2.5 },
+    billing: { billing_unit: "request", resolution_prices: { "720p": 1.2 } },
   },
   "lec-seedance-2-0-mini-b1-480p": {
     kind: "video",
@@ -2738,7 +2927,7 @@ const MODELS = {
 // LL variants share the normal-generation contract. Edit and extend use
 // task_mode and are not part of the generation pool.
 for (const [version, suffix, title, minimum, rates] of [
-  ["2-5", "", "Seedance 2.5", 4, { "480p": 0.28, "720p": 0.43 }],
+  ["2-5", "", "Seedance 2.5", 4, { "480p": 0.28, "720p": 0.50 }],
   ["2-5", "-flash", "Seedance 2.5 Flash", 4, { "480p": 0.17, "720p": 0.28 }],
   ["2-0", "", "Seedance 2.0", 5, { "480p": 0.17, "720p": 0.27 }],
   ["2-0", "-fast", "Seedance 2.0 Fast", 4, { "480p": 0.13, "720p": 0.17 }],
@@ -2883,7 +3072,7 @@ MODELS["lec-am-seedance-2-5-nn"] = {
   },
   billing: { billing_unit: "request", resolution_prices: { "480p": 3.5, "720p": 4.5 } },
 };
-for (const [suffix, full, price] of [["2-5-full", true, 4.7], ["2-0-fast", false, 1]]) {
+for (const [suffix, full, price] of [["2-5-full", true, 3], ["2-0-fast", false, 1]]) {
   MODELS["lec-jw-seedance-" + suffix] = {
     kind: "video", icon: "Doubao.Color", max_reference_total: full ? 50 : 15,
     tags: ["image", "video", "audio", "per_request"],
@@ -3086,7 +3275,27 @@ MODELS["lec-zy-magi-2"] = {
   billing: { billing_unit: "request", resolution_prices: { "1080p": 3 } },
 };
 
+// Keep delisted wire profiles available to historical task queries.
+for (const route of [
+  "lec-ap-seedance-2-5-ot", "lec-mf-gemini-omni-1-2-flash", "lec-mw-wan-3-0-s",
+  "lec-mw-seedance-2-5-slow", "lec-hj-seedance-2-5-1", "lec-hj-seedance-2-5-2",
+  "lec-mf-seedance-2-5-mo", "lec-mf-magi-2", "lec-hj-magi-2",
+  "lec-mg-seedance-2-5-3", "lec-qs-magi-2-1080p", "lec-zv-magi-2",
+]) MODELS[route].retired = true;
+
 const FIXED_VIDEO_OUTPUTS = {
+  "lec-ac-magi-2": { resolution: "1080p" },
+  "lec-ap-magi-2-12s": { resolution: "1080p" },
+  "lec-ap-seedance-2-5-wj": { resolution: "720p" },
+  "lec-hc-seedance-2-5-720p": { resolution: "720p" },
+  "lec-hn-wan-3-0-lm": { resolution: "480p" },
+  "lec-io-seedance-2-5": { resolution: "720p" },
+  "lec-mf-seedance-2-5-mt": { resolution: "720p" },
+  "lec-mw-wan-3-0-deal": { resolution: "480p" },
+  "lec-tt-gemini-omni-1-2-flash": { resolution: "720p" },
+  "lec-vg-sd-2-0-mini-cc": { resolution: "720p" },
+  "lec-vg-sd-2-5-max": { duration: 30, resolution: "720p" },
+  "lec-zv-seedance-2-5": { resolution: "720p" },
   "lec-mf-seedance-2-5-mo": { resolution: "720p" },
   "lec-vp-seedance-2-0-fast": { resolution: "720p" },
   "lec-mf-magi-2": { resolution: "1080p" },
@@ -3149,7 +3358,8 @@ const FIXED_VIDEO_OUTPUTS = {
 
 // Private vendor IDs are submitted only through their public pool.
 const INTERNAL_VIDEO_MODELS = new Set([
-  "lec-qora-seedance-2-5-flash",
+  "lec-qora-seedance-2-5-flash", "lec-vg-sd-2-0-mini-cc",
+  "lec-rs-seedance-2-0-fast", "lec-vw-seedance-2-0-fast", "lec-vg-seedance-2-0-full-933",
   "lec-vp-seedance-2-0-fast", "lec-jw-seedance-2-0-fast", "lec-mw-seedance-2-0-fast-stable", "lec-vg-sd-2-0-900-720p-fast", "lec-vg-sd-2-0-900-720p-mini",
 ]);
 // Published IDs and established route affinities survive catalog refreshes.
@@ -3164,15 +3374,24 @@ const VIDEO_POOLS = {
   "seedance-2-0-02": ["seedance-2-0-request-540", "lec-vp-seedance-2-0-933-s2", "lec-seedance-2-0-fast-933-720p"],
 };
 
+const SEEDANCE_REQUEST_SERIES = {
+  "seedance-2-5-per-request": ["sd25", "Seedance 2.5"],
+  "seedance-2-0-per-request": ["sd2", "Seedance 2.0"],
+  "seedance-2-0-fast-per-request": ["sd2-fast", "Seedance 2.0 Fast"],
+  "seedance-2-0-mini-per-request": ["sd2-mini", "Seedance 2.0 Mini"],
+};
+const SEEDANCE_REQUEST_TIERS = {};
 const SEEDANCE_POOLS = {
   "seedance-2-0-per-request": [
+    "lec-vp-seedance-2-0-903", "lec-vp-seedance-2-0-933-s2",
     "lec-vg-seedance-2-0-full-933", "lec-ty-seedance-2-0-full-933-w-720p", "lec-seedance-2-0-full-933-720p",
   ],
   "seedance-2-0-fast-per-request": [
     "lec-vg-seedance-2-0-fast-cc", "lec-mf-seedance-2-0-fast-yb903", "lec-am-seedance-2-0-fast-dola", "lec-seedance-2-0-fast-933-720p",
+    "lec-rs-seedance-2-0-fast", "lec-vw-seedance-2-0-fast",
     "lec-vp-seedance-2-0-fast", "lec-jw-seedance-2-0-fast", "lec-mw-seedance-2-0-fast-stable", "lec-vg-sd-2-0-900-720p-fast",
   ],
-  "seedance-2-0-mini-per-request": ["lec-seedance-2-0-mini-b1-480p", "lec-seedance-2-0-mini-c9-933-720p", "lec-vg-sd-2-0-900-720p-mini"],
+  "seedance-2-0-mini-per-request": ["lec-seedance-2-0-mini-b1-480p", "lec-seedance-2-0-mini-c9-933-720p", "lec-vg-sd-2-0-900-720p-mini", "lec-vg-sd-2-0-mini-cc"],
   "seedance-2-0-per-second": ["lec-ll-seedance-2-0", "lec-mf-seedance-2-0-gz"],
   "seedance-2-0-fast-per-second": ["lec-ll-seedance-2-0-fast", "lec-mf-seedance-2-0-fast-gz"],
   "seedance-2-0-mini-per-second": ["lec-ll-seedance-2-0-mini"],
@@ -3180,6 +3399,9 @@ const SEEDANCE_POOLS = {
   "seedance-2-0-fast-per-token": ["lec-ap-seedance-2-0-ot-fast"],
   "seedance-2-0-mini-per-token": ["lec-ap-seedance-2-0-ot-mini"],
   "seedance-2-5-per-request": [
+    "lec-am-seedance-2-5-nn", "lec-am-seedance-2-5-nn-vip",
+    "lec-ap-seedance-2-5-wj", "lec-hc-seedance-2-5-720p", "lec-io-seedance-2-5", "lec-mf-seedance-2-5-mt",
+    "lec-vg-sd-2-5-max", "lec-vp-seedance-2-5-n", "lec-zv-seedance-2-5",
     "lec-ny-seedance-2-5", "lec-vg-seedance-2-5-op", "lec-mg-seedance-2-5",
     "lec-mf-seedance-2-5-30ref", "lec-mm-seedance-2-5", "lec-mm-seedance-2-5-full",
     "lec-vp-seedance-2-5-301010-49", "lec-mj-seedance-2-5-bd-720p",
@@ -3263,7 +3485,7 @@ const SEEDANCE_COST_LIMITS = {
 };
 
 const WAN_POOLS = {
-  "wan-3-0-per-request": ["lec-am-wan-3-0-480p", "lec-wan-3-0-h2", "lec-mw-wan-3-0-s", "lec-vp-wan-3-0-native"],
+  "wan-3-0-per-request": ["lec-hn-wan-3-0-lm", "lec-mw-wan-3-0-deal", "lec-am-wan-3-0-480p", "lec-wan-3-0-h2", "lec-mw-wan-3-0-s", "lec-vp-wan-3-0-native"],
   "wan-3-0-per-second": ["lec-ml-wan-3", "lec-aj-wan-3-0"],
   "wan-3-0-prime-per-second": ["lec-aj-wan-3-0-prime"],
 };
@@ -3423,6 +3645,31 @@ for (const [model, candidates] of Object.entries({ ...SEEDANCE_POOLS, ...WAN_POO
   const wan = Object.hasOwn(WAN_POOLS, model);
   const billing = SEEDANCE_PRICES[model] ?? WAN_PRICES[model];
   const unit = billing.billing_unit;
+  const retailSeries = SEEDANCE_REQUEST_SERIES[model];
+  if (retailSeries) {
+    const [series, title] = retailSeries;
+    for (const wire of candidates) INTERNAL_VIDEO_MODELS.add(wire);
+    for (const wire of availableRoutes) {
+      const route = MODELS[wire];
+      if (route.billing.billing_unit !== "request" || route.bill_reference_videos || route.billing.video_reference_prices || route.billing.duration_prices)
+        throw new Error("Seedance video tier requires a flat per-request cost: " + wire);
+      for (const resolution of videoRouteResolutions(wire)) {
+        const fen = Math.round(videoOutputRate(route.billing, resolution) * 100);
+        if (!Number.isSafeInteger(fen) || fen <= 0) throw new Error("Missing Seedance request cost: " + wire + " " + resolution);
+        // Shared public IDs use the same half-yuan price bands as the other Seedance providers.
+        let price = (fen * 10 + Math.min(fen * 2, 500)) / 1000;
+        if (series === "sd25" && resolution === "720p" && (fen === 280 || fen === 300)) price = 3;
+        else if (fen >= 300) price = (Math.floor(fen / 50) + 1) / 2;
+        const id = `${series}-${resolution}-per-video-${price}`;
+        const tier = SEEDANCE_REQUEST_TIERS[id] ??= { title, resolution, price, routes: [] };
+        tier.routes.push(wire);
+      }
+    }
+    // Existing tasks retain their original identity and settlement contract.
+    MODELS[model] = { kind: "video", poolUnavailable: true, historicalPool: true, uniformVideoPool: true,
+      routes: candidates, parameters: { duration: { min: 4, max: 30 } }, billing, tags: [] };
+    continue;
+  }
   const prices = billing.resolution_prices ?? billing.token_prices_per_million;
   const supported = new Set();
   const costLimits = SEEDANCE_COST_LIMITS[model];
@@ -3475,9 +3722,39 @@ for (const [model, candidates] of Object.entries({ ...SEEDANCE_POOLS, ...WAN_POO
   MODELS[model] = pooled;
 }
 
+// Each wire may belong to a different retail pool at each output resolution.
+for (const [id, tier] of Object.entries(SEEDANCE_REQUEST_TIERS)) {
+  const { title, resolution, price, routes } = tier;
+  const profile = videoPoolProfile([...routes], [resolution], { billing_unit: "request", resolution_prices: { [resolution]: price } });
+  profile.retailTier = tier;
+  profile.uniformVideoPool = true;
+  profile.routeResolutions = Object.fromEntries(routes.map(wire => [wire, [resolution]]));
+  profile.displayName = `${title} · ${resolution} · ${price}元渠道`;
+  const ratios = new Set(), seconds = new Set();
+  for (const wire of routes) {
+    const { aspect_ratio, duration } = MODELS[wire].parameters;
+    for (const ratio of aspect_ratio.values) ratios.add(ratio);
+    const fixed = FIXED_VIDEO_OUTPUTS[wire]?.duration;
+    const allowed = fixed ? [fixed] : duration.values ?? Array.from({ length: duration.max - duration.min + 1 }, (_, i) => i + duration.min);
+    for (const n of allowed) seconds.add(n);
+  }
+  const standard720p = id === "sd25-720p-per-video-3" || id === "sd25-720p-per-video-4";
+  const sharedFourHalf = id === "sd25-720p-per-video-4.5";
+  const durations = Array.from(seconds).filter(n => !(standard720p || sharedFourHalf) || n >= 5).sort((a, b) => a - b);
+  const min = durations[0], max = durations[durations.length - 1];
+  profile.parameters.duration = { type: "integer", min, max, default: durations.includes(5) ? 5 : min,
+    ...(max - min + 1 === durations.length ? {} : { values: durations }) };
+  if (standard720p) ratios.delete("auto");
+  profile.parameters.aspect_ratio = { type: "enum", default: ratios.has("16:9") ? "16:9" : Array.from(ratios)[0], values: Array.from(ratios) };
+  delete profile.max_reference_total; // Each route retains its own material limits.
+  if (standard720p) profile.max_reference_total = 30;
+  if (sharedFourHalf) profile.maxAudioVideo = 10;
+  MODELS[id] = profile;
+}
+
 // Keep the existing callable ID, but never cross from one billing unit to the other.
 const MAGI_POOLS = {
-  "mg-magi-2": { routes: ["lec-jw-magi-2", "lec-mg-magi-2"], unit: "request", price: 2 },
+  "mg-magi-2": { routes: ["lec-jw-magi-2", "lec-ap-magi-2-12s", "lec-mg-magi-2"], unit: "request", price: 2 },
   "magi-2-per-second": { routes: ["lec-jw-magi-2-sec"], unit: "second", price: 0.2 },
 };
 for (const [name, { routes: candidates, unit, price }] of Object.entries(MAGI_POOLS)) {
@@ -3605,6 +3882,7 @@ const TOKEN_VIDEO_USAGE_SCHEMA = {
 
 function defaultExpression(profile) {
   const billing = profile.billing;
+  if (profile.retailTier) return `tier("${profile.retailTier.resolution}", u("requests") * ${profile.retailTier.price})`;
   const quantity =
     billing.billing_unit === "image" || billing.price_per_image !== undefined
       ? "image_count"
@@ -3851,7 +4129,7 @@ function videoSpecs(name, profile) {
         bounds.push([minima, [maxima[0], videoNeedsImage ? 0 : maxima[1], 0]]);
       }
       for (const [min, max] of bounds) {
-        const total = Math.min(candidate.max_reference_total ?? Infinity, max.reduce((a, b) => a + b, 0));
+        const total = Math.min(profile.retailTier ? profile.max_reference_total ?? Infinity : Infinity, candidate.max_reference_total ?? Infinity, max.reduce((a, b) => a + b, 0));
         const minimum = min.reduce((a, b) => a + b, 0);
         if (max.some((n, i) => n < min[i]) || minimum > total) continue;
         const shape = { maxima: max.map((n, i) => Math.min(n, total - minimum + min[i])), minima: min, total,
@@ -3868,7 +4146,14 @@ function videoSpecs(name, profile) {
         (!b.videoTotalSeconds || (a.videoTotalSeconds && b.videoTotalSeconds >= a.videoTotalSeconds)) && (!b.videoWithinOutput || a.videoWithinOutput))) &&
       b.maxima.every((max, i) => max >= a.maxima[i] && b.minima[i] <= a.minima[i])));
     if (!combinations.length) return [];
-    specs.push({ resolution, preferred: resolution === (options?.default ?? resolutions[0]), combinations,
+    const combination = combinations[0];
+    const plainControls = profile.retailTier && combinations.length === 1 && combination.minima.every(n => n === 0) && !combination.videoSeconds && !combination.videoWithinOutput && !profile.parameters.duration.values;
+    const controls = plainControls && {
+      aspectRatios: profile.parameters.aspect_ratio.values, defaultAspectRatio: profile.parameters.aspect_ratio.default,
+      minSeconds: profile.parameters.duration.min, maxSeconds: profile.parameters.duration.max, defaultSeconds: profile.parameters.duration.default,
+      ...(profile.maxAudioVideo ? { maxAudioVideo: profile.maxAudioVideo } : {}),
+    };
+    specs.push({ resolution, ...(controls ? { controls } : {}), preferred: resolution === (options?.default ?? resolutions[0]), combinations,
       ...(profile.billing.duration_prices ? { durationTiers: Object.keys(profile.billing.duration_prices[resolution]), includedImages: 5 } : {}),
       ...(name === "lec-ms-minimax-h3-upscale" ? { requiresSourceTask: true } : {}) });
   }
@@ -3917,6 +4202,7 @@ function describeVideoPoolMaterials(specs) {
 }
 
 function describeVideoPoolRatios(profile) {
+  if (profile.retailTier) return profile.retailTier.resolution + " (" + profile.parameters.aspect_ratio.values.join(" / ") + ")";
   return profile.parameters.resolution.values.map((resolution) => {
     const ratios = new Set();
     for (const route of profile.routes) {
@@ -4201,6 +4487,8 @@ const PUBLIC_DISPLAY_NAMES = {
   "ap-muse-video-720-10s": "Muse Video · 720p",
   "muse-zr-700": "Muse Video · Character",
   "mf-gemini-omni-1-2-flash": "Gemini Omni 1.2 Flash",
+  "tt-gemini-omni-1-2-flash": "Gemini Omni 1.2 Flash",
+  "ac-magi-2": "Magi-2 · 1080p",
   "mf-video-upscale": "Video Upscaler",
   "nw-nano-banana-2-1": "Nano Banana 2.1",
   "tinysnow-banana-3-1": "Nano Banana 2",
@@ -4223,7 +4511,7 @@ const TOKEN_REFERENCE_PERCENT = 180;
 const MODEL_DEFAULTS = Object.fromEntries(
   Object.entries(MODEL_MAPPING).map(([publicModel, name]) => {
       const profile = MODELS[name];
-      const displayName = PUBLIC_DISPLAY_NAMES[publicModel] ?? publicModel;
+      const displayName = profile.displayName ?? PUBLIC_DISPLAY_NAMES[publicModel] ?? publicModel;
       const specs = profile.kind === "video" ? videoSpecs(name, profile) : [];
       const defaults = { displayName, ...(specs.length ? { videoSpecs: specs } : {}), description: modelDescription(profile, specs), icon: profile.icon, tags: [...new Set(profile.tags)] };
       if (profile.kind === "image") {
@@ -4238,7 +4526,7 @@ const MODEL_DEFAULTS = Object.fromEntries(
           ...(op === "hd_upscale" ? { requiresSourceTask: true } : {}),
         })));
       }
-      if (/seedance|seedream|face-processing/.test(name)) defaults.vendor = "ByteDance";
+      if (profile.retailTier || /seedance|seedream|face-processing/.test(name)) defaults.vendor = "ByteDance";
       else if (/minimax|h3video/.test(name)) defaults.vendor = "Minimax";
       else if (/wan-/.test(name)) defaults.vendor = "Wan";
       else if (/kling-/.test(name)) defaults.vendor = "Kling";
@@ -4265,7 +4553,7 @@ export const meta = {
   key: "lecapi",
   name: "LecAPI",
   icon: "text:LE",
-  version: "1.26.0",
+  version: "1.28.1",
   author: { name: "QuantumNous" },
   website: "https://api.lecapi.net/docs",
   baseUrl: "https://api.lecapi.net",
@@ -4281,6 +4569,8 @@ export const meta = {
   usageSchema: VIDEO_USAGE_SCHEMA,
   usageProfiles: Object.entries(MODEL_MAPPING).map(([publicModel, name]) => {
       const profile = MODELS[name];
+      if (profile.retailTier) return { models: [publicModel], schema: { requests: { type: "number", unit: "count",
+        unitLabel: { en: "video", zh: "条" }, description: { en: "Video generation unit price", zh: "视频生成单价" } } } };
       const tokenPriced = profile.billing.billing_unit === "million_tokens";
       const schema = { ...(profile.kind === "image" ? IMAGE_USAGE_SCHEMA : tokenPriced ? TOKEN_VIDEO_USAGE_SCHEMA : VIDEO_USAGE_SCHEMA) };
       const resolution = profile.parameters.resolution;
@@ -4750,6 +5040,13 @@ function videoPoolSubmission(ctx, profile, includeAlternatives) {
         },
       });
       const resolution = request.body.resolution;
+      if (profile.retailTier) {
+        const params = profile.parameters;
+        const audioCount = request.body.audios?.length ?? 0;
+        if (!params.aspect_ratio.values.includes(request.body.aspect_ratio) || request.seconds < params.duration.min || request.seconds > params.duration.max ||
+            request.imageCount + request.videoCount + audioCount > (profile.max_reference_total ?? Infinity) ||
+            request.videoCount + audioCount > (profile.maxAudioVideo ?? Infinity)) continue;
+      }
       if (!videoPoolAcceptsRate(profile, candidate, resolution, request.videoCount > 0)) continue;
       if (ctx.upstream?.kind !== "new_api") {
         if (fixed.resolution) delete request.body.resolution;
@@ -4791,12 +5088,17 @@ function videoPoolSubmission(ctx, profile, includeAlternatives) {
 }
 
 // Delayed retries can outlive the factory catalog that froze their candidates.
-export function filterLecAPIRetryRoutes(routes) {
-  return routes.filter((route) => Object.hasOwn(MODELS, route) && MODELS[route].kind === "video" && !MODELS[route].retired);
+export function filterLecAPIRetryRoutes(routes, model) {
+  const name = typeof model === "string" ? model.toLowerCase() : "";
+  const tier = SEEDANCE_REQUEST_TIERS[name];
+  // A frozen retry must still be eligible for the task's original retail tier after a catalog update.
+  if (SEEDANCE_REQUEST_SERIES[name] || (!tier && /^sd(?:25|2(?:-fast|-mini)?)-[^/]+-per-video-/.test(name))) return [];
+  return routes.filter(route => Object.hasOwn(MODELS, route) && MODELS[route].kind === "video" &&
+    !MODELS[route].retired && (!tier || tier.routes.includes(route)));
 }
 
 export function listLecAPIVideoRoutes() {
-  return Object.keys({ ...SEEDANCE_POOLS, ...WAN_POOLS, ...MAGI_POOLS }).flatMap((model) => (MODELS[model]?.routes ?? []).map((route) => ({
+  return Object.keys({ ...SEEDANCE_REQUEST_TIERS, ...SEEDANCE_POOLS, ...WAN_POOLS, ...MAGI_POOLS }).filter(name => !MODELS[name]?.poolUnavailable).flatMap((model) => (MODELS[model]?.routes ?? []).map((route) => ({
     model,
     route,
     resolutions: poolRouteResolutions(MODELS[model], route).filter((resolution) => {
@@ -4839,6 +5141,9 @@ function imagePoolSubmission(ctx, profile, includeAlternatives) {
 
 function resolveSubmission(ctx, includeAlternatives = false) {
   const profile = modelProfile(ctx);
+  const requested = vendorModelName(ctx.model);
+  if (SEEDANCE_REQUEST_TIERS[requested] && requested !== profile.vendorModel)
+    throw new Error("Model mapping is outside this Seedance price tier");
   if (INTERNAL_IMAGE_MODELS.has(profile.vendorModel) || INTERNAL_IMAGE_MODELS.has(vendorModelName(ctx.model)))
     throw new Error("Use a public LecAPI image model instead of a private route");
   if (profile.imageRoutes) return imagePoolSubmission(ctx, profile, includeAlternatives);
@@ -4877,6 +5182,7 @@ export function buildSubmitRequest(ctx) {
 
 export function extractUsage(ctx) {
   const request = resolveSubmission(ctx);
+  if (request.profile.retailTier) return { requests: 1 };
   if (ctx.usagePurpose === "billing_ratios")
     return request.profile.kind === "image" && (request.profile.imageRoutes || request.profile.billing.price_per_image !== undefined) ? { image_count: request.outputCount } : { requests: 1 };
   if (request.profile.kind === "image")
@@ -5124,7 +5430,7 @@ export function extractUsageOnComplete(ctx, result, response) {
   }
   // Output seconds may replace the reservation, while reference measurements
   // and extra-image charges stay frozen from the submitted body.
-  if (profile.source_duration || profile.vendorModel === "lec-ms-minimax-h3-upscale") return {};
+  if (profile.retailTier || profile.source_duration || profile.vendorModel === "lec-ms-minimax-h3-upscale") return {};
   if (!Number.isSafeInteger(seconds) || seconds <= 0 || seconds > 3600) return {};
   const selectedRoute = ctx.state?.lecapiSubmitRoute;
   const durationProfiles = profile.uniformVideoPool
@@ -5237,7 +5543,7 @@ function decodeRequest(ctx, kind, nativeRoute) {
   if (INTERNAL_VIDEO_MODELS.has(vendorModel) || INTERNAL_VIDEO_MODELS.has(vendorModelName(body.model)))
     throw new Error("Use a public LecAPI video entry instead of a retired route model name");
   if (vendorModel && MODELS[vendorModel].kind !== kind) throw new Error("model does not support this media endpoint");
-  if (!nativeRoute && (vendorModel === "seedance-2-0-per-request" || vendorModel === "seedance-2-5-per-request")) {
+  if (!nativeRoute && SEEDANCE_REQUEST_TIERS[vendorModel]) {
     resolveSubmission({ model, upstreamModel: vendorModel, requestBody: body, files: ctx.body.files, validateRouteOnly: true });
   }
   // Image response_format belongs to the host presenter. The vendor still

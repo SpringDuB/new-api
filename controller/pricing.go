@@ -4,6 +4,7 @@ import (
 	"maps"
 	"reflect"
 	"slices"
+	"strings"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
@@ -231,9 +232,89 @@ func catalogProviderVideoSpecs(limits []jsplugin.VideoSpec, provider, expr strin
 	return specs
 }
 
+// A public model can be mapped to a separately priced offer declared by the same
+// plugin. Advertise that offer only if every route visible to this viewer agrees.
+func catalogMappedOffer(item model.Pricing, routes []*model.Channel, plugin *jsplugin.LoadedPlugin) model.Pricing {
+	mapped := ""
+	for _, route := range routes {
+		if route.Type == constant.ChannelTypeTaskPlugin || route.Type == constant.ChannelTypeNewAPI {
+			var setting dto.ChannelSettings
+			if route.Setting == nil || common.UnmarshalJsonStr(*route.Setting, &setting) != nil || !setting.BindsTaskPlugin(plugin.Meta.Key) || (route.Type == constant.ChannelTypeNewAPI && !plugin.Meta.SupportsUpstream(jsplugin.UpstreamKindNewAPI)) {
+				return item
+			}
+		} else if !slices.Contains(plugin.Meta.ChannelTypes, route.Type) {
+			return item
+		}
+		var mapping map[string]string
+		if raw := route.GetModelMapping(); raw == "" || common.UnmarshalJsonStr(raw, &mapping) != nil {
+			return item
+		}
+		target, cyclic := model.FollowChannelModelMapping(mapping, item.ModelName)
+		if cyclic || target == item.ModelName || (mapped != "" && target != mapped) {
+			return item
+		}
+		mapped = target
+	}
+	defaults, ok := plugin.Meta.DefaultsForModel(mapped)
+	if !ok || defaults.BillingExpr == "" {
+		return item
+	}
+	expression, ok := billing_setting.ResolveTaskBillingExprForPlugin(plugin.Meta, item.ModelName, mapped)
+	schema, examples := plugin.Meta.UsageForModels(mapped, item.ModelName)
+	if !ok || !billing_setting.TaskExprCompatible(expression, schema) {
+		return item
+	}
+	item.BillingMode, item.BillingExpr = billing_setting.BillingModeTieredExpr, expression
+	item.BillingUsageSchema, item.BillingUsageExamples = schema, examples
+	item.VideoSpecs, item.ImageSpecs = defaults.VideoSpecs, defaults.ImageSpecs
+	// This branch only handles a single provider and has resolved its overrides above.
+	item.BillingPluginVariants = nil
+	if item.DisplayName == "" {
+		item.DisplayName = defaults.DisplayName
+	}
+	if item.Icon == "" {
+		item.Icon = defaults.Icon
+	}
+	if item.Tags == "" {
+		item.Tags = strings.Join(defaults.Tags, ",")
+	}
+	if item.Description == "" {
+		language, _, _ := strings.Cut(common.DefaultLanguage, "-")
+		if language == "" {
+			language = "zh"
+		}
+		item.Description = defaults.Description[language]
+		if item.Description == "" {
+			item.Description = defaults.Description["en"]
+		}
+	}
+	return item
+}
+
+// Opaque vendor endpoint IDs have no declared price. Only a plugin with priced
+// model defaults can make a channel mapping a candidate for a catalog quote.
+func catalogOfferProvider(generation *jsplugin.RoutingGeneration, name string) *jsplugin.LoadedPlugin {
+	p, ok := generation.GetByModel(name)
+	if !ok || generation.SharedModel(name) || len(p.Meta.ModelDefaults) == 0 {
+		return nil
+	}
+	if _, hasPublicDefaults := p.Meta.ModelDefaults[name]; hasPublicDefaults {
+		// Check channels only when the plugin declares a separate mapped price for this ID.
+		if !slices.ContainsFunc(p.Meta.Models, func(other string) bool {
+			return strings.HasPrefix(other, name+"-") && p.Meta.ModelDefaults[other].BillingExpr != ""
+		}) {
+			return nil
+		}
+	}
+	return p
+}
+
 // Scope provider-specific quotes and limits to the channels visible to this viewer.
 func catalogReachablePricing(item model.Pricing, channels []*model.Channel, generation *jsplugin.RoutingGeneration) model.Pricing {
 	if len(item.BillingPluginVariants) < 2 {
+		if p := catalogOfferProvider(generation, item.ModelName); p != nil {
+			return catalogMappedOffer(item, channels, p)
+		}
 		return item
 	}
 	declared, ok := generation.CanonicalModel(item.ModelName)
@@ -296,11 +377,11 @@ func GetPricing(c *gin.Context) {
 
 	usableGroup = service.GetUserUsableGroups(group)
 	pricing = filterPricingByUsableGroups(pricing, usableGroup)
-	// A manifest declaration is not a route. Only shared models need their
-	// provider quotes narrowed to the live bindings in the viewer's groups.
+	// Shared models and channel-mapped offers need live routes to quote the viewer's price.
+	generation := jsplugin.DefaultRegistry.Generation()
 	var shared []string
 	for _, item := range pricing {
-		if len(item.BillingPluginVariants) > 1 {
+		if len(item.BillingPluginVariants) > 1 || catalogOfferProvider(generation, item.ModelName) != nil {
 			shared = append(shared, item.ModelName)
 		}
 	}
@@ -309,7 +390,6 @@ func GetPricing(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
-	generation := jsplugin.DefaultRegistry.Generation()
 	for i, item := range pricing {
 		pricing[i] = catalogReachablePricing(item, routes[item.ModelName], generation)
 	}

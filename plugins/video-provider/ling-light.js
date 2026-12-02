@@ -5,6 +5,7 @@ const seedance = { family: "sd25", min: 4, max: 30, media: [30, 10, 10], total: 
   ratios: ["16:9", "9:16", "1:1", "4:3", "3:4", "21:9"] };
 const catalog = {
   "seedance2.5-LL-XS": { ...seedance, costs: { "720p": 330 } },
+  "seedance2.5-LL": { ...seedance, costs: { "720p": 300 } },
   "seedance2.5-LL-EC": { ...seedance, costs: { "720p": 420 } },
 };
 

@@ -45,7 +45,7 @@ for (const [id, spec] of Object.entries(MODELS)) {
   en.push("documents: up to 4 TXT or MD files, 16 KiB each");
   zh.push("documents：最多 4 份 TXT 或 MD 文本，每份最多 16 KiB");
   modelDefaults[id] = {
-    displayName: id === SHARED_SPECIAL ? `${spec.name} · ${spec.resolution} · ${spec.price} 元档` : spec.name,
+    displayName: id === SHARED_SPECIAL ? `${spec.name} · ${spec.resolution} · ${spec.price}元渠道` : spec.name,
     vendor: magi ? "Sand AI" : "ByteDance", icon: magi ? "Magi-2" : "Doubao.Color",
     description: { en: en.join("; "), zh: zh.join("；") },
     tags: ["video", "image", ...(videos ? ["audio"] : []), "per_request", spec.resolution],
@@ -68,7 +68,7 @@ export const meta = {
   key: "g7zy",
   name: "Video Specials",
   icon: "text:Video",
-  version: "1.4.0",
+  version: "1.4.1",
   author: { name: "QuantumNous" },
   description: { en: "Seedance and Magi video generation", zh: "生成 Seedance 和 Magi 视频" },
   baseUrl: "https://transefr.api.g7zy.com",

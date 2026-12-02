@@ -13,7 +13,7 @@ import (
 )
 
 var expectedResponseKeys = []string{"alibaba", "doubao", "google", "hailuo", "jimeng", "kling", "sora", "sunoapi", "vertex-ai", "vidu", "xai"}
-var expectedKeys = slices.Sorted(slices.Values(slices.Concat(expectedResponseKeys, []string{"g7zy", "lecapi", "ling-light", "miliapi", "runninghub-h3", "xogpu", "yuanxiang", "yueqi", "zenveo"})))
+var expectedKeys = slices.Sorted(slices.Values(slices.Concat(expectedResponseKeys, []string{"g7zy", "lecapi", "ling-light", "miliapi", "mjapi", "runninghub-h3", "xogpu", "yuanxiang", "yueqi", "zenveo"})))
 
 func TestBuiltInVendorPluginsDeclareNativeRoutesAndLegacyChannelTypes(t *testing.T) {
 	generation := jsplugin.DefaultRegistry.Generation()

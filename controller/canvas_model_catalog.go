@@ -96,6 +96,9 @@ func CanvasModelCatalog(c *gin.Context) {
 	// Keep callable aliases in the allowlist for existing Canvas mappings. An
 	// alias is not made a recommendation simply because its target is featured.
 	for _, item := range candidates {
+		if p := catalogOfferProvider(generation, item.ModelName); p != nil {
+			item = catalogMappedOffer(item, channels[item.ModelName], p)
+		}
 		capabilities, parameters, plugins, tokenEstimate := canvasMediaCapabilities(generation, item.ModelName, item.Description, channels[item.ModelName])
 		if len(capabilities) == 0 {
 			continue
@@ -267,6 +270,11 @@ func canvasMediaCapabilities(generation *jsplugin.RoutingGeneration, name, descr
 
 func canvasRouteContract(meta jsplugin.Meta, name, lookup, description, kind string, route *model.Channel) (map[string]canvasMediaParameter, *jsplugin.VideoTokenEstimate) {
 	defaults, ok := meta.DefaultsForModel(lookup)
+	if kind == "video" && (!ok || route.GetModelMapping() != "") {
+		if mapped, _ := canvasPluginVideoContract(meta, name, route); len(mapped.VideoSpecs) > 0 && (!ok || mapped.VideoSpecs[0].Controls != nil) {
+			defaults, ok = mapped, true
+		}
+	}
 	if !ok {
 		return nil, nil
 	}

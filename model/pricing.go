@@ -166,6 +166,12 @@ func getPricingEndpointTypesForAbility(ability AbilityWithChannel, advancedCusto
 				endpoints = append(endpoints, endpoint)
 			}
 		}
+		if slices.Contains(endpoints, constant.EndpointTypeOpenAIVideo) {
+			info, _ := common.GetDefaultEndpointInfo(constant.EndpointTypeArkVideo)
+			if binding, ok := generation.LookupDeclaredRoute(info.Method, info.Path); ok && binding.Plugin == plugin && binding.Route.Type == "submit" {
+				endpoints = append([]constant.EndpointType{constant.EndpointTypeArkVideo}, endpoints...)
+			}
+		}
 		return endpoints
 	}
 	if ability.ChannelType != constant.ChannelTypeAdvancedCustom {

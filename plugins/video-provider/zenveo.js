@@ -2,8 +2,8 @@
 const provider = { key: "zenveo", name: "Zenveo", baseUrl: "https://zenveo.vip" };
 const ratioField = "ratio";
 const ratios = ["16:9", "9:16", "1:1", "4:3", "3:4", "21:9"];
-const promotion = { family: "sd25", min: 5, max: 30, media: [30, 10, 10], total: 50, ratios, costs: { "720p": 350 } };
-// Allowlist by purchase price (¥3.50 per video), not by the resulting retail tier.
+const promotion = { family: "sd25", min: 5, max: 30, media: [30, 10, 10], total: 50, ratios, costs: { "720p": 300 } };
+// Only the two selected 720p promotion offers are eligible for this pool.
 const catalog = {
   "活动seedanco2.5-720": promotion,
   "活动2seadanco2.5-720": promotion,

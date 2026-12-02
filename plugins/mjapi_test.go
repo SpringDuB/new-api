@@ -1,0 +1,304 @@
+package plugins_test
+
+import (
+	"context"
+	"io"
+	"maps"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"slices"
+	"testing"
+
+	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/pkg/billingexpr"
+	"github.com/QuantumNous/new-api/pkg/jsplugin"
+	taskplugin "github.com/QuantumNous/new-api/relay/channel/task/jsplugin"
+	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	"github.com/gin-gonic/gin"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
+
+func TestMJAPITokenPricingAndSettlement(t *testing.T) {
+	p, ok := jsplugin.DefaultRegistry.Get("doubao")
+	require.True(t, ok)
+	mappingJSON, err := os.ReadFile("../deploy/mjapi-ark-model-mapping.json")
+	require.NoError(t, err)
+	var mappings map[string]string
+	require.NoError(t, common.Unmarshal(mappingJSON, &mappings))
+	require.Len(t, mappings, 5)
+	for _, tc := range []struct {
+		model, resolution   string
+		textRate, videoRate float64
+	}{
+		{"doubao-seedance-2-0-260128", "720p", 25.392, 15.456},
+		{"doubao-seedance-2-0-260128", "1080p", 28.152, 17.112},
+		{"doubao-seedance-2-0-260128", "4k", 14.352, 8.832},
+		{"doubao-seedance-2-0-fast-260128", "720p", 20.424, 12.144},
+		{"doubao-seedance-2-0-mini-260615", "720p", 12.696, 7.728},
+		{"doubao-seedance-2-5-260628", "720p", 38.64, 23.184},
+		{"doubao-seedance-2-5-260628", "1080p", 42.504, 25.392},
+		{"doubao-seedance-2-5-260628", "4k", 17.112, 10.488},
+		{"doubao-seedance-2-5-flash-261115", "720p", 25.392, 15.456},
+	} {
+		t.Run(tc.model+"/"+tc.resolution, func(t *testing.T) {
+			const path = "/api/v3/contents/generations/tasks"
+			mapped := mappings[tc.model]
+			require.NotEmpty(t, mapped)
+			binding, ok := jsplugin.DefaultRegistry.Generation().LookupDeclaredRoute(http.MethodPost, path)
+			require.True(t, ok)
+			require.Equal(t, "doubao", binding.Plugin.Meta.Key)
+			content := []any{map[string]any{"type": "text", "text": "coast"}}
+			body := map[string]any{"model": tc.model, "content": content, "duration": 5, "resolution": tc.resolution, "ratio": "16:9"}
+			var intent struct {
+				Model, Action string
+				RequestBody   map[string]any
+			}
+			require.NoError(t, p.Engine.CallPathInto(t.Context(), &intent, "native", []string{binding.Route.Decode}, map[string]any{"body": map[string]any{"kind": "json", "value": body}}))
+			assert.Equal(t, tc.model, intent.Model)
+			driver := map[string]any{"model": intent.Model, "upstreamModel": mapped, "action": intent.Action, "requestBody": intent.RequestBody, "publicTaskId": "job_1", "baseUrl": "https://mjapi.top", "apiKey": "fixture"}
+			var facts map[string]any
+			require.NoError(t, p.Engine.CallInto(t.Context(), &facts, "extractUsage", driver))
+			assert.Equal(t, "none", facts["video_input"])
+			estimate := map[string]int{"720p": 108000, "1080p": 243000, "4k": 972000}[tc.resolution]
+			assert.EqualValues(t, estimate, facts["tokens"])
+			ref := map[string]any{"type": "video_url", "role": "reference_video", "video_url": map[string]any{"url": "asset://private-library-1"}}
+			body["content"] = append(content, ref)
+			driver["requestBody"] = map[string]any{"model": tc.model, "vendorBody": body}
+			require.NoError(t, p.Engine.CallInto(t.Context(), &facts, "extractUsage", driver))
+			assert.Equal(t, "video", facts["video_input"])
+			assert.Greater(t, facts["tokens"], float64(estimate))
+			probe := jsplugin.WithMediaProber(t.Context(), func(_ context.Context, r jsplugin.FetchRequest) (jsplugin.FetchResponse, error) {
+				assert.Equal(t, "https://cdn.example/cut.mp4", r.URL)
+				return jsplugin.FetchResponse{Status: 200, Body: []byte("4")}, nil
+			})
+			canvas := maps.Clone(driver)
+			canvas["requestBody"] = map[string]any{"prompt": "coast", "seconds": 5, "resolution": tc.resolution, "videos": []string{"https://cdn.example/cut.mp4"}}
+			var referenceFacts map[string]any
+			require.NoError(t, p.Engine.CallInto(probe, &referenceFacts, "extractUsage", canvas))
+			assert.EqualValues(t, estimate*9/5, referenceFacts["tokens"])
+			assert.Equal(t, "video", referenceFacts["video_input"])
+			var submit struct {
+				URL, RewriteModel string
+				Body              map[string]any
+				Headers           map[string]string
+			}
+			require.NoError(t, p.Engine.CallInto(t.Context(), &submit, "buildSubmitRequest", driver))
+			assert.Equal(t, "https://mjapi.top"+path, submit.URL)
+			assert.Equal(t, "Bearer fixture", submit.Headers["Authorization"])
+			assert.Equal(t, tc.model, submit.Body["model"])
+			assert.Equal(t, mapped, submit.RewriteModel)
+			assert.Equal(t, ref, submit.Body["content"].([]any)[1])
+			query := map[string]any{"taskId": "vendor_1", "model": tc.model, "upstreamModel": mapped, "baseUrl": "https://mjapi.top", "apiKey": "fixture"}
+			var poll struct{ URL string }
+			require.NoError(t, p.Engine.CallInto(t.Context(), &poll, "buildQueryRequest", query))
+			assert.Equal(t, submit.URL+"/vendor_1", poll.URL)
+			result := map[string]any{"status": "SUCCESS"}
+			usage := map[string]any{"total_tokens": 1000000, "completion_tokens": 10}
+			data := map[string]any{"id": "vendor_1", "status": "succeeded", "usage": usage, "content": map[string]any{"video_url": "https://cdn.example/result.mp4"}}
+			var public map[string]any
+			require.NoError(t, p.Engine.CallPathInto(t.Context(), &public, "native", []string{"taskStatus"}, map[string]any{}, map[string]any{"task_id": "job_1", "status": "SUCCESS", "data": data}))
+			assert.Equal(t, "job_1", public["id"])
+			assert.Equal(t, "succeeded", public["status"])
+			assert.NotNil(t, public["content"])
+			var overlay map[string]any
+			require.NoError(t, p.Engine.CallInto(t.Context(), &overlay, "extractUsageOnComplete", query, result, data))
+			assert.EqualValues(t, 1000000, overlay["tokens"])
+			assert.NotContains(t, overlay, "video_input")
+			maps.Copy(facts, overlay)
+			standard, direct := taskplugin.New(p).ResolveBillingExpression(tc.model, tc.model)
+			require.True(t, direct)
+			defaults := p.Meta.ModelDefaults[tc.model]
+			assert.NotEmpty(t, defaults.Description["zh"])
+			assert.NotEmpty(t, defaults.Description["en"])
+			assert.NotEmpty(t, defaults.VideoSpecs)
+			for mode, price := range map[string]float64{"none": tc.textRate, "video": tc.videoRate} {
+				facts["video_input"] = mode
+				amount, _, err := billingexpr.RunExprWithRequest(standard, billingexpr.TokenParams{}, billingexpr.RequestInput{Usage: facts})
+				require.NoError(t, err)
+				assert.InDelta(t, price/0.552, amount, 1e-9)
+			}
+			expr, ok := taskplugin.New(p).ResolveBillingExpression(tc.model, mapped)
+			require.True(t, ok)
+			for mode, price := range map[string]float64{"none": tc.textRate, "video": tc.videoRate} {
+				facts["video_input"] = mode
+				amount, _, err := billingexpr.RunExprWithRequest(expr, billingexpr.TokenParams{}, billingexpr.RequestInput{Usage: facts})
+				require.NoError(t, err)
+				assert.InDelta(t, price, amount, 1e-9)
+			}
+			for _, invalid := range []any{nil, -1, 0, 2.2, 3e12} {
+				usage["total_tokens"] = invalid
+				overlay = nil
+				require.NoError(t, p.Engine.CallInto(t.Context(), &overlay, "extractUsageOnComplete", query, result, data))
+				assert.NotContains(t, overlay, "tokens")
+			}
+			body["resolution"] = "480p"
+			require.Error(t, p.Engine.CallInto(t.Context(), &submit, "buildSubmitRequest", driver))
+			for _, spec := range p.Meta.ModelDefaults[mapped].VideoSpecs {
+				assert.NotEqual(t, "480p", spec.Resolution)
+			}
+		})
+	}
+}
+
+// Use the host adaptor and separate public/private IDs so an overwritten mapping
+// cannot silently select the ordinary Ark rate during polling and settlement.
+func TestMJAPIArkFlashNativeRoundTrip(t *testing.T) {
+	const name = "doubao-seedance-2-5-flash-261115"
+	const mapped = name + "-tier46"
+	const path = "/api/v3/contents/generations/tasks"
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Equal(t, "Bearer fixture", r.Header.Get("Authorization"))
+		w.Header().Set("Content-Type", "application/json")
+		switch r.Method + " " + r.URL.Path {
+		case "POST " + path:
+			var payload map[string]any
+			if !assert.NoError(t, common.DecodeJson(r.Body, &payload)) {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			assert.Equal(t, name, payload["model"])
+			assert.Equal(t, false, payload["watermark"])
+			assert.Equal(t, "720p", payload["resolution"])
+			_, _ = io.WriteString(w, `{"id":"ark_private"}`)
+		case "GET " + path + "/ark_private":
+			_, _ = io.WriteString(w, `{"id":"ark_private","status":"succeeded","content":{"video_url":"https://cdn.example/clip.mp4"},"usage":{"total_tokens":85000,"completion_tokens":70000}}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(upstream.Close)
+	g := jsplugin.DefaultRegistry.Generation()
+	route, ok := g.LookupDeclaredRoute(http.MethodPost, path)
+	require.True(t, ok)
+	queryRoute, ok := g.LookupDeclaredRoute(http.MethodGet, path+"/:task_id")
+	require.True(t, ok)
+	assert.Same(t, route.Plugin, queryRoute.Plugin)
+	var intent struct {
+		Model, Action string
+		RequestBody   map[string]any
+	}
+	raw := map[string]any{"model": name, "content": []any{map[string]any{"type": "text", "text": "waves"}}, "duration": 5, "watermark": false}
+	require.NoError(t, route.Plugin.Engine.CallPathInto(t.Context(), &intent, "native", []string{route.Route.Decode}, map[string]any{"body": map[string]any{"kind": "json", "value": raw}}))
+	info := &relaycommon.RelayInfo{OriginModelName: intent.Model, ChannelMeta: &relaycommon.ChannelMeta{ChannelBaseUrl: upstream.URL, UpstreamModelName: mapped, ApiKey: "fixture"}, TaskRelayInfo: &relaycommon.TaskRelayInfo{PublicTaskID: "task_public", Action: intent.Action}}
+	adaptor := taskplugin.New(route.Plugin)
+	adaptor.Init(info)
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequest(http.MethodPost, path, nil)
+	c.Set("task_request", intent.RequestBody)
+	require.Nil(t, adaptor.ValidateRequestAndSetAction(c, info))
+	body, err := adaptor.BuildRequestBody(c, info)
+	require.NoError(t, err)
+	assert.Equal(t, mapped, info.UpstreamModelName)
+	facts, err := adaptor.ExtractUsageFactsValidated(c, info)
+	require.NoError(t, err)
+	assert.EqualValues(t, 108000, facts["tokens"])
+	reqURL, err := adaptor.BuildRequestURL(info)
+	require.NoError(t, err)
+	assert.Equal(t, upstream.URL+path, reqURL)
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, reqURL, body)
+	require.NoError(t, err)
+	require.NoError(t, adaptor.BuildRequestHeader(c, req, info))
+	resp, err := upstream.Client().Do(req)
+	require.NoError(t, err)
+	defer resp.Body.Close()
+	created, taskErr := adaptor.ParseResponse(c, resp, info)
+	require.Nil(t, taskErr)
+	require.Equal(t, "ark_private", created.UpstreamTaskID)
+	task := &model.Task{TaskID: info.PublicTaskID, Action: intent.Action, Data: created.TaskData, Properties: model.Properties{OriginModelName: name, UpstreamModelName: info.UpstreamModelName}, PrivateData: model.TaskPrivateData{UpstreamTaskID: created.UpstreamTaskID}}
+	poll, err := adaptor.FetchTask(info.ChannelBaseUrl, info.ApiKey, task, "")
+	require.NoError(t, err)
+	defer poll.Body.Close()
+	payload, err := io.ReadAll(poll.Body)
+	require.NoError(t, err)
+	result, err := adaptor.ParseTaskResult(task, poll, payload)
+	require.NoError(t, err)
+	assert.Equal(t, "SUCCESS", result.Status)
+	assert.EqualValues(t, 85000, result.UsageFacts["tokens"])
+}
+
+func TestMJAPIImageAndVideoOrders(t *testing.T) {
+	gen := jsplugin.DefaultRegistry.Generation()
+	p, ok := gen.Get("mjapi")
+	require.True(t, ok)
+	require.Len(t, p.Meta.Models, 6)
+	for _, tc := range []struct {
+		model, wire, path, res string
+		amount                 float64
+	}{
+		{"sd25-720p-per-video-4", "Seedance2.5-满血满参-无极", "/v1/videos", "720p", 4},
+		{"sd25-all-resolutions-per-second", "Seedance 2.5-全分辨率", "/v1/videos", "480p", 1.2},
+		{"sd25-all-resolutions-per-second", "Seedance 2.5-全分辨率", "/v1/videos", "720p", 1.5},
+		{"sd25-all-resolutions-per-second", "Seedance 2.5-全分辨率", "/v1/videos", "1080p", 1.92},
+		{"sd25-all-resolutions-per-second", "Seedance 2.5-全分辨率", "/v1/videos", "4k", 2.1},
+		{"Magi-2-30s", "Magi-2-30s", "/v1/videos", "1080p", 3},
+		{"gpt-image-2-per-image-0.02", "gpt-image-2", "/v1/images/generations", "", 0.02},
+		{"gpt-image-2.5", "gpt-image-2.5", "/v1/images/generations", "", 0.02},
+		{"gpt-image-2.6", "gpt-image-2.6", "/v1/images/generations", "", 0.02},
+	} {
+		t.Run(tc.model+"/"+tc.res, func(t *testing.T) {
+			req := map[string]any{"model": tc.model, "prompt": "coast"}
+			protocol := "openai_image"
+			wrongPath := "/v1/videos"
+			if tc.res != "" {
+				req["resolution"], req["seconds"], protocol, wrongPath = tc.res, 5, "openai_video", "/v1/images/generations"
+			}
+			require.True(t, slices.ContainsFunc(gen.LookupEndpointCandidates(http.MethodPost, tc.path, tc.model), func(c jsplugin.ProtocolBinding) bool { return c.Plugin == p }))
+			for _, candidate := range gen.LookupEndpointCandidates(http.MethodPost, wrongPath, tc.model) {
+				assert.NotEqual(t, "mjapi", candidate.Plugin.Meta.Key)
+			}
+			spec := p.Meta.ModelDefaults[tc.model]
+			assert.NotEmpty(t, spec.Description)
+			assert.NotContains(t, spec.DisplayName, "MJAPI")
+			var intent map[string]any
+			require.NoError(t, p.Engine.CallPathInto(t.Context(), &intent, "protocols", []string{protocol, "decodeRequest"}, map[string]any{"model": tc.model, "body": map[string]any{"kind": "json", "value": req}}))
+			driver := map[string]any{"model": tc.model, "requestBody": intent["requestBody"], "baseUrl": "https://channel.example/v1/", "publicTaskId": "task_public", "apiKey": "fixture"}
+			var submit struct {
+				URL     string
+				Body    map[string]any
+				Headers map[string]string
+			}
+			require.NoError(t, p.Engine.CallInto(t.Context(), &submit, "buildSubmitRequest", driver))
+			assert.Equal(t, "https://channel.example"+tc.path, submit.URL)
+			assert.Equal(t, tc.wire, submit.Body["model"])
+			assert.Equal(t, "task_public", submit.Headers["Idempotency-Key"])
+			var facts map[string]any
+			require.NoError(t, p.Engine.CallInto(t.Context(), &facts, "extractUsage", driver))
+			expr, ok := taskplugin.New(p).ResolveBillingExpression(tc.model, "")
+			require.True(t, ok)
+			amount, _, err := billingexpr.RunExprWithRequest(expr, billingexpr.TokenParams{}, billingexpr.RequestInput{Usage: facts})
+			require.NoError(t, err)
+			assert.InDelta(t, tc.amount, amount, 1e-9)
+			if tc.res != "" {
+				assert.EqualValues(t, 5, submit.Body["duration"])
+				return
+			}
+			require.NotEmpty(t, spec.ImageSpecs)
+			for _, size := range spec.ImageSpecs {
+				driver["requestBody"] = map[string]any{"prompt": "coast", "resolution": size.Resolution}
+				require.NoError(t, p.Engine.CallInto(t.Context(), &submit, "buildSubmitRequest", driver))
+				assert.Equal(t, size.Resolution, submit.Body["size"])
+			}
+			for _, shape := range []any{[]any{map[string]any{"url": "https://cdn.example/img.png"}}, map[string]any{"url": "https://cdn.example/img.png"}} {
+				response := map[string]any{"body": map[string]any{"data": shape}}
+				var parsed struct {
+					Immediate map[string]any
+					TaskData  map[string]any
+				}
+				require.NoError(t, p.Engine.CallInto(t.Context(), &parsed, "parseSubmitResponse", driver, response))
+				assert.Equal(t, "SUCCESS", parsed.Immediate["status"])
+				var image map[string]any
+				require.NoError(t, p.Engine.CallPathInto(t.Context(), &image, "protocols", []string{protocol, "render"}, driver, map[string]any{"data": parsed.TaskData}))
+				assert.Len(t, image["data"], 1)
+			}
+			var empty struct{ Immediate map[string]any }
+			require.NoError(t, p.Engine.CallInto(t.Context(), &empty, "parseSubmitResponse", driver, map[string]any{"body": map[string]any{"data": []any{map[string]any{"revised_prompt": "no image"}}}}))
+			assert.Equal(t, "FAILURE", empty.Immediate["status"])
+			req["n"] = 2
+			driver["requestBody"] = req
+			require.Error(t, p.Engine.CallInto(t.Context(), &submit, "buildSubmitRequest", driver))
+		})
+	}
+}

@@ -5,7 +5,7 @@ const ratioField = "ratio";
 const seedance = { family: "sd25", min: 4, max: 30, defaultSeconds: 30, minClipSeconds: 2, maxClipTotalSeconds: 30, fullReferenceMinSeconds: 5, shortMaxImages: 9, media: [30, 10, 10], total: 30, ratios: ["16:9", "9:16", "1:1", "4:3", "3:4", "21:9", "auto"], videoSeconds: 30 };
 const kling = { family: "kling", perSecond: true, min: 3, max: 30, media: [10, 5, 0], total: 15, ratios: ["16:9", "9:16", "1:1", "21:9"] };
 const catalog = {
-  "ak-seedance2.5": { ...seedance, costs: { "720p": 350 } },
+  "ak-seedance2.5": { ...seedance, costs: { "720p": 300 } },
   "bd-seedance2.5": { ...seedance, legacy: "BD Seedance2.5", costs: { "720p": 500 } },
   "nv-kling4.0": { ...kling, title: "Kling 4.0", defaultResolution: "1080p", costs: { "720p": 25, "1080p": 35 }, frames: 2 },
   "nv-kling4.0-flash": { ...kling, title: "Kling 4.0 Flash", max: 20, costs: { "720p": 17 }, frames: 1 },
@@ -69,7 +69,12 @@ function addProviderMedia(body, req, spec, ctx) {
 
 // Catalog costs are in fen. Like G7ZY, these retail expressions use this site's 1:1 CNY credit unit.
 // Keep the strict upper edge: a 350-fen Seedance video sells for 400, a 399-fen one also for 400.
-function retailPrice(fen, spec) {
+function retailPrice(resolution, spec) {
+  const fixedFen = spec.retailFen?.[resolution];
+  if (fixedFen !== undefined) return fixedFen / 100;
+  const fen = spec.costs[resolution];
+  // The 720p Seedance 2.5 promotion sells the 280- and 300-fen offers for ¥3 per video.
+  if (!spec.perSecond && spec.family === "sd25" && resolution === "720p" && (fen === 280 || fen === 300)) return 3;
   if (!spec.perSecond && (spec.family === "sd25" || spec.family === "sd2") && fen >= 300) {
     return (Math.floor(fen / 50) + 1) / 2;
   }
@@ -80,9 +85,11 @@ function retailPrice(fen, spec) {
 
 const unitPrice = { en: "Video generation unit price", zh: "视频生成单价" };
 const resolutionLabel = { en: "Output video resolution", zh: "输出视频分辨率" };
-// These two public models are offered by different providers. Publish and validate their common limits.
+// Publish and validate the common limits of each shared public model.
+const standard720p = { min: 5, total: 30, ratios: ["16:9", "9:16", "1:1", "4:3", "3:4", "21:9"] };
 const poolTerms = {
-  "sd25-720p-per-video-4": { min: 5, total: 30, ratios: ["16:9", "9:16", "1:1", "4:3", "3:4", "21:9"] },
+  "sd25-720p-per-video-3": standard720p,
+  "sd25-720p-per-video-4": standard720p,
   "sd25-720p-per-video-4.5": { min: 5, total: 30, maxAudioVideo: 10 },
 };
 const routes = new Map();
@@ -98,8 +105,8 @@ for (const [wire, spec] of Object.entries(catalog)) {
   let displayName = `${title} · ${spec.perSecond ? "按秒" : "按次"}`;
   if (spec.legacy) wireAliases.set(spec.legacy, wire);
   if ((spec.family === "sd25" || spec.family === "sd2") && resolutions.length === 1) {
-    const rate = retailPrice(spec.costs[preferred], spec);
-    if (!spec.perSecond) displayName = `${title} · ${preferred} · ${rate} 元档`;
+    const rate = retailPrice(preferred, spec);
+    if (!spec.perSecond) displayName = `${title} · ${preferred} · ${rate}元渠道`;
     name = `${spec.series || spec.family}-${preferred}-per-${spec.perSecond ? "second" : "video"}-${rate}`;
   }
   // Only the public ID is advertised. Additional vendor spellings are channel mapping targets.
@@ -110,7 +117,7 @@ for (const [wire, spec] of Object.entries(catalog)) {
   }
   routes.set(name, [wire]);
   const tiers = resolutions.map((resolution, index) => {
-    const price = retailPrice(spec.costs[resolution], spec);
+    const price = retailPrice(resolution, spec);
     const tier = `tier("${resolution}", u("${quantity}") * ${price})`;
     return index === resolutions.length - 1 ? tier : `u("resolution") == "${resolution}" ? ${tier}`;
   });
@@ -140,7 +147,7 @@ for (const [wire, spec] of Object.entries(catalog)) {
   };
 }
 export const meta = {
-  apiVersion: 1, ...provider, version: "1.2.0", author: { name: "QuantumNous" }, website: provider.baseUrl,
+  apiVersion: 1, ...provider, version: "1.3.1", author: { name: "QuantumNous" }, website: provider.baseUrl,
   description: { en: "Video generation", zh: "视频生成" }, fetchMode: "per_task", protocols: ["openai_video"],
   requiredCapabilities: ["submit-no-retry@1"], models: Object.keys(modelDefaults), modelDefaults, usageProfiles,
 };
