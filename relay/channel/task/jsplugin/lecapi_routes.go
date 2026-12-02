@@ -526,7 +526,11 @@ func (a *TaskAdaptor) RetryTaskAfterFailure(ctx context.Context, task *model.Tas
 		names[i] = candidate.Route
 	}
 	var active []string
-	if err := a.plugin.Engine.CallInto(ctx, &active, "filterLecAPIRetryRoutes", names); err != nil {
+	retryModel := task.Properties.UpstreamModelName
+	if retryModel == "" {
+		retryModel = task.Properties.OriginModelName
+	}
+	if err := a.plugin.Engine.CallInto(ctx, &active, "filterLecAPIRetryRoutes", names, retryModel); err != nil {
 		return false, err
 	}
 	pending = slices.DeleteFunc(pending, func(candidate lecapiRouteCandidate) bool {

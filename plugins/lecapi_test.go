@@ -61,23 +61,24 @@ func lecAPIContext(model string, body map[string]any) map[string]any {
 func TestLecAPICatalogDelistsUnavailableModelsAndPreservesHistoricalQueries(t *testing.T) {
 	plugin := loadLecAPIPlugin(t)
 	for _, model := range []string{
-		"seedance-2-5-per-request", "seedance-2-5-per-second", "seedance-2-5-per-token", "seedance-2-5-flash-per-second", "mf-video-upscale",
+		"sd25-720p-per-video-4", "seedance-2-5-per-second", "tt-gemini-omni-1-2-flash", "seedance-2-5-flash-per-second", "mf-video-upscale",
 		"ap-muse-video-720-10s", "muse-zr-700", "mg-magi-2", "st-gpt-image-2", "st-image-2.5", "st-gpt-image-2.6",
 	} {
 		assert.Contains(t, plugin.Meta.Models, model)
 	}
-	const pooled = "seedance-2-5-per-request"
+	const pooled = "sd25-720p-per-video-4"
 	request := lecAPIHook(t, plugin, "buildSubmitRequest", lecAPIContext(pooled, map[string]any{"prompt": "boat", "duration": 5}))
-	var routes []string
+	routes := []string{request["body"].(map[string]any)["model"].(string)}
 	for _, alternative := range request["lecapiRouteAlternatives"].([]any) {
 		routes = append(routes, alternative.(map[string]any)["model"].(string))
 	}
 	assert.NotContains(t, routes, "lec-mj-seedance-2-5-fd-720p")
 	assert.NotContains(t, routes, "lec-zy-seedance-2-5-discount")
-	assert.Contains(t, routes, "lec-shuikule-seedance-2-5-bd")
+	assert.Contains(t, routes, "lec-ap-seedance-2-5-wj")
+	assert.NotContains(t, routes, "lec-shuikule-seedance-2-5-bd")
 	defaults, found := plugin.Meta.DefaultsForModel(pooled)
 	require.True(t, found)
-	for _, text := range []string{"支持 4–30 秒", "可选 480p / 720p", "images：参考图片", "最多 30 张", "videos：参考视频", "最多 10 段", "audios：参考音频"} {
+	for _, text := range []string{"支持 5–30 秒", "可选 720p", "images：参考图片", "最多 30 张", "videos：参考视频", "最多 10 段", "audios：参考音频"} {
 		assert.Contains(t, defaults.Description["zh"], text)
 	}
 	_, err := plugin.Engine.Call(t.Context(), "buildSubmitRequest", lecAPIContext(pooled, map[string]any{
@@ -85,6 +86,7 @@ func TestLecAPICatalogDelistsUnavailableModelsAndPreservesHistoricalQueries(t *t
 	}))
 	require.Error(t, err)
 	for _, old := range []string{
+		"seedance-2-5-per-request", "seedance-2-5-per-token", "mf-gemini-omni-1-2-flash",
 		"magi-2-per-second", "jw-magi-2-sec", "lec-mg-magi-2", "vg-minimax-h3-2k",
 		"seedance-2-0-per-token", "seedance-2-0-fast-per-token", "seedance-2-0-mini-per-token",
 		"ap-seedance-2-0-ot", "ap-seedance-2-0-ot-fast", "ap-seedance-2-0-ot-mini",
@@ -109,9 +111,9 @@ func TestLecAPICatalogDelistsUnavailableModelsAndPreservesHistoricalQueries(t *t
 	var retryRoutes []string
 	require.NoError(t, plugin.Engine.CallInto(t.Context(), &retryRoutes, "filterLecAPIRetryRoutes", []string{
 		"lec-mf-seedance-2-5-std", "lec-am-seedance-2-0-fast-dola", "lec-wan-3-0-h2",
-		"lec-vg-sd-2-0-900-720p-fast", "lec-vg-sd-2-0-900-720p-mini", "lec-mf-seedance-2-5-mo",
+		"lec-vg-sd-2-0-900-720p-fast", "lec-vg-sd-2-0-900-720p-mini", "lec-mf-seedance-2-5-mo", "lec-ap-seedance-2-5-wj",
 	}))
-	assert.Equal(t, []string{"lec-mf-seedance-2-5-mo"}, retryRoutes)
+	assert.Equal(t, []string{"lec-ap-seedance-2-5-wj"}, retryRoutes)
 	for _, name := range []string{"nano-banana-2", "image2"} {
 		assert.NotContains(t, plugin.Meta.Models, name)
 		ctx := lecAPIContext(name, map[string]any{"prompt": "boat"})
@@ -2512,4 +2514,67 @@ func TestLecAPIHostReservesAndSettlesDefaultPricesWithoutSavedConfiguration(t *t
 		assert.Greater(t, result.Quota, reservation.held, "the completion quota carries the increase to the host submission barrier")
 		assert.Equal(t, float64(100000), info.TieredBillingSnapshot.UsageFacts["tokens"])
 	})
+}
+
+func TestLecAPISharedSeedanceRequestTiers(t *testing.T) {
+	plugin := loadLecAPIPlugin(t)
+	assert.Equal(t, `tier("720p", u("requests") * 3.5)`, plugin.Meta.ModelDefaults["sd2-720p-per-video-3.5"].BillingExpr)
+	for _, description := range plugin.Meta.ModelDefaults["sd25-720p-per-video-3"].Description {
+		assert.Contains(t, description, "16:9 / 9:16")
+		assert.NotContains(t, description, " / auto")
+	}
+	const hc = "lec-hc-seedance-2-5-720p"
+	const jw = "lec-jw-seedance-2-5-full"
+	const vp = "lec-vp-seedance-2-5-n"
+	for _, tc := range []struct {
+		id      string
+		price   float64
+		wire    string
+		enabled []string
+	}{
+		{"sd25-720p-per-video-3", 3, hc, []string{hc, jw}},
+		{"sd25-720p-per-video-4", 4, "lec-mm-seedance-2-5-full", []string{"lec-mm-seedance-2-5-full", "lec-mg-seedance-2-5", "lec-io-seedance-2-5", "lec-ap-seedance-2-5-wj"}},
+		{"sd25-480p-per-video-4", 4, vp, nil},
+		{"sd25-720p-per-video-4.5", 4.5, vp, []string{vp, "lec-zv-seedance-2-5"}},
+		{"sd25-720p-per-video-5.5", 5.5, "lec-mm-seedance-2-5", nil},
+		{"sd2-mini-720p-per-video-0.96", 0.96, "lec-vg-sd-2-0-mini-cc", nil},
+	} {
+		t.Run(tc.id, func(t *testing.T) {
+			require.Contains(t, plugin.Meta.Models, tc.id)
+			defaults, ok := plugin.Meta.DefaultsForModel(tc.id)
+			require.True(t, ok)
+			res := strings.Split(tc.id, "-per-video-")[0]
+			res = res[strings.LastIndex(res, "-")+1:]
+			assert.Equal(t, fmt.Sprintf(`tier("%s", u("requests") * %g)`, res, tc.price), defaults.BillingExpr)
+			ctx := lecAPIContext(tc.id, map[string]any{"prompt": "boat", "duration": 5, "resolution": res})
+			out := lecAPIHook(t, plugin, "buildSubmitRequest", ctx)
+			routes := []string{out["body"].(map[string]any)["model"].(string)}
+			for _, v := range out["lecapiRouteAlternatives"].([]any) {
+				routes = append(routes, v.(map[string]any)["model"].(string))
+			}
+			assert.Contains(t, routes, tc.wire)
+			if tc.enabled != nil {
+				assert.ElementsMatch(t, tc.enabled, routes)
+			}
+			assert.Equal(t, map[string]any{"requests": float64(1)}, lecAPIHook(t, plugin, "extractUsage", ctx))
+		})
+	}
+	_, err := plugin.Engine.Call(t.Context(), "buildSubmitRequest", lecAPIContext("sd25-720p-per-video-3", map[string]any{"prompt": "boat", "resolution": "480p"}))
+	require.Error(t, err)
+	ctx := lecAPIContext("sd25-720p-per-video-3", map[string]any{"prompt": "boat"})
+	ctx["upstreamModel"] = "sd25-720p-per-video-5.5"
+	_, err = plugin.Engine.Call(t.Context(), "buildSubmitRequest", ctx)
+	require.Error(t, err)
+	var retry []string
+	require.NoError(t, plugin.Engine.CallInto(t.Context(), &retry, "filterLecAPIRetryRoutes", []string{jw, hc, vp}, "sd25-720p-per-video-3"))
+	assert.Equal(t, []string{jw, hc}, retry)
+	for _, old := range []string{"sd25-720p-per-video-3.3", "sd25-720p-per-video-3.5"} {
+		assert.NotContains(t, plugin.Meta.Models, old)
+		require.NoError(t, plugin.Engine.CallInto(t.Context(), &retry, "filterLecAPIRetryRoutes", []string{jw, hc}, old))
+		assert.Empty(t, retry)
+	}
+	assert.NotContains(t, plugin.Meta.Models, "seedance-2-5-per-request")
+	ctx = lecAPIContext("seedance-2-5-per-request", map[string]any{"prompt": "boat"})
+	ctx["taskId"] = "previous"
+	assert.Equal(t, "https://lec.example/v1/videos/previous", lecAPIHook(t, plugin, "buildQueryRequest", ctx)["url"])
 }

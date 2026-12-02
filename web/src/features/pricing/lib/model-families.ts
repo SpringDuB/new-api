@@ -32,6 +32,7 @@ const familyPriority = new Map(
 const versionedFamilyPattern =
   /(?:^|[^a-z0-9])(seedance|seedream)[-_. ]?v?(\d+)(?:[-_. ](\d+))?(?=$|[^a-z0-9])/
 const familyPatterns: readonly [RegExp, string][] = [
+  [/^sd25-\d+p-per-video-\d+(?:\.\d+)?$/, 'Seedance 2.5'],
   [/^(?:mf-magi-2|mg-magi-2|magi-2-per-second|vm-magi2|fh-magi2)$/, 'Magi-2'],
   [/(?:^|[^a-z0-9])(?:minimax|h3(?:video)?)(?=$|[^a-z0-9])/, 'MiniMax'],
   [/(?:^|[^a-z0-9])wan(?:x?\d+)?(?=$|[^a-z0-9])/, 'Wan'],

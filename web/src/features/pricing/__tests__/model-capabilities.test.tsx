@@ -40,6 +40,111 @@ const model: PricingModel = {
 afterEach(cleanup)
 
 describe('published model capabilities', () => {
+  it('shows plugin video controls and reference limits when its description is only a summary', () => {
+    render(
+      <ModelCapabilities
+        model={{
+          ...model,
+          model_name: 'sd25-720p-per-video-2.6',
+          description: 'Seedance 2.5 video generation at 720p',
+          video_specs: [
+            {
+              resolution: '720p',
+              preferred: true,
+              controls: {
+                minSeconds: 5,
+                maxSeconds: 15,
+                defaultSeconds: 5,
+                aspectRatios: ['16:9', '9:16'],
+                defaultAspectRatio: '16:9',
+                maxAudioVideo: 10,
+              },
+              combinations: [
+                {
+                  minima: [0, 0, 0],
+                  maxima: [30, 10, 10],
+                  total: 50,
+                  videoTotalSeconds: 30,
+                },
+              ],
+            },
+          ],
+        }}
+      />
+    )
+    expect(screen.getByText('Video duration')).toBeVisible()
+    expect(screen.getByText(/5–15 seconds.*Default: 5 seconds/)).toBeVisible()
+    expect(screen.getByText('Aspect ratio')).toBeVisible()
+    expect(screen.getByText(/16:9 \/ 9:16.*Default: 16:9/)).toBeVisible()
+    expect(screen.getByText('Reference images')).toBeVisible()
+    expect(screen.getByText('720p: ≤30')).toBeVisible()
+    expect(screen.getByText(/Videos \+ Audio ≤10/)).toBeVisible()
+    expect(screen.getByText(/≤30 s of video in total/)).toBeVisible()
+  })
+  it('keeps authored parameter notes without duplicating their structured equivalents', () => {
+    render(
+      <ModelCapabilities
+        model={{
+          ...model,
+          description:
+            'duration: 5–15 seconds, integer values only; images: Use distinct public HTTPS URLs',
+          video_specs: [
+            {
+              resolution: '720p',
+              preferred: true,
+              controls: {
+                minSeconds: 5,
+                maxSeconds: 15,
+                defaultSeconds: 5,
+                aspectRatios: ['16:9'],
+                defaultAspectRatio: '16:9',
+              },
+              combinations: [
+                { minima: [0, 0, 0], maxima: [30, 10, 10], total: 50 },
+              ],
+            },
+          ],
+        }}
+      />
+    )
+    expect(screen.getAllByText('Video duration')).toHaveLength(1)
+    expect(screen.getByText('5–15 seconds, integer values only')).toBeVisible()
+    expect(screen.getAllByText('Reference images')).toHaveLength(1)
+    expect(screen.getByText('Use distinct public HTTPS URLs')).toBeVisible()
+    expect(screen.getByText('Aspect ratio')).toBeVisible()
+    expect(screen.getByText('Reference videos')).toBeVisible()
+  })
+  it('keeps reference alternatives and resolution limits separate', () => {
+    render(
+      <ModelCapabilities
+        model={{
+          ...model,
+          video_specs: [
+            {
+              resolution: '480p',
+              combinations: [
+                { minima: [1, 0, 0], maxima: [1, 0, 1], total: 2 },
+                { minima: [0, 1, 0], maxima: [0, 1, 0], total: 1 },
+              ],
+            },
+            {
+              resolution: '720p',
+              preferred: true,
+              combinations: [
+                { minima: [0, 0, 0], maxima: [9, 0, 0], total: 9 },
+              ],
+            },
+          ],
+        }}
+      />
+    )
+    expect(
+      screen.getByText(/480p: Images 1 \+ Audio ≤1.*or.*Videos 1/)
+    ).toBeVisible()
+    expect(screen.getByText(/720p: Images ≤9/)).toBeVisible()
+    expect(screen.queryByText('Video duration')).not.toBeInTheDocument()
+    expect(screen.queryByText('Aspect ratio')).not.toBeInTheDocument()
+  })
   it('shows video duration, resolution and reference requirements from the selected model documentation', () => {
     const documented: PricingModel = {
       ...model,

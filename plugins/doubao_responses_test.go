@@ -279,12 +279,13 @@ func TestDoubaoImageSubmission(t *testing.T) {
 func TestDoubaoSeedanceUsageFacts(t *testing.T) {
 	_, plugin := newDoubaoPlugin(t)
 	const (
-		pro10  = "doubao-seedance-1-0-pro-250528"
-		pro15  = "doubao-seedance-1-5-pro-251215"
-		v20    = "doubao-seedance-2-0-260128"
-		fast20 = "doubao-seedance-2-0-fast-260128"
-		mini20 = "doubao-seedance-2-0-mini-260615"
-		v25    = "doubao-seedance-2-5-260628"
+		pro10   = "doubao-seedance-1-0-pro-250528"
+		pro15   = "doubao-seedance-1-5-pro-251215"
+		v20     = "doubao-seedance-2-0-260128"
+		fast20  = "doubao-seedance-2-0-fast-260128"
+		mini20  = "doubao-seedance-2-0-mini-260615"
+		v25     = "doubao-seedance-2-5-260628"
+		flash25 = "doubao-seedance-2-5-flash-261115"
 	)
 	families := []struct {
 		models      []string
@@ -294,8 +295,8 @@ func TestDoubaoSeedanceUsageFacts(t *testing.T) {
 		{[]string{pro10, "doubao-seedance-1-0-lite-t2v", "doubao-seedance-1-0-lite-i2v"}, []string{"480p", "720p", "1080p"}, []string{"resolution", "tokens"}},
 		{[]string{pro15}, []string{"480p", "720p", "1080p"}, []string{"generate_audio", "resolution", "tokens"}},
 		{[]string{v20}, []string{"480p", "720p", "1080p", "4k"}, []string{"resolution", "tokens", "video_input"}},
-		{[]string{fast20, mini20}, []string{"480p", "720p"}, []string{"resolution", "tokens", "video_input"}},
-		{[]string{v25}, []string{"480p", "720p", "1080p"}, []string{"resolution", "tokens", "video_input"}},
+		{[]string{fast20, mini20, flash25}, []string{"480p", "720p"}, []string{"resolution", "tokens", "video_input"}},
+		{[]string{v25}, []string{"480p", "720p", "1080p", "4k"}, []string{"resolution", "tokens", "video_input"}},
 	}
 	profiled := make([]string, 0, len(plugin.Meta.Models))
 	for _, family := range families {
@@ -315,7 +316,7 @@ func TestDoubaoSeedanceUsageFacts(t *testing.T) {
 	}
 	videoModels := make([]string, 0, len(profiled))
 	for _, name := range plugin.Meta.Models {
-		if strings.Contains(name, "seedance") {
+		if strings.Contains(name, "seedance") && !strings.HasSuffix(name, "-tier46") {
 			videoModels = append(videoModels, name)
 		}
 	}
@@ -353,7 +354,7 @@ func TestDoubaoSeedanceUsageFacts(t *testing.T) {
 		{"mini rejects 1080p", mini20, map[string]any{"metadata": map[string]any{"resolution": "1080p"}}, nil, mini20 + " resolution must be one of 480p, 720p"},
 		{"mini rejects a 1080p size", mini20, map[string]any{"size": "1920x1080"}, nil, mini20 + " resolution must be one of 480p, 720p"},
 		{"fast rejects 4k", fast20, map[string]any{"metadata": map[string]any{"resolution": "4k"}}, nil, fast20 + " resolution must be one of 480p, 720p"},
-		{"2.5 rejects 4k", v25, map[string]any{"metadata": map[string]any{"resolution": "4K"}}, nil, v25 + " resolution must be one of 480p, 720p, 1080p"},
+		{"2.5 offers 4k", v25, map[string]any{"metadata": map[string]any{"resolution": "4K"}}, map[string]any{"tokens": float64(972000), "resolution": "4k", "video_input": "none"}, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			request := map[string]any{"model": tc.model, "prompt": "a cat", "seconds": float64(5)}
@@ -461,7 +462,7 @@ func TestDoubaoSeedanceUsageFacts(t *testing.T) {
 			want       map[string]any
 		}{
 			{mini20, "1080p", map[string]any{"tokens": float64(90000)}},
-			{v25, "4k", map[string]any{"tokens": float64(90000)}},
+			{v25, "4k", map[string]any{"tokens": float64(90000), "resolution": "4k"}},
 			{v20, "4k", map[string]any{"tokens": float64(90000), "resolution": "4k"}},
 		} {
 			queryContext := map[string]any{"model": tc.model, "upstreamModel": tc.model, "action": "text_to_video"}
@@ -1076,33 +1077,19 @@ func TestDoubaoNativeOfficialBodies(t *testing.T) {
 		assert.Equal(t, alibabaObject(t, body), descriptor["body"])
 		facts, err := call([]string{"extractUsage"}, driver)
 		require.NoError(t, err)
-		assert.Equal(t, "1080p", facts["resolution"], "an omitted resolution reserves the model's highest tier up to 1080p")
-		assert.InDelta(t, 6*1920*1080*24/1024.0, facts["tokens"], 1e-6)
+		assert.Equal(t, "720p", facts["resolution"], "Ark defaults to 720p")
+		assert.InDelta(t, 6*1280*720*24/1024.0, facts["tokens"], 1e-6)
 	})
 
-	// Ark checks the duration, which goes as sent. The reservation reads the
-	// number when it can and takes the model's longest duration otherwise.
-	for _, tc := range []struct {
-		name     string
-		duration any
-		seconds  float64
-	}{
-		{"a fractional duration", 5.9, 5.9},
-		{"a duration given as a string", "5", 5},
-		{"a duration that is not a number", true, 15},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			body := map[string]any{"model": seedance, "content": []any{map[string]any{"type": "text", "text": "a cat"}}, "duration": tc.duration}
-			intent, err := call([]string{"native", "createTask"}, jsonBody(body))
-			require.NoError(t, err)
-			driver := map[string]any{"model": seedance, "upstreamModel": seedance, "requestBody": intent["requestBody"], "baseUrl": doubaoBaseURL, "apiKey": "key"}
-			descriptor, err := call([]string{"buildSubmitRequest"}, driver)
-			require.NoError(t, err)
-			assert.Equal(t, alibabaObject(t, body), descriptor["body"])
-			facts, err := call([]string{"extractUsage"}, driver)
-			require.NoError(t, err)
-			assert.InDelta(t, tc.seconds*1920*1080*24/1024.0, facts["tokens"], 1e-6)
-		})
+	for _, duration := range []any{5.9, "5", true, 0, 16} {
+		body := map[string]any{"model": seedance, "content": []any{map[string]any{"type": "text", "text": "cat"}}, "duration": duration}
+		intent, err := call([]string{"native", "createTask"}, jsonBody(body))
+		require.NoError(t, err)
+		driver := map[string]any{"model": seedance, "upstreamModel": seedance, "requestBody": intent["requestBody"], "baseUrl": doubaoBaseURL}
+		for _, hook := range []string{"buildSubmitRequest", "extractUsage"} {
+			_, err := call([]string{hook}, driver)
+			require.ErrorContains(t, err, "duration")
+		}
 	}
 
 	for _, tc := range []struct {

@@ -1,11 +1,11 @@
 // The video catalog returned by GET /v1/models for the integration key.
 // Per-video default prices use the same 1:1 CNY setup as the LecAPI catalog.
-const SPECIAL = "seedance-2-5-special";
+const SHARED_SPECIAL = "sd25-720p-per-video-4.5";
 const MODELS = {
   "fh-magi2": { name: "Magi-2 · FH", price: 3, min: 4, max: 30, seconds: 5, resolution: "1080p", media: [9, 3, 3], videoSeconds: 30 },
   "vm-magi2": { name: "Magi-2 · VM", price: 1.5, min: 4, max: 12, seconds: 5, resolution: "1080p", media: [10, 3, 3], videoSeconds: 90 },
   "seedance_v2.0_fast": { name: "Seedance 2.0 Fast · 特价", price: 0.8, min: 4, max: 15, seconds: 15, resolution: "720p", media: [9, 0, 0], videoSeconds: 0 },
-  [SPECIAL]: { name: "Seedance 2.5 · 特价", price: 4.5, audioOnly: true, min: 4, max: 30, seconds: 30, resolution: "720p", media: [30, 10, 10], maxAudioVideo: 10, maxMedia: 30, videoSeconds: 30 },
+  [SHARED_SPECIAL]: { name: "Seedance 2.5", price: 4.5, audioOnly: true, min: 5, max: 30, seconds: 5, resolution: "720p", media: [30, 10, 10], maxAudioVideo: 10, maxMedia: 30, videoSeconds: 30 },
 };
 
 const RATIOS = ["auto", "1:1", "3:4", "4:3", "9:16", "16:9", "21:9"];
@@ -45,7 +45,8 @@ for (const [id, spec] of Object.entries(MODELS)) {
   en.push("documents: up to 4 TXT or MD files, 16 KiB each");
   zh.push("documents：最多 4 份 TXT 或 MD 文本，每份最多 16 KiB");
   modelDefaults[id] = {
-    displayName: spec.name, vendor: magi ? "Sand AI" : "ByteDance", icon: magi ? "Magi-2" : "Doubao.Color",
+    displayName: id === SHARED_SPECIAL ? `${spec.name} · ${spec.resolution} · ${spec.price}元渠道` : spec.name,
+    vendor: magi ? "Sand AI" : "ByteDance", icon: magi ? "Magi-2" : "Doubao.Color",
     description: { en: en.join("; "), zh: zh.join("；") },
     tags: ["video", "image", ...(videos ? ["audio"] : []), "per_request", spec.resolution],
     billingExpr: 'tier("' + spec.resolution + '", u("requests") * ' + spec.price + ')',
@@ -53,12 +54,21 @@ for (const [id, spec] of Object.entries(MODELS)) {
   };
 }
 
+const special = MODELS[SHARED_SPECIAL];
+modelDefaults[SHARED_SPECIAL].videoSpecs[0].controls = {
+  aspectRatios: ["16:9", "9:16", "1:1", "4:3", "3:4", "21:9"], defaultAspectRatio: "16:9",
+  minSeconds: special.min, maxSeconds: special.max, defaultSeconds: special.seconds, maxAudioVideo: special.maxAudioVideo,
+};
+modelDefaults[SHARED_SPECIAL].description = {
+  en: "720p video generation, 5–30 seconds, default 5 seconds and 16:9", zh: "720p 视频生成，支持 5–30 秒，默认 5 秒和 16:9 画幅",
+};
+
 export const meta = {
   apiVersion: 1,
   key: "g7zy",
   name: "Video Specials",
   icon: "text:Video",
-  version: "1.1.3",
+  version: "1.4.1",
   author: { name: "QuantumNous" },
   description: { en: "Seedance and Magi video generation", zh: "生成 Seedance 和 Magi 视频" },
   baseUrl: "https://transefr.api.g7zy.com",
@@ -68,7 +78,7 @@ export const meta = {
   fetchMode: "per_task",
   requiredCapabilities: ["submit-no-retry@1"],
   usageSchema: {
-    requests: { type: "number", unit: "count", description: { en: "Video generation unit price per video", zh: "视频生成按条单价" } },
+    requests: { type: "number", unit: "count", description: { en: "Video generation unit price", zh: "视频生成单价" }, unitLabel: { en: "video", zh: "条" } },
   },
 };
 
@@ -154,7 +164,10 @@ function vendorReferences(req, spec, uploads) {
 }
 
 function vendorBody(ctx) {
-  const model = ctx.upstreamModel || ctx.model;
+  const selected = ctx.upstreamModel || ctx.model;
+  const shared = ctx.model === SHARED_SPECIAL || selected === SHARED_SPECIAL;
+  if (shared && ![SHARED_SPECIAL, "seedance-2-5-special", "seedance_v2.5", "seedance_v2.5_full"].includes(selected)) throw new Error("Model mapping is outside this video price tier");
+  const model = shared ? SHARED_SPECIAL : selected;
   if (!Object.hasOwn(MODELS, model)) throw new Error("unsupported video model");
   const spec = MODELS[model];
   const req = ctx.requestBody;
@@ -165,18 +178,29 @@ function vendorBody(ctx) {
   if (req.billing_mode !== undefined && req.billing_mode !== "per_video") throw new Error("this model requires per_video billing");
   if (req.n !== undefined && req.n !== 1 && req.n !== "1") throw new Error("a request generates one video");
   if (req.seconds !== undefined && req.duration !== undefined) throw new Error("use only one duration field");
-  let seconds = req.seconds !== undefined ? req.seconds : req.duration !== undefined ? req.duration : spec.seconds;
+  let seconds = req.seconds !== undefined ? req.seconds : req.duration;
+  if (seconds === undefined) seconds = spec.seconds;
   // OpenAI video clients may send a string; the vendor JSON endpoint requires a number.
   if (typeof seconds === "string" && /^\d+$/.test(seconds)) seconds = Number(seconds);
+  // The public tier also serves channels mapped to the full-reference route, which starts at five seconds.
   if (!Number.isInteger(seconds) || seconds < spec.min || seconds > spec.max) throw new Error("seconds must be an integer between " + spec.min + " and " + spec.max);
-  const body = { model: model === SPECIAL ? "seedance_v2.5" : model, prompt: req.prompt, seconds, billing_mode: "per_video" };
+  const body = { model: shared ? "seedance_v2.5" : model, prompt: req.prompt, seconds, billing_mode: "per_video" };
   const ratioFields = ["ratio", "aspect_ratio", "size"].filter((name) => req[name] !== undefined);
+  if (shared && !ratioFields.length) body.ratio = "16:9";
   if (ratioFields.length > 1) throw new Error("use only one aspect ratio or size field");
   if (ratioFields.length) {
     const field = ratioFields[0];
     const value = req[field];
-    if (RATIOS.includes(value)) body.ratio = value;
-    else if (field === "size" && typeof value === "string" && /^[1-9]\d*x[1-9]\d*$/.test(value)) body.size = value;
+    if (shared && field === "size" && typeof value === "string" && /^\d+x\d+$/.test(value)) {
+      const [width, height] = value.split("x").map(Number);
+      const ratio = RATIOS.find(item => {
+        const [w, h] = item.split(":").map(Number);
+        return width * h === height * w;
+      });
+      if (Math.min(width, height) !== 720 || !ratio) throw new Error("Unsupported size for this 720p video model");
+      body.ratio = ratio;
+    } else if ((shared ? modelDefaults[SHARED_SPECIAL].videoSpecs[0].controls.aspectRatios : RATIOS).includes(value)) body.ratio = value;
+    else if (!shared && field === "size" && typeof value === "string" && /^[1-9]\d*x[1-9]\d*$/.test(value)) body.size = value;
     else throw new Error("invalid aspect ratio or video size");
   }
   if (req.face_privacy !== undefined) {
@@ -191,9 +215,12 @@ function vendorBody(ctx) {
   if (references.length) body.files = references;
   // Both routes cost the same. A task ID is random and stable across builds of
   // the same submission. The full-reference route starts at five seconds.
-  if (model === SPECIAL && seconds >= 5 && ctx.publicTaskId &&
-      (preferFull || ctx.publicTaskId.charCodeAt(ctx.publicTaskId.length - 1) % 2 === 1))
+  if (shared && (selected === "seedance_v2.5" || selected === "seedance_v2.5_full")) {
+    body.model = selected;
+  } else if (shared && ctx.publicTaskId &&
+      (preferFull || ctx.publicTaskId.charCodeAt(ctx.publicTaskId.length - 1) % 2 === 1)) {
     body.model = "seedance_v2.5_full";
+  }
   return body;
 }
 
@@ -307,7 +334,7 @@ export const protocols = {
         }
       } else throw new Error("JSON or multipart body required");
       const model = ctx.upstreamModel || ctx.model;
-      if (Object.hasOwn(MODELS, model)) vendorBody({ model, requestBody: req, files: body.files });
+      if (ctx.model === SHARED_SPECIAL || model === SHARED_SPECIAL || Object.hasOwn(MODELS, model)) vendorBody({ model: ctx.model, upstreamModel: model, requestBody: req, files: body.files });
       const inputReference = Array.isArray(req.input_reference) ? req.input_reference.length : req.input_reference;
       const hasReferences = body.files?.length || req.files?.length || req.images?.length || req.videos?.length || req.audios?.length || req.documents?.length || inputReference;
       return { kind: "submit", model: ctx.model, action: hasReferences ? "image_to_video" : "text_to_video", requestBody: req };

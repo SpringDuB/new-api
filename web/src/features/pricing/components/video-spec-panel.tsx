@@ -17,11 +17,10 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { ImageIcon, Music2, ScanFace, Video } from 'lucide-react'
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { Badge } from '@/components/ui/badge'
-import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { toIntlLocale } from '@/i18n/languages'
 import { formatNumber } from '@/lib/format'
 import { resolveLocalizedText } from '@/lib/localized-text'
@@ -30,7 +29,7 @@ import {
   formatTaskUsageUnitPrice,
   type DynamicPriceOptions,
 } from '../lib/dynamic-price'
-import { resolutionHeight } from '../lib/model-helpers'
+import { groupSpecQuotes, resolutionHeight } from '../lib/model-helpers'
 import type {
   CatalogVideoSpec,
   VideoInputCombination,
@@ -145,17 +144,32 @@ function representativeCombination(combinations: VideoInputCombination[]) {
   )
 }
 
-// Anonymous per-call quotes must cover every active route for this resolution.
-function callPriceRange(
+// A plain per-call quote can be a range. Other tariffs keep their units and surcharges together.
+function videoQuoteKey(row: CatalogVideoSpec) {
+  const plain = row.without_reference ?? []
+  const video = row.with_reference ?? []
+  const perCall = [...plain, ...video].every((rate) => rate.unit === 'request')
+  const rates = perCall
+    ? 'request'
+    : [plain, video].map((mode) =>
+        mode.map(({ unit, amount }) => [unit, amount])
+      )
+  return JSON.stringify([
+    rates,
+    row.includedImages ?? 0,
+    !!row.requiresSourceTask,
+  ])
+}
+
+function outputPrice(
   rows: CatalogVideoSpec[],
   mode: 'without_reference' | 'with_reference',
   options: DynamicPriceOptions
 ) {
-  const amounts = rows.flatMap((row) =>
-    (row[mode] ?? [])
-      .filter((rate) => rate.unit === 'request')
-      .map((rate) => rate.amount)
-  )
+  const amounts = rows.flatMap((row) => {
+    const output = row[mode]?.[0]
+    return output ? [output.amount] : []
+  })
   if (!amounts.length) return undefined
   const min = formatTaskUsageUnitPrice(Math.min(...amounts), options)
   const max = formatTaskUsageUnitPrice(Math.max(...amounts), options)
@@ -164,16 +178,13 @@ function callPriceRange(
 
 export function VideoSpecPanel({
   specs,
-  anonymousCallPricing = false,
   priceOptions,
 }: {
-  anonymousCallPricing?: boolean
   specs: CatalogVideoSpec[]
   priceOptions: DynamicPriceOptions
 }) {
   const { t, i18n } = useTranslation()
   const [resolution, setResolution] = useState<string>()
-  const [provider, setProvider] = useState<string>()
   const [duration, setDuration] = useState<string>()
   const resolutions = [...new Set(specs.map((s) => s.resolution))].sort(
     (a, b) => resolutionHeight(a) - resolutionHeight(b)
@@ -181,24 +192,78 @@ export function VideoSpecPanel({
   const activeResolution =
     resolution && resolutions.includes(resolution) ? resolution : resolutions[0]
   const rows = specs.filter((s) => s.resolution === activeResolution)
-  const providers = [
-    ...new Set(
-      rows.map((s) => s.provider).filter((name): name is string => !!name)
+  const durations = new Map<string, string>()
+  for (const row of rows) {
+    if (row.duration_tier && !durations.has(row.duration_tier)) {
+      durations.set(
+        row.duration_tier,
+        resolveLocalizedText(row.duration_label, i18n.language) ||
+          row.duration_tier
+      )
+    }
+  }
+  const activeDuration =
+    duration && durations.has(duration)
+      ? duration
+      : durations.keys().next().value
+  const quotes = groupSpecQuotes(
+    rows.filter(
+      (row) => !row.duration_tier || row.duration_tier === activeDuration
     ),
-  ]
-  const activeProvider =
-    provider && providers.includes(provider) ? provider : providers[0]
-  const bands = rows.filter((s) => s.provider === activeProvider)
-  const spec = bands.find((s) => s.duration_tier === duration) ?? bands[0]
-  const combination = representativeCombination(
-    anonymousCallPricing
-      ? rows.flatMap((row) => row.combinations)
-      : spec.combinations
+    videoQuoteKey
   )
-  const durationLabel = (row: CatalogVideoSpec) =>
-    resolveLocalizedText(row.duration_label, i18n.language) || row.duration_tier
-  const plain = spec.without_reference?.[0]
-  const withVideo = spec.with_reference?.[0]
+  const controls = (
+    <>
+      <SpecOptions
+        label={t('Output resolution')}
+        values={resolutions}
+        active={activeResolution}
+        onChange={setResolution}
+      />
+      {activeDuration && (
+        <SpecOptions
+          label={t('Duration')}
+          values={[...durations.keys()]}
+          active={activeDuration}
+          onChange={setDuration}
+          display={(value) => durations.get(value) ?? value}
+        />
+      )}
+    </>
+  )
+  return (
+    <div className='grid min-w-0 gap-2'>
+      {Array.from(quotes, ([key, group], index) => (
+        <VideoQuote
+          key={index === 0 ? 'primary' : key}
+          rows={group}
+          priceOptions={priceOptions}
+        >
+          {index === 0 && controls}
+        </VideoQuote>
+      ))}
+    </div>
+  )
+}
+
+function VideoQuote({
+  rows,
+  priceOptions,
+  children,
+}: {
+  rows: CatalogVideoSpec[]
+  priceOptions: DynamicPriceOptions
+  children: ReactNode
+}) {
+  const { t } = useTranslation()
+  const spec = rows[0]
+  const combination = representativeCombination(
+    rows.flatMap((row) => row.combinations)
+  )
+  const plain = rows.find((row) => row.without_reference?.length)
+    ?.without_reference?.[0]
+  const withVideo = rows.find((row) => row.with_reference?.length)
+    ?.with_reference?.[0]
   const referenceRate = spec.with_reference?.find(
     (rate) => rate.unit === 'reference_second'
   )
@@ -207,10 +272,6 @@ export function VideoSpecPanel({
     ...(spec.with_reference ?? []),
   ].find((r) => r.unit === 'reference_image')
   const primary = plain ?? withVideo
-  const differentOutput =
-    !!plain &&
-    !!withVideo &&
-    (plain.unit !== withVideo.unit || plain.amount !== withVideo.amount)
   const unitLabels: Record<VideoUnitRate['unit'], string> = {
     request: t('call'),
     second: t('second'),
@@ -218,70 +279,16 @@ export function VideoSpecPanel({
     reference_second: t('second'),
     video_tokens: t('1M tokens'),
   }
-  const plainPrice = anonymousCallPricing
-    ? callPriceRange(rows, 'without_reference', priceOptions)
-    : plain && formatTaskUsageUnitPrice(plain.amount, priceOptions)
-  const videoPrice = anonymousCallPricing
-    ? callPriceRange(rows, 'with_reference', priceOptions)
-    : withVideo && formatTaskUsageUnitPrice(withVideo.amount, priceOptions)
-  const showSeparatePrices = anonymousCallPricing
-    ? !!plainPrice && !!videoPrice && plainPrice !== videoPrice
-    : differentOutput
+  const plainPrice = outputPrice(rows, 'without_reference', priceOptions)
+  const videoPrice = outputPrice(rows, 'with_reference', priceOptions)
+  const showSeparatePrices =
+    plain &&
+    withVideo &&
+    (plain.unit !== withVideo.unit || plainPrice !== videoPrice)
   return (
     <div className='grid min-w-0 gap-2'>
       <div className='stolas-video-spec-box bg-muted/30 min-w-0 rounded-xl border px-3 py-2'>
-        <SpecOptions
-          label={t('Output resolution')}
-          values={resolutions}
-          active={spec.resolution}
-          onChange={setResolution}
-        />
-        {!anonymousCallPricing && providers.length > 1 && (
-          <ToggleGroup
-            aria-label={t('Provider')}
-            value={activeProvider ? [activeProvider] : []}
-            onValueChange={([value]) => {
-              if (value) setProvider(value)
-            }}
-            size='sm'
-            spacing={1}
-            className='mt-1 flex-wrap'
-          >
-            {providers.map((name) => (
-              <ToggleGroupItem key={name} value={name}>
-                {name}
-              </ToggleGroupItem>
-            ))}
-          </ToggleGroup>
-        )}
-        {!anonymousCallPricing &&
-          (bands.length > 1 ? (
-            <ToggleGroup
-              aria-label={t('Duration')}
-              value={spec.duration_tier ? [spec.duration_tier] : []}
-              onValueChange={([value]) => {
-                if (value) setDuration(value)
-              }}
-              size='sm'
-              spacing={1}
-              className='mt-1 flex-wrap'
-            >
-              {bands.map((row) => (
-                <ToggleGroupItem
-                  key={row.duration_tier}
-                  value={row.duration_tier ?? ''}
-                >
-                  {durationLabel(row)}
-                </ToggleGroupItem>
-              ))}
-            </ToggleGroup>
-          ) : (
-            spec.duration_tier && (
-              <span className='text-muted-foreground text-xs'>
-                {durationLabel(spec)}
-              </span>
-            )
-          ))}
+        {children}
         <div
           role='group'
           aria-label={t('Pricing')}
@@ -313,10 +320,7 @@ export function VideoSpecPanel({
               <span className='text-muted-foreground me-1'>
                 {t('With reference video')}
               </span>
-              <strong>{videoPrice}</strong> /{' '}
-              {anonymousCallPricing
-                ? unitLabels.request
-                : withVideo && unitLabels[withVideo.unit]}
+              <strong>{videoPrice}</strong> / {unitLabels[withVideo.unit]}
             </div>
           )}
           {referenceRate && referenceRate.amount > 0 && (
@@ -337,7 +341,7 @@ export function VideoSpecPanel({
           )}
         </div>
       </div>
-      {!anonymousCallPricing && spec.requiresSourceTask && (
+      {spec.requiresSourceTask && (
         <Badge variant='outline'>{t('Completed source task required')}</Badge>
       )}
       {combination && <MaterialLimits combination={combination} />}

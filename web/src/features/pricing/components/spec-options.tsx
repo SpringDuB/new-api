@@ -16,6 +16,8 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { useTranslation } from 'react-i18next'
+
 import { Badge } from '@/components/ui/badge'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 
@@ -32,8 +34,11 @@ export function SpecOptions({
   onChange: (v: string) => void
   display?: (v: string) => string
 }) {
-  const text = (v: string) =>
-    display?.(v) ?? (v.toLowerCase() === '4k' ? '4K' : v)
+  const { t } = useTranslation()
+  const text = (v: string) => {
+    if (!v) return t('Default')
+    return display?.(v) ?? (v.toLowerCase() === '4k' ? '4K' : v)
+  }
   return (
     <div className='flex flex-wrap items-center gap-x-2 gap-y-1'>
       <span className='text-muted-foreground text-xs'>{label}</span>
@@ -44,7 +49,7 @@ export function SpecOptions({
           aria-label={label}
           value={[active]}
           onValueChange={([value]) => {
-            if (value) onChange(value)
+            if (value !== undefined) onChange(value)
           }}
           spacing={1}
           size='sm'

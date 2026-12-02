@@ -534,7 +534,7 @@ func TestYuanxiangTokenEstimatesMatchDoubao(t *testing.T) {
 		assert.Equal(t, float64(216000), facts["tokens"])
 		other := yuanxiangHook(t, doubao, "extractUsage", map[string]any{
 			"model":       "doubao-seedance-2-0-260128",
-			"requestBody": map[string]any{"seconds": 10, "metadata": map[string]any{"resolution": "720p"}},
+			"requestBody": map[string]any{"prompt": "boat", "seconds": 10, "metadata": map[string]any{"resolution": "720p"}},
 		})
 		assert.Equal(t, other["tokens"], facts["tokens"])
 	}

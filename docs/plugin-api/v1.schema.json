@@ -60,10 +60,20 @@
       }
     },
     "referenceCounts": {"type": "array", "minItems": 3, "maxItems": 3, "items": {"type": "integer", "minimum": 0, "maximum": 128}},
+    "videoControls": {
+      "type": "object", "additionalProperties": false, "required": ["aspectRatios", "defaultAspectRatio", "minSeconds", "maxSeconds", "defaultSeconds"],
+      "properties": {
+        "aspectRatios": {"type":"array","minItems":1,"maxItems":32,"uniqueItems":true,"items":{"type":"string","pattern":"^[a-z0-9:]{1,32}$"}}, "defaultAspectRatio": {"type":"string"},
+        "minSeconds": {"type":"integer","minimum":1,"maximum":3600}, "maxSeconds": {"type":"integer","minimum":1,"maximum":3600}, "defaultSeconds": {"type":"integer","minimum":1,"maximum":3600},
+        "frameInputs": {"type":"integer","minimum":0,"maximum":2}, "maxAudioVideo": {"type":"integer","minimum":0,"maximum":256},
+        "minClipSeconds": {"type":"integer","minimum":0,"maximum":3600}, "maxClipTotalSeconds": {"type":"integer","minimum":0,"maximum":3600},
+        "fullReferenceMinSeconds": {"type":"integer","minimum":0,"maximum":3600}, "shortMaxImages": {"type":"integer","minimum":0,"maximum":128}
+      }
+    },
     "videoSpec": {
       "type": "object", "additionalProperties": false, "required": ["resolution", "combinations"],
       "properties": {
-        "requiresSourceTask": {"type": "boolean"}, "includedImages": {"type": "integer", "minimum": 0, "maximum": 128}, "durationTiers": {"type": "array", "maxItems": 16, "uniqueItems": true, "items": {"type": "string"}},
+        "controls": {"$ref":"#/$defs/videoControls"}, "requiresSourceTask": {"type": "boolean"}, "includedImages": {"type": "integer", "minimum": 0, "maximum": 128}, "durationTiers": {"type": "array", "maxItems": 16, "uniqueItems": true, "items": {"type": "string"}},
         "resolution": {"type": "string", "minLength": 1, "maxLength": 32}, "preferred": {"type": "boolean"},
         "combinations": {"type": "array", "minItems": 1, "maxItems": 32, "items": {
           "type": "object", "additionalProperties": false, "required": ["minima", "maxima", "total"],
