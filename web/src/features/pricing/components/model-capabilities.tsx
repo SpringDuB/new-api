@@ -68,8 +68,8 @@ const CAPABILITY_LABELS: Record<string, string> = {
 
 export function ModelCapabilities(props: { model: PricingModel }) {
   const { t, i18n } = useTranslation()
-  const parameters = getDocumentedParameters(props.model)
   const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
+  const parameters = getDocumentedParameters(props.model, t, locale)
   const input = props.model.input_modalities?.map((modality) =>
     t(MODALITY_LABELS[modality])
   )
@@ -151,7 +151,7 @@ export function ModelCapabilities(props: { model: PricingModel }) {
                 {t(PARAMETER_LABELS[parameter.name] ?? parameter.name)}
                 <code className='stolas-model-field'>{parameter.name}</code>
               </dt>
-              <dd>{parameter.description}</dd>
+              <dd className='whitespace-pre-line'>{parameter.description}</dd>
             </div>
           ))}
         </dl>
@@ -174,7 +174,9 @@ export function ModelCapabilities(props: { model: PricingModel }) {
                 </dt>
                 <dd
                   className={
-                    parameter.unsupported ? 'text-muted-foreground' : undefined
+                    parameter.unsupported
+                      ? 'text-muted-foreground whitespace-pre-line'
+                      : 'whitespace-pre-line'
                   }
                 >
                   {parameter.description}

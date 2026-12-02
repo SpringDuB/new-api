@@ -98,6 +98,10 @@ async function renderReference(
     supported_endpoint: {
       'image-generation': { path: '/v1/images/generations', method: 'POST' },
       'openai-video': { path: '/v1/videos', method: 'POST' },
+      'ark-video': {
+        path: '/api/v3/contents/generations/tasks',
+        method: 'POST',
+      },
       openai: { path: '/v1/chat/completions', method: 'POST' },
     },
   })
@@ -123,13 +127,10 @@ async function renderReference(
   return router
 }
 
-it('offers the built-in reference alongside the configured external documentation', async () => {
+it('shows only Docs in the header when documentation has a configured address', async () => {
   await renderReference('/docs', { docs_link: 'https://guide.example.com' })
   const header = within(screen.getByRole('banner'))
-  expect(header.getByRole('link', { name: 'API Reference' })).toHaveAttribute(
-    'href',
-    '/docs'
-  )
+  expect(header.queryByRole('link', { name: 'API Reference' })).toBeNull()
   expect(header.getByRole('link', { name: 'Docs' })).toHaveAttribute(
     'href',
     'https://guide.example.com'
@@ -356,7 +357,12 @@ it('copies only the selected card’s fields and respects its required reference
 
 it('does not substitute another model or guess fields when catalog notes are unavailable', async () => {
   await renderReference('/docs?endpoint=video-create&model=unpublished', {}, [
-    { ...videoModel, model_name: 'unpublished', description: '' },
+    {
+      ...videoModel,
+      model_name: 'unpublished',
+      description: '',
+      video_specs: undefined,
+    },
   ])
   expect(
     screen.getByText(
@@ -364,6 +370,73 @@ it('does not substitute another model or guess fields when catalog notes are una
     )
   ).toBeVisible()
   expect(screen.queryByRole('button', { name: 'Copy request' })).toBeNull()
+})
+
+it('shows fields and copyable requests for a new video model with structured capabilities and a short description', async () => {
+  const user = userEvent.setup()
+  const structured: PricingModel = {
+    ...videoModel,
+    model_name: 'sd25-720p-per-video-2.6',
+    description: 'Seedance 2.5 视频生成，支持 720p',
+    video_specs: [
+      {
+        resolution: '720p',
+        preferred: true,
+        controls: {
+          minSeconds: 5,
+          maxSeconds: 15,
+          defaultSeconds: 5,
+          aspectRatios: ['16:9', '9:16', '1:1'],
+          defaultAspectRatio: '16:9',
+        },
+        combinations: [
+          {
+            minima: [0, 0, 0],
+            maxima: [30, 10, 10],
+            total: 50,
+            videoTotalSeconds: 30,
+          },
+        ],
+      },
+    ],
+  }
+  await renderReference(
+    `/docs?endpoint=video-create&model=${structured.model_name}`,
+    {},
+    [structured]
+  )
+
+  const fields = within(
+    screen.getByRole('region', { name: 'Model parameters' })
+  )
+  for (const name of [
+    'model',
+    'prompt',
+    'seconds',
+    'resolution',
+    'aspect_ratio',
+    'images',
+    'videos',
+    'audios',
+  ]) {
+    expect(fields.getByText(name, { selector: 'code' })).toBeVisible()
+  }
+  expect(fields.getByText(/720p: 5–15 seconds/)).toBeVisible()
+  expect(fields.getByText(/≤30 s of video in total/)).toBeVisible()
+
+  await user.click(screen.getByRole('tab', { name: 'With output settings' }))
+  await user.click(screen.getByRole('button', { name: 'Copy request' }))
+  const configured = await navigator.clipboard.readText()
+  expect(configured).toContain('"model": "sd25-720p-per-video-2.6"')
+  expect(configured).toContain('"prompt":')
+  expect(configured).toContain('"seconds": 5')
+  expect(configured).toContain('"resolution": "720p"')
+  expect(configured).toContain('"aspect_ratio": "16:9"')
+  expect(configured).not.toContain('"duration":')
+
+  await user.click(screen.getByRole('tab', { name: 'Reference videos' }))
+  await user.click(screen.getByRole('button', { name: 'Copy request' }))
+  expect(await navigator.clipboard.readText()).toContain('"videos": [')
 })
 
 it('does not present a static sample for an unknown model', async () => {
@@ -438,4 +511,35 @@ it('links asynchronous image submission to polling and an artifact URL response'
     status: 'completed',
     data: [{ url: expect.any(String) }],
   })
+})
+
+it('uses the native content contract only for Ark-enabled video models', async () => {
+  const ark = {
+    ...videoModel,
+    model_name: 'ark-public',
+    supported_endpoint_types: ['ark-video', 'openai-video'],
+  }
+  await renderReference(
+    '/docs?endpoint=ark-video-create&model=ark-public',
+    {},
+    [videoModel, ark]
+  )
+  expect(
+    await screen.findByRole('heading', {
+      name: 'Generate video with Volcengine Ark',
+    })
+  ).toBeVisible()
+  const fields = await screen.findByRole('region', {
+    name: 'Model parameters',
+  })
+  expect(within(fields).getByText('content')).toBeVisible()
+  expect(within(fields).queryByText('prompt')).not.toBeInTheDocument()
+  expect(within(fields).getByText('duration')).toBeVisible()
+  expect(within(fields).getByText('ratio')).toBeVisible()
+  expect(
+    within(screen.getByRole('region', { name: 'Related endpoints' })).getByRole(
+      'link',
+      { name: 'Check an Ark video task' }
+    )
+  ).toHaveAttribute('href', '/docs?endpoint=ark-video-status')
 })

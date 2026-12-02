@@ -16,24 +16,33 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { t as translate, type TFunction } from 'i18next'
+
 import type { PricingModel } from '../types'
+import { ARK_VIDEO_TYPE } from './ark-video'
+import { getVideoDocumentedParameters } from './video-model-documentation'
 
 export type DocumentedParameter = {
   name: string
   description: string
   required: boolean
   unsupported: boolean
+  type?: string
+  exampleValue?: string | number
+  fromCatalog?: boolean
 }
 
-/** Read catalog-authored parameter notes without treating billing facts as inputs. */
+/** Resolve authored notes and structured catalog capabilities without using billing facts as inputs. */
 export function getDocumentedParameters(
-  model: PricingModel
+  model: PricingModel,
+  t: TFunction = translate,
+  locale?: string
 ): DocumentedParameter[] {
   const description = model.description ?? ''
   const matches = [
     ...description.matchAll(/(?:^|[\n;；])\s*([a-z][a-z0-9_]*)\s*[：:]\s*/g),
   ]
-  return matches
+  const parameters: DocumentedParameter[] = matches
     .map((match, index) => {
       const start = (match.index ?? 0) + match[0].length
       const end = matches[index + 1]?.index ?? description.length
@@ -55,6 +64,18 @@ export function getDocumentedParameters(
       }
     })
     .filter((parameter) => parameter.description.length > 0)
+  for (const parameter of getVideoDocumentedParameters(
+    model.video_specs ?? [],
+    t,
+    locale
+  )) {
+    const aliases =
+      parameter.name === 'seconds' ? ['seconds', 'duration'] : [parameter.name]
+    if (!parameters.some((field) => aliases.includes(field.name))) {
+      parameters.push(parameter)
+    }
+  }
+  return parameters
 }
 
 const mediaFields = ['images', 'videos', 'audios'] as const
@@ -67,6 +88,7 @@ type RequestExamples = { basic: RequestBody } & Partial<
 
 /** Only use values published in the field's own note (not a trailing, model-wide note). */
 function documentedValue(field: DocumentedParameter) {
+  if (field.exampleValue !== undefined) return field.exampleValue
   const note = field.description.split(/[;；\n]/, 1)[0]
   const value =
     note.match(
@@ -166,6 +188,13 @@ export function getDocumentedRequestExamples(
   parameters = getDocumentedParameters(model)
 ): RequestExamples | undefined {
   const supported = parameters.filter((field) => !field.unsupported)
+  // Reference limits alone do not publish enough of the input contract for a request.
+  if (
+    supported.length &&
+    supported.every((field) => field.fromCatalog && field.name !== 'prompt')
+  ) {
+    return undefined
+  }
   const references = referenceInputs(model, parameters, kind)
   if (!references || !supported.length) return undefined
   const basic: RequestBody = { model: model.model_name }
@@ -234,7 +263,21 @@ export function getDocumentedRequestExamples(
   for (const name of mediaFields) {
     if (basic[name]) continue
     const inputs = referenceInputs(model, parameters, kind, name)
-    if (inputs) examples[name] = { ...basic, ...inputs }
+    if (inputs) {
+      // A paired reference works for both Ark generations, including 2.0 which requires a visual input for audio.
+      if (
+        name === 'audios' &&
+        model.supported_endpoint_types?.includes(ARK_VIDEO_TYPE) &&
+        !inputs.images &&
+        !inputs.videos
+      ) {
+        Object.assign(
+          inputs,
+          referenceInputs(model, parameters, kind, 'images')
+        )
+      }
+      examples[name] = { ...basic, ...inputs }
+    }
   }
   if (supported.some((field) => field.name === 'subjects')) {
     const inputs = examples.images ?? basic

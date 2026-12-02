@@ -7816,6 +7816,13 @@
     "Zhipu": "智譜",
     "Zhipu GLM": "智譜GLM",
     "Zhipu V4": "智譜 V4",
-    "Zoom": "縮放"
+    "Zoom": "縮放",
+    "Generate video with Volcengine Ark": "火山方舟 · 生成影片",
+    "Check an Ark video task": "火山方舟 · 查詢影片任務",
+    "Send an Ark content array to this gateway using your platform API key.": "使用平台 API 金鑰向閘道提交方舟格式的 content 陣列。",
+    "Query the task until it succeeds or fails.": "輪詢任務，直到任務成功或失敗。",
+    "When status is succeeded, download the video from content.video_url.": "當 status 為 succeeded 時，從 content.video_url 下載影片。",
+    "Ordered text, image_url, video_url and audio_url entries. Put each media URL inside its matching object.": "按順序傳入 text、image_url、video_url 或 audio_url。每個素材的 URL 放在對應類型的物件內。",
+    "Use -1 to let Ark choose the duration.": "傳入 -1 可讓方舟自動選擇時長。"
   }
 }

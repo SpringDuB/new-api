@@ -77,6 +77,31 @@ describe('model API documentation', () => {
     expect(screen.getByText(/^GET \/v1\/videos\/\{task_id\}$/)).toBeVisible()
     expect(screen.queryByText('Rate limits')).not.toBeInTheDocument()
   })
+  it('opens the native Ark sample first and keeps the platform protocol selectable', async () => {
+    const native = '/api/v3/contents/generations/tasks'
+    render(
+      <QueryClientProvider client={client}>
+        <ModelDetailsApi
+          model={{
+            ...baseModel,
+            supported_endpoint_types: ['openai-video', 'ark-video'],
+          }}
+          endpointMap={{
+            'openai-video': { path: '/v1/videos' },
+            'ark-video': { path: native },
+          }}
+        />
+      </QueryClientProvider>
+    )
+    expect(screen.getByTestId('sample').textContent).toContain(native)
+    expect(screen.getByTestId('sample').textContent).toContain('"content": [')
+    expect(screen.getByTestId('sample').textContent).not.toContain('"prompt"')
+    expect(
+      screen.getByText(/download the video from content.video_url/)
+    ).toBeVisible()
+    await userEvent.click(screen.getByRole('tab', { name: '/v1/videos' }))
+    expect(screen.getByTestId('sample').textContent).toContain('"prompt"')
+  })
   it.each([
     ['openai-response', '/v1/responses', '"input"', '"messages"'],
     ['jina-rerank', '/v1/rerank', '"documents"', '"input"'],

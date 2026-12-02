@@ -19,6 +19,10 @@ For commercial licensing, please contact support@quantumnous.com
 import type { TFunction } from 'i18next'
 
 import {
+  ARK_VIDEO_PATH,
+  arkVideoRequest,
+} from '@/features/pricing/lib/ark-video'
+import {
   getDocumentedParameters,
   getDocumentedRequestExamples,
 } from '@/features/pricing/lib/model-documentation'
@@ -384,6 +388,39 @@ export function getMediaReferenceSections(t: TFunction): ReferenceSection[] {
           relatedIds: ['video-status', 'video-content'],
         },
         {
+          id: 'ark-video-create',
+          title: t('Generate video with Volcengine Ark'),
+          summary: t(
+            'Send an Ark content array to this gateway using your platform API key.'
+          ),
+          method: 'POST',
+          path: ARK_VIDEO_PATH,
+          auth: 'bearer',
+          catalog: 'ark-video',
+          response: { id: taskId },
+          responseNote: t('Save the id returned by the creation request.'),
+          relatedIds: ['ark-video-status', 'video-create'],
+        },
+        {
+          id: 'ark-video-status',
+          title: t('Check an Ark video task'),
+          summary: t('Query the task until it succeeds or fails.'),
+          method: 'GET',
+          path: `${ARK_VIDEO_PATH}/{task_id}`,
+          examplePath: `${ARK_VIDEO_PATH}/${taskId}`,
+          auth: 'bearer',
+          fields: [taskIdField],
+          response: {
+            id: taskId,
+            status: 'succeeded',
+            content: { video_url: 'https://example.com/result.mp4' },
+          },
+          responseNote: t(
+            'When status is succeeded, download the video from content.video_url.'
+          ),
+          relatedIds: ['ark-video-create'],
+        },
+        {
           id: 'video-status',
           title: t('Check video status'),
           summary: t(
@@ -510,10 +547,11 @@ export function getCatalogReference(
   model?: PricingModel
 ): Endpoint {
   if (!model || !endpoint.catalog) return endpoint
-  const parameters = getDocumentedParameters(model)
+  const parameters = getDocumentedParameters(model, t)
+  const native = endpoint.catalog === 'ark-video'
   const requests = getDocumentedRequestExamples(
     model,
-    endpoint.catalog,
+    endpoint.catalog === 'image' ? 'image' : 'video',
     parameters
   )
   const examples: Endpoint['examples'] = []
@@ -541,10 +579,51 @@ export function getCatalogReference(
               : t(
                   'Use these fields together. Replace any example URLs or task IDs with your own.'
                 ),
-          request: { payload: { json } },
+          request: { payload: { json: native ? arkVideoRequest(json) : json } },
         })
       }
     }
+  }
+  if (native) {
+    const fields: RequestField[] = [
+      {
+        name: 'model',
+        type: 'string',
+        required: true,
+        description: model.model_name,
+      },
+      {
+        name: 'content',
+        type: 'array',
+        required: true,
+        description: t(
+          'Ordered text, image_url, video_url and audio_url entries. Put each media URL inside its matching object.'
+        ),
+      },
+    ]
+    for (const field of parameters) {
+      const name = (
+        {
+          seconds: 'duration',
+          duration: 'duration',
+          aspect_ratio: 'ratio',
+          resolution: 'resolution',
+        } as Record<string, string>
+      )[field.name]
+      if (name && !fields.some((entry) => entry.name === name)) {
+        fields.push({
+          name,
+          type: field.type,
+          required: false,
+          description:
+            field.description +
+            (name === 'duration'
+              ? ` ${t('Use -1 to let Ark choose the duration.')}`
+              : ''),
+        })
+      }
+    }
+    return { ...endpoint, examples, fields }
   }
   return {
     ...endpoint,
@@ -569,7 +648,12 @@ export function getCatalogReference(
               ) {
                 required = 'conditional'
               }
-              return { name: p.name, description: p.description, required }
+              return {
+                name: p.name,
+                type: p.type,
+                description: p.description,
+                required,
+              }
             }),
         ]
       : undefined,

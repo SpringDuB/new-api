@@ -7816,6 +7816,13 @@
     "Zhipu": "Zhipu",
     "Zhipu GLM": "Zhipu GLM",
     "Zhipu V4": "Zhipu V4",
-    "Zoom": "Zoom"
+    "Zoom": "Zoom",
+    "Generate video with Volcengine Ark": "Tạo video với Volcengine Ark",
+    "Check an Ark video task": "Kiểm tra tác vụ video Ark",
+    "Send an Ark content array to this gateway using your platform API key.": "Gửi mảng content theo định dạng Ark đến cổng này với khóa API của nền tảng.",
+    "Query the task until it succeeds or fails.": "Truy vấn tác vụ cho đến khi thành công hoặc thất bại.",
+    "When status is succeeded, download the video from content.video_url.": "Khi status là succeeded, tải video từ content.video_url.",
+    "Ordered text, image_url, video_url and audio_url entries. Put each media URL inside its matching object.": "Các mục text, image_url, video_url và audio_url theo thứ tự. Đặt mỗi URL trong đối tượng có loại tương ứng.",
+    "Use -1 to let Ark choose the duration.": "Dùng -1 để Ark tự chọn thời lượng."
   }
 }

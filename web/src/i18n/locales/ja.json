@@ -7816,6 +7816,13 @@
     "Zhipu": "Zhipu",
     "Zhipu GLM": "Zhipu GLM",
     "Zhipu V4": "Zhipu V 4",
-    "Zoom": "ズーム"
+    "Zoom": "ズーム",
+    "Generate video with Volcengine Ark": "Volcengine Ark で動画を生成",
+    "Check an Ark video task": "Ark の動画タスクを照会",
+    "Send an Ark content array to this gateway using your platform API key.": "プラットフォームの API キーを使い、Ark 形式の content 配列をゲートウェイに送信します。",
+    "Query the task until it succeeds or fails.": "成功または失敗するまでタスクの状態を取得します。",
+    "When status is succeeded, download the video from content.video_url.": "status が succeeded になったら、content.video_url から動画をダウンロードします。",
+    "Ordered text, image_url, video_url and audio_url entries. Put each media URL inside its matching object.": "text、image_url、video_url、audio_url を順番に指定します。各メディアの URL は同じ型のオブジェクトに入れます。",
+    "Use -1 to let Ark choose the duration.": "-1 を指定すると Ark が長さを自動で決定します。"
   }
 }

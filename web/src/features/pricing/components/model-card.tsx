@@ -30,6 +30,7 @@ import { useSystemConfigStore } from '@/stores/system-config-store'
 
 import { DEFAULT_TOKEN_UNIT } from '../constants'
 import { useBillingTime } from '../hooks/use-billing-time'
+import { ARK_VIDEO_PATH, ARK_VIDEO_TYPE } from '../lib/ark-video'
 import {
   getCardExamplePrice,
   getDynamicDisplayGroupRatio,
@@ -539,6 +540,11 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
           isDirectory && 'stolas-model-content'
         )}
       >
+        {endpoints.includes(ARK_VIDEO_TYPE) && (
+          <code className='text-muted-foreground text-xs break-all'>
+            POST {ARK_VIDEO_PATH}
+          </code>
+        )}
         {!!videoSpecs?.length && (
           <VideoSpecPanel
             key={props.model.model_name}

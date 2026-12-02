@@ -84,12 +84,13 @@ export function useTopNavLinks(): TopNavLink[] {
     links.push({ title: t('Model library'), href: '/pricing', requiresAuth })
   }
 
-  // Keep the in-site API reference available alongside the configured guide.
+  // Docs (supports external links)
   if (modules?.docs !== false) {
-    links.push({ title: t('API Reference'), href: '/docs' })
-    if (docsLink) {
-      links.push({ title: t('Docs'), href: docsLink, external: true })
-    }
+    links.push({
+      title: t('Docs'),
+      href: docsLink || '/docs',
+      external: Boolean(docsLink),
+    })
   }
 
   return links

@@ -63,7 +63,7 @@ type Endpoint = ExampleRequest & {
   path: `/${string}`
   examplePath?: `/${string}`
   auth: keyof typeof authHeaders
-  catalog?: 'image' | 'video'
+  catalog?: 'image' | 'video' | 'ark-video'
   fields?: RequestField[]
   response: ExampleResponse
   responseNote: string

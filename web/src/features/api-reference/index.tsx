@@ -42,6 +42,7 @@ import {
 } from '@/components/ui/sheet'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { usePricingData } from '@/features/pricing/hooks/use-pricing-data'
+import { ARK_VIDEO_PATH } from '@/features/pricing/lib/ark-video'
 import { resolveCatalogApiBaseUrl } from '@/features/pricing/lib/model-documentation'
 import { getModelFamily } from '@/features/pricing/lib/model-families'
 import { getModuleAccessFromStatus } from '@/lib/nav-modules'
@@ -489,7 +490,7 @@ function EndpointDetail({
                           </Badge>
                         )}
                       </dt>
-                      <dd className='text-muted-foreground text-sm/6'>
+                      <dd className='text-muted-foreground text-sm/6 whitespace-pre-line'>
                         {field.description}
                       </dd>
                     </div>
@@ -576,7 +577,11 @@ function CatalogEndpointDetail({
   // The async image endpoint replays a JSON generation request. Match the same
   // published POST binding that supplies the example on the model details page.
   const path =
-    endpoint.catalog === 'image' ? '/v1/images/generations' : '/v1/videos'
+    endpoint.catalog === 'image'
+      ? '/v1/images/generations'
+      : endpoint.catalog === 'ark-video'
+        ? ARK_VIDEO_PATH
+        : '/v1/videos'
   const options =
     canRead && !error
       ? models.filter((model) =>

@@ -7816,6 +7816,13 @@
     "Zhipu": "Zhipu",
     "Zhipu GLM": "Zhipu GLM",
     "Zhipu V4": "Zhipu V4",
-    "Zoom": "Zoom"
+    "Zoom": "Zoom",
+    "Generate video with Volcengine Ark": "Генерация видео через Volcengine Ark",
+    "Check an Ark video task": "Проверка видеозадачи Ark",
+    "Send an Ark content array to this gateway using your platform API key.": "Отправьте массив content в формате Ark на этот шлюз с ключом API платформы.",
+    "Query the task until it succeeds or fails.": "Опрашивайте задачу до её завершения или сбоя.",
+    "When status is succeeded, download the video from content.video_url.": "Когда status равен succeeded, скачайте видео по адресу из content.video_url.",
+    "Ordered text, image_url, video_url and audio_url entries. Put each media URL inside its matching object.": "Упорядоченные элементы text, image_url, video_url и audio_url. Укажите каждый URL внутри объекта соответствующего типа.",
+    "Use -1 to let Ark choose the duration.": "Укажите -1, чтобы Ark выбрал длительность."
   }
 }
