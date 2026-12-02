@@ -226,3 +226,29 @@ export type PluginMetaPreview = {
     >
   }
 }
+export type TaskOfferEdit = {
+  wire: string
+  resolution: string
+  costFen: number | null
+  saleFen: number | null
+  enabled: boolean
+  template?: string
+}
+export type TaskPriceOffer = TaskOfferEdit & {
+  model: string
+  price: number
+  canClone: boolean
+}
+export type TaskOfferState = { revision: string; offers: TaskPriceOffer[] }
+export type TaskOfferPreview = {
+  previous: TaskPriceOffer | null
+  next: TaskPriceOffer
+  version: string
+  channels: {
+    id: number
+    name: string
+    add: string[] | null
+    remove: string[] | null
+  }[]
+  confirmation: string
+}

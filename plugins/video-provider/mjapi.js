@@ -1,7 +1,9 @@
 // Third-party media catalog: https://mjapi.top/api/pricing
 const ratios = ["16:9", "9:16", "1:1", "4:3", "3:4", "21:9"];
+// @include price-book.js
+const pooled = seedanceOffer("Seedance2.5-满血满参-无极", "720p", "sd25", null, 400);
 const videos = {
-  "sd25-720p-per-video-4": { title: "Seedance 2.5 · 720p · 4元渠道", wire: "Seedance2.5-满血满参-无极", min: 5, max: 30, media: [30, 10, 10], total: 30, resolution: "720p", perVideo: 4 },
+  ...(pooled.enabled ? { [pooled.model]: { title: `Seedance 2.5 · 720p · ${pooled.price}元渠道`, wire: pooled.wire, min: 5, max: 30, media: [30, 10, 10], total: 30, resolution: "720p", perVideo: pooled.price } } : {}),
   "sd25-all-resolutions-per-second": { title: "Seedance 2.5 · 全分辨率 · 按秒", wire: "Seedance 2.5-全分辨率", min: 4, max: 30, media: [30, 10, 10], secondPrices: { "480p": 0.24, "720p": 0.30, "1080p": 0.384, "4k": 0.42 } },
   "Magi-2-30s": { title: "Magi 2 · 1080p · 按次", min: 5, max: 30, media: [10, 5, 5], resolution: "1080p", perVideo: 3 },
 };
@@ -44,7 +46,7 @@ for (const model of images) {
 }
 usageProfiles.push({ models: images, schema: { image_count: { type: "number", unit: "count", unitLabel: { en: "image", zh: "张" }, description: { en: "Image generation unit price", zh: "图片生成单价" } } } });
 export const meta = {
-  apiVersion: 1, key: "mjapi", name: "MJAPI", baseUrl: "https://mjapi.top", website: "https://mjapi.top", version: "__PLUGIN_VERSION__", author: { name: "QuantumNous" },
+  apiVersion: 1, key: "mjapi", name: "MJAPI", baseUrl: "https://mjapi.top", website: "https://mjapi.top", version: offerBook.version, author: { name: "QuantumNous" },
   description: { en: "Video and image generation", zh: "视频与图像生成" }, fetchMode: "per_task", upstreams: ["vendor"],
   requiredCapabilities: ["submit-no-retry@1", "json-file-upload@1"],
   protocols: [{ name: "openai_video", models: Object.keys(videos) }, { name: "openai_image", models: images }], models: Object.keys(modelDefaults), modelDefaults, usageProfiles,

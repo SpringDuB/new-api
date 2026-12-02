@@ -28,6 +28,9 @@ import type {
   TaskPluginRecord,
   TaskPluginUsage,
   TaskPluginDryRunRequest,
+  TaskOfferEdit,
+  TaskOfferState,
+  TaskOfferPreview,
 } from './types'
 
 const mutationConfig: ApiRequestConfig = {
@@ -200,4 +203,25 @@ export async function setTaskPluginEnabledOption(enabled: boolean) {
     mutationConfig
   )
   requireSuccess(response.data)
+}
+
+export async function getTaskOffers(key: string) {
+  const response = await api.get<ApiResponse<TaskOfferState>>(
+    `/api/plugin/task/${encodeURIComponent(key)}/offers`
+  )
+  return requireSuccess(response.data)
+}
+
+export async function updateTaskOffer(
+  key: string,
+  revision: string,
+  offer: TaskOfferEdit,
+  confirmation?: string
+) {
+  const response = await api.post<ApiResponse<TaskOfferPreview>>(
+    `/api/plugin/task/${encodeURIComponent(key)}/offers`,
+    { revision, offer, confirmation },
+    mutationConfig
+  )
+  return requireSuccess(response.data)
 }

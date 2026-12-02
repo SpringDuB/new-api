@@ -1,11 +1,45 @@
 // The video catalog returned by GET /v1/models for the integration key.
 // Per-video default prices use the same 1:1 CNY setup as the LecAPI catalog.
-const SHARED_SPECIAL = "sd25-720p-per-video-4.5";
+// @begin price-book.js
+// A versioned, data-only override for flat Seedance video offers. The admin editor
+// replaces only this JSON literal. Keep technical capability profiles in the driver.
+const offerBook = /*@offer-book*/{"version":"1.5.0","changes":[]}/*@end-offer-book*/;
+const offerRows = [];
+const offerOverrides = new Map(offerBook.changes.map(change => [change.wire + "\n" + change.resolution, change]));
+
+function seedanceOffer(wire, resolution, series, costFen, saleFen = null, canClone = false) {
+  const change = offerOverrides.get(wire + "\n" + resolution);
+  if (change) ({ costFen, saleFen } = change);
+  for (const value of [costFen, saleFen]) {
+    if (value !== null && (!Number.isSafeInteger(value) || value < 1 || value > 1000000)) throw new Error("Invalid per-video price in fen");
+  }
+  if (costFen === null && saleFen === null) throw new Error("Supply a cost or a fixed sale price");
+  if (saleFen !== null && costFen !== null && saleFen < costFen) throw new Error("Sale price is below the upstream cost");
+  let price;
+  if (saleFen !== null) price = saleFen / 100;
+  else if (series === "sd25" && resolution === "720p" && (costFen === 280 || costFen === 300)) price = 3;
+  else if (costFen >= 300) price = (Math.floor(costFen / 50) + 1) / 2;
+  else price = (costFen * 10 + Math.min(costFen * 2, 500)) / 1000;
+  const row = { wire, resolution, costFen, saleFen, price, enabled: change?.enabled ?? true,
+    model: `${series}-${resolution}-per-video-${price}`, canClone, aliases: [wire], template: change?.template || "" };
+  offerRows.push(row);
+  return row;
+}
+
+export function listPricingOffers() { return offerRows; }
+// @end price-book.js
+const specialRoutes = new Map();
+for (const wire of ["seedance_v2.5", "seedance_v2.5_full"]) {
+  const offer = seedanceOffer(wire, "720p", "sd25", null, 450);
+  if (!offer.enabled) continue;
+  if (!specialRoutes.has(offer.model)) specialRoutes.set(offer.model, []);
+  specialRoutes.get(offer.model).push(offer);
+}
 const MODELS = {
   "fh-magi2": { name: "Magi-2 · FH", price: 3, min: 4, max: 30, seconds: 5, resolution: "1080p", media: [9, 3, 3], videoSeconds: 30 },
   "vm-magi2": { name: "Magi-2 · VM", price: 1.5, min: 4, max: 12, seconds: 5, resolution: "1080p", media: [10, 3, 3], videoSeconds: 90 },
   "seedance_v2.0_fast": { name: "Seedance 2.0 Fast · 特价", price: 0.8, min: 4, max: 15, seconds: 15, resolution: "720p", media: [9, 0, 0], videoSeconds: 0 },
-  [SHARED_SPECIAL]: { name: "Seedance 2.5", price: 4.5, audioOnly: true, min: 5, max: 30, seconds: 5, resolution: "720p", media: [30, 10, 10], maxAudioVideo: 10, maxMedia: 30, videoSeconds: 30 },
+  ...Object.fromEntries(Array.from(specialRoutes, ([id, members]) => [id, { name: "Seedance 2.5", price: members[0].price, audioOnly: true, min: 5, max: 30, seconds: 5, resolution: "720p", media: [30, 10, 10], maxAudioVideo: 10, maxMedia: 30, videoSeconds: 30 }])),
 };
 
 const RATIOS = ["auto", "1:1", "3:4", "4:3", "9:16", "16:9", "21:9"];
@@ -45,7 +79,7 @@ for (const [id, spec] of Object.entries(MODELS)) {
   en.push("documents: up to 4 TXT or MD files, 16 KiB each");
   zh.push("documents：最多 4 份 TXT 或 MD 文本，每份最多 16 KiB");
   modelDefaults[id] = {
-    displayName: id === SHARED_SPECIAL ? `${spec.name} · ${spec.resolution} · ${spec.price}元渠道` : spec.name,
+    displayName: specialRoutes.has(id) ? `${spec.name} · ${spec.resolution} · ${spec.price}元渠道` : spec.name,
     vendor: magi ? "Sand AI" : "ByteDance", icon: magi ? "Magi-2" : "Doubao.Color",
     description: { en: en.join("; "), zh: zh.join("；") },
     tags: ["video", "image", ...(videos ? ["audio"] : []), "per_request", spec.resolution],
@@ -54,21 +88,23 @@ for (const [id, spec] of Object.entries(MODELS)) {
   };
 }
 
-const special = MODELS[SHARED_SPECIAL];
-modelDefaults[SHARED_SPECIAL].videoSpecs[0].controls = {
-  aspectRatios: ["16:9", "9:16", "1:1", "4:3", "3:4", "21:9"], defaultAspectRatio: "16:9",
-  minSeconds: special.min, maxSeconds: special.max, defaultSeconds: special.seconds, maxAudioVideo: special.maxAudioVideo,
-};
-modelDefaults[SHARED_SPECIAL].description = {
-  en: "720p video generation, 5–30 seconds, default 5 seconds and 16:9", zh: "720p 视频生成，支持 5–30 秒，默认 5 秒和 16:9 画幅",
-};
+for (const publicId of specialRoutes.keys()) {
+  const special = MODELS[publicId];
+  modelDefaults[publicId].videoSpecs[0].controls = {
+    aspectRatios: ["16:9", "9:16", "1:1", "4:3", "3:4", "21:9"], defaultAspectRatio: "16:9",
+    minSeconds: special.min, maxSeconds: special.max, defaultSeconds: special.seconds, maxAudioVideo: special.maxAudioVideo,
+  };
+  modelDefaults[publicId].description = {
+    en: "720p video generation, 5–30 seconds, default 5 seconds and 16:9", zh: "720p 视频生成，支持 5–30 秒，默认 5 秒和 16:9 画幅",
+  };
+}
 
 export const meta = {
   apiVersion: 1,
   key: "g7zy",
   name: "Video Specials",
   icon: "text:Video",
-  version: "1.4.1",
+  version: offerBook.version,
   author: { name: "QuantumNous" },
   description: { en: "Seedance and Magi video generation", zh: "生成 Seedance 和 Magi 视频" },
   baseUrl: "https://transefr.api.g7zy.com",
@@ -165,9 +201,11 @@ function vendorReferences(req, spec, uploads) {
 
 function vendorBody(ctx) {
   const selected = ctx.upstreamModel || ctx.model;
-  const shared = ctx.model === SHARED_SPECIAL || selected === SHARED_SPECIAL;
-  if (shared && ![SHARED_SPECIAL, "seedance-2-5-special", "seedance_v2.5", "seedance_v2.5_full"].includes(selected)) throw new Error("Model mapping is outside this video price tier");
-  const model = shared ? SHARED_SPECIAL : selected;
+  const model = specialRoutes.has(ctx.model) ? ctx.model : selected;
+  if (ctx.model?.startsWith("sd25-") && model !== ctx.model) throw new Error("Model mapping is outside this video price tier");
+  const members = specialRoutes.get(model)?.map(offer => offer.wire);
+  const shared = Boolean(members);
+  if (shared && selected !== model && selected !== "seedance-2-5-special" && !members.includes(selected)) throw new Error("Model mapping is outside this video price tier");
   if (!Object.hasOwn(MODELS, model)) throw new Error("unsupported video model");
   const spec = MODELS[model];
   const req = ctx.requestBody;
@@ -184,7 +222,7 @@ function vendorBody(ctx) {
   if (typeof seconds === "string" && /^\d+$/.test(seconds)) seconds = Number(seconds);
   // The public tier also serves channels mapped to the full-reference route, which starts at five seconds.
   if (!Number.isInteger(seconds) || seconds < spec.min || seconds > spec.max) throw new Error("seconds must be an integer between " + spec.min + " and " + spec.max);
-  const body = { model: shared ? "seedance_v2.5" : model, prompt: req.prompt, seconds, billing_mode: "per_video" };
+  const body = { model: shared ? members[0] : model, prompt: req.prompt, seconds, billing_mode: "per_video" };
   const ratioFields = ["ratio", "aspect_ratio", "size"].filter((name) => req[name] !== undefined);
   if (shared && !ratioFields.length) body.ratio = "16:9";
   if (ratioFields.length > 1) throw new Error("use only one aspect ratio or size field");
@@ -199,7 +237,7 @@ function vendorBody(ctx) {
       });
       if (Math.min(width, height) !== 720 || !ratio) throw new Error("Unsupported size for this 720p video model");
       body.ratio = ratio;
-    } else if ((shared ? modelDefaults[SHARED_SPECIAL].videoSpecs[0].controls.aspectRatios : RATIOS).includes(value)) body.ratio = value;
+    } else if ((shared ? modelDefaults[model].videoSpecs[0].controls.aspectRatios : RATIOS).includes(value)) body.ratio = value;
     else if (!shared && field === "size" && typeof value === "string" && /^[1-9]\d*x[1-9]\d*$/.test(value)) body.size = value;
     else throw new Error("invalid aspect ratio or video size");
   }
@@ -217,7 +255,7 @@ function vendorBody(ctx) {
   // the same submission. The full-reference route starts at five seconds.
   if (shared && (selected === "seedance_v2.5" || selected === "seedance_v2.5_full")) {
     body.model = selected;
-  } else if (shared && ctx.publicTaskId &&
+  } else if (shared && members.includes("seedance_v2.5_full") && ctx.publicTaskId &&
       (preferFull || ctx.publicTaskId.charCodeAt(ctx.publicTaskId.length - 1) % 2 === 1)) {
     body.model = "seedance_v2.5_full";
   }
@@ -334,7 +372,7 @@ export const protocols = {
         }
       } else throw new Error("JSON or multipart body required");
       const model = ctx.upstreamModel || ctx.model;
-      if (ctx.model === SHARED_SPECIAL || model === SHARED_SPECIAL || Object.hasOwn(MODELS, model)) vendorBody({ model: ctx.model, upstreamModel: model, requestBody: req, files: body.files });
+      if (specialRoutes.has(ctx.model) || specialRoutes.has(model) || Object.hasOwn(MODELS, model)) vendorBody({ model: ctx.model, upstreamModel: model, requestBody: req, files: body.files });
       const inputReference = Array.isArray(req.input_reference) ? req.input_reference.length : req.input_reference;
       const hasReferences = body.files?.length || req.files?.length || req.images?.length || req.videos?.length || req.audios?.length || req.documents?.length || inputReference;
       return { kind: "submit", model: ctx.model, action: hasReferences ? "image_to_video" : "text_to_video", requestBody: req };

@@ -3380,6 +3380,34 @@ const SEEDANCE_REQUEST_SERIES = {
   "seedance-2-0-fast-per-request": ["sd2-fast", "Seedance 2.0 Fast"],
   "seedance-2-0-mini-per-request": ["sd2-mini", "Seedance 2.0 Mini"],
 };
+// @begin price-book.js
+// A versioned, data-only override for flat Seedance video offers. The admin editor
+// replaces only this JSON literal. Keep technical capability profiles in the driver.
+const offerBook = /*@offer-book*/{"version":"1.29.0","changes":[]}/*@end-offer-book*/;
+const offerRows = [];
+const offerOverrides = new Map(offerBook.changes.map(change => [change.wire + "\n" + change.resolution, change]));
+
+function seedanceOffer(wire, resolution, series, costFen, saleFen = null, canClone = false) {
+  const change = offerOverrides.get(wire + "\n" + resolution);
+  if (change) ({ costFen, saleFen } = change);
+  for (const value of [costFen, saleFen]) {
+    if (value !== null && (!Number.isSafeInteger(value) || value < 1 || value > 1000000)) throw new Error("Invalid per-video price in fen");
+  }
+  if (costFen === null && saleFen === null) throw new Error("Supply a cost or a fixed sale price");
+  if (saleFen !== null && costFen !== null && saleFen < costFen) throw new Error("Sale price is below the upstream cost");
+  let price;
+  if (saleFen !== null) price = saleFen / 100;
+  else if (series === "sd25" && resolution === "720p" && (costFen === 280 || costFen === 300)) price = 3;
+  else if (costFen >= 300) price = (Math.floor(costFen / 50) + 1) / 2;
+  else price = (costFen * 10 + Math.min(costFen * 2, 500)) / 1000;
+  const row = { wire, resolution, costFen, saleFen, price, enabled: change?.enabled ?? true,
+    model: `${series}-${resolution}-per-video-${price}`, canClone, aliases: [wire], template: change?.template || "" };
+  offerRows.push(row);
+  return row;
+}
+
+export function listPricingOffers() { return offerRows; }
+// @end price-book.js
 const SEEDANCE_REQUEST_TIERS = {};
 const SEEDANCE_POOLS = {
   "seedance-2-0-per-request": [
@@ -3656,11 +3684,13 @@ for (const [model, candidates] of Object.entries({ ...SEEDANCE_POOLS, ...WAN_POO
       for (const resolution of videoRouteResolutions(wire)) {
         const fen = Math.round(videoOutputRate(route.billing, resolution) * 100);
         if (!Number.isSafeInteger(fen) || fen <= 0) throw new Error("Missing Seedance request cost: " + wire + " " + resolution);
-        // Shared public IDs use the same half-yuan price bands as the other Seedance providers.
-        let price = (fen * 10 + Math.min(fen * 2, 500)) / 1000;
-        if (series === "sd25" && resolution === "720p" && (fen === 280 || fen === 300)) price = 3;
-        else if (fen >= 300) price = (Math.floor(fen / 50) + 1) / 2;
-        const id = `${series}-${resolution}-per-video-${price}`;
+        const offer = seedanceOffer(wire, resolution, series, fen);
+        if (!offer.enabled) continue;
+        const { price, model: id } = offer;
+        if (offer.costFen !== fen) {
+          route.billing = { ...route.billing, resolution_prices: Object.fromEntries(videoRouteResolutions(wire).map(res =>
+            [res, res === resolution ? offer.costFen / 100 : videoOutputRate(route.billing, res)])) };
+        }
         const tier = SEEDANCE_REQUEST_TIERS[id] ??= { title, resolution, price, routes: [] };
         tier.routes.push(wire);
       }
@@ -4553,7 +4583,7 @@ export const meta = {
   key: "lecapi",
   name: "LecAPI",
   icon: "text:LE",
-  version: "1.28.1",
+  version: offerBook.version,
   author: { name: "QuantumNous" },
   website: "https://api.lecapi.net/docs",
   baseUrl: "https://api.lecapi.net",

@@ -62,6 +62,7 @@ import { JavaScriptViewer } from './javascript-viewer'
 import { PluginIcon } from './plugin-icon'
 import { PluginMetadataCard } from './plugin-metadata-card'
 import { PluginModelList } from './plugin-model-list'
+import { PluginOffers } from './plugin-offers'
 import { PluginSandbox } from './plugin-sandbox'
 import { SourceDiff } from './source-diff'
 import { UsageSchemaTable } from './usage-schema-table'
@@ -121,6 +122,8 @@ function PluginDetailContent(props: { plugin: TaskPluginListItem }) {
     onError: (error) => handleServerError(error),
   })
   const detail = detailQuery.data
+  const hasOffers =
+    detail?.source?.includes('/*@offer-book*/') && props.plugin.enabled
   const locale = toIntlLocale(i18n.language)
   const versions = versionsQuery.data ?? []
   const description = resolveLocalizedText(
@@ -234,6 +237,9 @@ function PluginDetailContent(props: { plugin: TaskPluginListItem }) {
             {key === 'lecapi' && (
               <TabsTrigger value='routes'>{t('Routes')}</TabsTrigger>
             )}
+            {hasOffers && (
+              <TabsTrigger value='offers'>{t('Upstream offers')}</TabsTrigger>
+            )}
             <TabsTrigger value='billing'>{t('Billing parameters')}</TabsTrigger>
             <TabsTrigger value='source'>{t('Plugin source')}</TabsTrigger>
             <TabsTrigger value='versions'>{t('Version history')}</TabsTrigger>
@@ -241,6 +247,11 @@ function PluginDetailContent(props: { plugin: TaskPluginListItem }) {
             <TabsTrigger value='sandbox'>{t('Plugin sandbox')}</TabsTrigger>
           </TabsList>
         </div>
+        {hasOffers && activeTab === 'offers' && (
+          <TabsContent value='offers' className={panelClassName}>
+            <PluginOffers pluginKey={key} />
+          </TabsContent>
+        )}
         <TabsContent value='overview' className={panelClassName}>
           {detailState ??
             (detail && (

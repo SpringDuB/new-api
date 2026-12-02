@@ -26,6 +26,7 @@ import { afterEach, describe, expect, test, vi } from 'vitest'
 import { api } from '@/lib/api'
 
 import { PluginDetailSheet } from '../components/plugin-detail-sheet'
+import { PluginOffers } from '../components/plugin-offers'
 import type {
   TaskPluginDetail,
   TaskPluginListItem,
@@ -804,4 +805,84 @@ test('keeps the billing parameter table for plugins without usage profiles', asy
   expect(
     screen.queryByText('No billing parameters declared')
   ).not.toBeInTheDocument()
+})
+
+test('publishing an upstream quote uses the server preview and the same reviewed revision', async () => {
+  const user = userEvent.setup()
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false, staleTime: Infinity } },
+  })
+  queryClients.push(client)
+  const current = {
+    wire: 'ak-seedance2.5',
+    resolution: '720p',
+    costFen: 300,
+    saleFen: null,
+    model: 'sd25-720p-per-video-3',
+    price: 3,
+    enabled: true,
+    canClone: true,
+  }
+  const next = {
+    ...current,
+    costFen: 350,
+    model: 'sd25-720p-per-video-4',
+    price: 4,
+  }
+  client.setQueryData(['task-offers', 'miliapi'], {
+    revision: 'first',
+    offers: [current],
+  })
+  const result = {
+    data: {
+      success: true,
+      data: {
+        previous: current,
+        next,
+        version: '1.4.0+offers.test',
+        channels: [
+          {
+            id: 7,
+            name: 'Video channel',
+            remove: [current.model],
+            add: [next.model],
+          },
+        ],
+        confirmation: 'reviewed',
+      },
+    },
+  }
+  const post = vi.spyOn(api, 'post').mockResolvedValue(result)
+  vi.spyOn(api, 'get').mockResolvedValue({
+    data: { success: true, data: { revision: 'second', offers: [next] } },
+  })
+  render(
+    <QueryClientProvider client={client}>
+      <PluginOffers pluginKey='miliapi' />
+    </QueryClientProvider>
+  )
+  const input = screen.getByLabelText('Upstream cost (CNY per video)')
+  await user.clear(input)
+  await user.type(input, '3.50')
+  await user.click(
+    screen.getByRole('button', { name: 'Preview channel changes' })
+  )
+  const dialog = await screen.findByRole('alertdialog')
+  expect(dialog).toHaveTextContent(next.model)
+  expect(dialog).toHaveTextContent('Video channel')
+  expect(post).toHaveBeenCalledTimes(1)
+  await user.click(within(dialog).getByRole('button', { name: 'Publish' }))
+  expect(post).toHaveBeenLastCalledWith(
+    '/api/plugin/task/miliapi/offers',
+    expect.objectContaining({
+      revision: 'first',
+      confirmation: 'reviewed',
+      offer: expect.objectContaining({
+        wire: current.wire,
+        costFen: 350,
+        saleFen: null,
+      }),
+    }),
+    expect.anything()
+  )
 })

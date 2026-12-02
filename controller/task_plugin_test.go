@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"regexp"
 	"slices"
 	"strings"
@@ -1686,4 +1687,99 @@ func TestUploadTaskPluginStoresSidecarIconAndServesIt(t *testing.T) {
 	context.Request = httptest.NewRequest(http.MethodGet, "/api/plugin/task/no-such-plugin/icon", nil)
 	GetTaskPluginIcon(context)
 	assert.Equal(t, http.StatusNotFound, missing.Code)
+}
+
+func TestUpstreamOfferPublicationDatabaseMatrix(t *testing.T) {
+	const key, oldID, newID = "zenveo", "sd25-720p-per-video-3", "sd25-720p-per-video-4"
+	for _, dialect := range []struct{ kind, env string }{{"sqlite", ""}, {"mysql", "TEST_MYSQL_DSN"}, {"postgres", "TEST_POSTGRES_DSN"}} {
+		t.Run(dialect.kind, func(t *testing.T) {
+			if dialect.env != "" && os.Getenv(dialect.env) == "" {
+				t.Skip("set " + dialect.env + " to run this database")
+			}
+			db := modelManagementDB(t, dialect.kind, os.Getenv(dialect.env))
+			require.NoError(t, db.AutoMigrate(&model.TaskPlugin{}, &model.Channel{}, &model.Ability{}, &model.Option{}, &model.Log{}))
+			cleanupTaskPluginControllerRuntime(t, key)
+			type reply struct {
+				Success bool
+				Message string
+				Data    taskOfferPreview
+			}
+			router := gin.New()
+			router.POST("/offers/:key", UpdateTaskOffer)
+			post := func(revision string, edit model.TaskOfferEdit, confirm string) reply {
+				data, err := common.Marshal(gin.H{"revision": revision, "offer": edit, "confirmation": confirm})
+				require.NoError(t, err)
+				req := httptest.NewRequest(http.MethodPost, "/offers/"+key, bytes.NewReader(data))
+				req.Header.Set("Content-Type", "application/json")
+				res := httptest.NewRecorder()
+				router.ServeHTTP(res, req)
+				require.Equal(t, http.StatusOK, res.Code)
+				var r reply
+				require.NoError(t, common.Unmarshal(res.Body.Bytes(), &r))
+				return r
+			}
+			state, err := activeTaskOffers(t.Context(), key)
+			require.NoError(t, err)
+			require.Len(t, state.Offers, 2)
+			ch := model.Channel{Name: "Test promotions", Key: "fixture", Type: constant.ChannelTypeTaskPlugin, Models: oldID, Group: "default,vip", Setting: common.GetPointer(`{"task_plugin_key":"zenveo"}`)}
+			require.NoError(t, ch.Insert())
+			other := model.Channel{Name: "Other provider", Key: "fixture", Type: constant.ChannelTypeTaskPlugin, Models: oldID, Setting: common.GetPointer(`{"task_plugin_key":"miliapi"}`)}
+			require.NoError(t, other.Insert())
+			edited := state.Offers[0].TaskOfferEdit
+			edited.CostFen = common.GetPointer(350)
+			r := post(state.Revision, edited, "")
+			require.True(t, r.Success, r.Message)
+			require.Equal(t, newID, r.Data.Next.Model)
+			require.Equal(t, []model.OfferChannelChange{{ID: ch.Id, Name: ch.Name, Add: []string{newID}}}, r.Data.Channels)
+			var versions int64
+			require.NoError(t, db.Model(&model.TaskPlugin{}).Count(&versions).Error)
+			assert.Zero(t, versions)
+			// An intervening manual channel edit invalidates the confirmation without changing the plugin.
+			require.NoError(t, db.Model(&ch).Update("model_mapping", `{"`+oldID+`":"`+edited.Wire+`"}`).Error)
+			assert.False(t, post(state.Revision, edited, r.Data.Confirmation).Success)
+			require.NoError(t, db.Model(&ch).Update("model_mapping", nil).Error)
+			r = post(state.Revision, edited, r.Data.Confirmation)
+			require.True(t, r.Success, r.Message)
+			active, ok := jsplugin.DefaultRegistry.Get(key)
+			require.True(t, ok)
+			assert.Equal(t, `tier("720p", u("requests") * 4)`, active.Meta.ModelDefaults[newID].BillingExpr)
+			for _, pair := range [][2]string{{oldID, state.Offers[1].Wire}, {newID, edited.Wire}} {
+				var built struct{ Body struct{ Model string } }
+				ctx := map[string]any{"baseUrl": "https://example.test", "model": pair[0], "requestBody": map[string]any{"prompt": "preview"}, "publicTaskId": "fixture"}
+				require.NoError(t, active.Engine.CallInto(t.Context(), &built, "buildSubmitRequest", ctx))
+				assert.Equal(t, pair[1], built.Body.Model)
+			}
+			persisted, err := model.GetChannelById(ch.Id, true)
+			require.NoError(t, err)
+			assert.Equal(t, []string{oldID, newID}, persisted.GetModels())
+			assert.Equal(t, "fixture", persisted.Key)
+			assert.Equal(t, "default,vip", persisted.Group)
+			var abilities []model.Ability
+			require.NoError(t, db.Where("channel_id = ? AND model = ?", ch.Id, newID).Find(&abilities).Error)
+			assert.Len(t, abilities, 2)
+			unaffected, err := model.GetChannelById(other.Id, false)
+			require.NoError(t, err)
+			assert.Equal(t, oldID, unaffected.Models)
+			assert.False(t, post(state.Revision, edited, r.Data.Confirmation).Success)
+			state, err = activeTaskOffers(t.Context(), key)
+			require.NoError(t, err)
+			// Retiring the last member of just one price pool removes only that pool.
+			retire := state.Offers[1].TaskOfferEdit
+			retire.Enabled = false
+			r = post(state.Revision, retire, "")
+			require.True(t, r.Success, r.Message)
+			require.Len(t, r.Data.Channels, 1)
+			assert.Equal(t, []string{oldID}, r.Data.Channels[0].Remove)
+			r = post(state.Revision, retire, r.Data.Confirmation)
+			require.True(t, r.Success, r.Message)
+			state, err = activeTaskOffers(t.Context(), key)
+			require.NoError(t, err)
+			clone := model.TaskOfferEdit{Wire: "new-promotion", Resolution: "720p", Template: edited.Wire, CostFen: common.GetPointer(280), Enabled: true}
+			r = post(state.Revision, clone, "")
+			require.True(t, r.Success, r.Message)
+			assert.Equal(t, oldID, r.Data.Next.Model)
+			clone.SaleFen = common.GetPointer(270)
+			assert.False(t, post(state.Revision, clone, "").Success)
+		})
+	}
 }

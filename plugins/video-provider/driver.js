@@ -1,14 +1,10 @@
+// @include price-book.js
+
 // Catalog costs are in fen. Like G7ZY, these retail expressions use this site's 1:1 CNY credit unit.
 // Keep the strict upper edge: a 350-fen Seedance video sells for 400, a 399-fen one also for 400.
 function retailPrice(resolution, spec) {
-  const fixedFen = spec.retailFen?.[resolution];
-  if (fixedFen !== undefined) return fixedFen / 100;
+  if (spec.offer) return spec.offer.price;
   const fen = spec.costs[resolution];
-  // The 720p Seedance 2.5 promotion sells the 280- and 300-fen offers for ¥3 per video.
-  if (!spec.perSecond && spec.family === "sd25" && resolution === "720p" && (fen === 280 || fen === 300)) return 3;
-  if (!spec.perSecond && (spec.family === "sd25" || spec.family === "sd2") && fen >= 300) {
-    return (Math.floor(fen / 50) + 1) / 2;
-  }
   // Work in tenths of a fen to retain rates such as 0.204 per second.
   const markup = Math.min(fen * 2, spec.perSecond ? 50 : 500);
   return (fen * 10 + markup) / 1000;
@@ -27,16 +23,30 @@ const routes = new Map();
 const wireAliases = new Map();
 const modelDefaults = {};
 const usageProfiles = [];
+// A new offer inherits a reviewed 720p request profile from this provider.
+for (const { wire, resolution, template } of offerBook.changes) {
+  if (!template) continue;
+  if (Object.hasOwn(catalog, wire) || !Object.hasOwn(catalog, template) || offerBook.changes.some(change => change.wire === template && change.template)) throw new Error("Invalid upstream offer template");
+  const spec = catalog[template];
+  if (spec.family !== "sd25" || spec.perSecond || resolution !== "720p" || Object.keys(spec.costs).length !== 1) throw new Error("Incompatible upstream offer template");
+  catalog[wire] = { ...spec, legacy: undefined };
+}
 for (const [wire, spec] of Object.entries(catalog)) {
   const resolutions = Object.keys(spec.costs);
   const preferred = spec.defaultResolution || resolutions[0];
+  if (spec.family === "sd25" && !spec.perSecond && resolutions.length === 1) {
+    const offer = seedanceOffer(wire, preferred, spec.family, spec.costs[preferred], null, true);
+    if (spec.legacy) offer.aliases.push(spec.legacy);
+    if (!offer.enabled) continue;
+    catalog[wire] = { ...spec, offer };
+  }
   const title = spec.title || "Seedance 2.5";
   const quantity = spec.perSecond ? "seconds" : "requests";
   let name = wire;
   let displayName = `${title} · ${spec.perSecond ? "按秒" : "按次"}`;
   if (spec.legacy) wireAliases.set(spec.legacy, wire);
   if ((spec.family === "sd25" || spec.family === "sd2") && resolutions.length === 1) {
-    const rate = retailPrice(preferred, spec);
+    const rate = retailPrice(preferred, catalog[wire]);
     if (!spec.perSecond) displayName = `${title} · ${preferred} · ${rate}元渠道`;
     name = `${spec.series || spec.family}-${preferred}-per-${spec.perSecond ? "second" : "video"}-${rate}`;
   }
@@ -48,7 +58,7 @@ for (const [wire, spec] of Object.entries(catalog)) {
   }
   routes.set(name, [wire]);
   const tiers = resolutions.map((resolution, index) => {
-    const price = retailPrice(resolution, spec);
+    const price = retailPrice(resolution, catalog[wire]);
     const tier = `tier("${resolution}", u("${quantity}") * ${price})`;
     return index === resolutions.length - 1 ? tier : `u("resolution") == "${resolution}" ? ${tier}`;
   });
@@ -78,7 +88,7 @@ for (const [wire, spec] of Object.entries(catalog)) {
   };
 }
 export const meta = {
-  apiVersion: 1, ...provider, version: "__PLUGIN_VERSION__", author: { name: "QuantumNous" }, website: provider.baseUrl,
+  apiVersion: 1, ...provider, version: offerBook.version, author: { name: "QuantumNous" }, website: provider.baseUrl,
   description: { en: "Video generation", zh: "视频生成" }, fetchMode: "per_task", protocols: ["openai_video"],
   requiredCapabilities: ["submit-no-retry@1"], models: Object.keys(modelDefaults), modelDefaults, usageProfiles,
 };
