@@ -392,6 +392,42 @@ func TestUserAuthAppliesAccessTokenRouteRules(t *testing.T) {
 	assert.Equal(t, http.StatusOK, middlewareBearerRequest(router, "/api/user/self", profile).Code, "the deadline only retires legacy tokens")
 }
 
+func TestScopedTokensOnTaskOffers(t *testing.T) {
+	setupDashboardAuthMiddlewareTest(t)
+	gin.SetMode(gin.TestMode)
+	root := createMiddlewarePATUser(t, "offers-root", "test-legacy-offers-root")
+	require.NoError(t, model.DB.Model(root).Update("role", common.RoleRootUser).Error)
+	reader, _ := createMiddlewareScopedToken(t, root.Id, 0, "plugin:read")
+	writer, _ := createMiddlewareScopedToken(t, root.Id, 0, "plugin:write")
+	admin := createMiddlewarePATUser(t, "offers-admin", "test-legacy-offers-admin")
+	require.NoError(t, model.DB.Model(admin).Update("role", common.RoleAdminUser).Error)
+	adminReader, _ := createMiddlewareScopedToken(t, admin.Id, 0, "plugin:read")
+
+	routes := gin.New()
+	offers := routes.Group("/api/plugin/task/:key/offers", RootAuth())
+	ok := func(c *gin.Context) { c.Status(http.StatusNoContent) }
+	offers.GET("", ok)
+	offers.POST("", ok)
+	for _, tc := range []struct {
+		name, method, token string
+		status              int
+	}{
+		{"root reads offers", http.MethodGet, reader, http.StatusNoContent},
+		{"read grant cannot edit", http.MethodPost, reader, http.StatusForbidden},
+		{"root edits offers", http.MethodPost, writer, http.StatusNoContent},
+		{"write grant alone cannot read", http.MethodGet, writer, http.StatusForbidden},
+		{"grant cannot elevate an administrator", http.MethodGet, adminReader, http.StatusForbidden},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(tc.method, "/api/plugin/task/ling-light/offers", nil)
+			req.Header.Set("Authorization", "Bearer "+tc.token)
+			res := httptest.NewRecorder()
+			routes.ServeHTTP(res, req)
+			assert.Equal(t, tc.status, res.Code, res.Body.String())
+		})
+	}
+}
+
 func TestAccessTokenIdentityAndSingleLookup(t *testing.T) {
 	setupDashboardAuthMiddlewareTest(t)
 	gin.SetMode(gin.TestMode)

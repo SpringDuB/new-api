@@ -203,6 +203,8 @@ var accessTokenRouteRules = map[string]accessTokenRouteRule{
 	"PUT /api/plugin/task/marketplace/sources":       accessTokenScopeRule("plugin:write"),
 	"GET /api/plugin/task/:key":                      accessTokenScopeRule("plugin:read"),
 	"GET /api/plugin/task/:key/icon":                 accessTokenScopeRule("plugin:read"),
+	"GET /api/plugin/task/:key/offers":               accessTokenScopeRule("plugin:read"),
+	"POST /api/plugin/task/:key/offers":              accessTokenScopeRule("plugin:write"),
 	"GET /api/plugin/task/:key/versions":             accessTokenScopeRule("plugin:read"),
 	"POST /api/plugin/task/:key/activate":            accessTokenScopeRule("plugin:write"),
 	"POST /api/plugin/task/:key/status":              accessTokenScopeRule("plugin:write"),
