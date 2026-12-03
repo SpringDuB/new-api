@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"slices"
+	"strconv"
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
@@ -275,11 +276,20 @@ func TestMJAPIImageAndVideoOrders(t *testing.T) {
 				assert.EqualValues(t, 5, submit.Body["duration"])
 				return
 			}
-			require.NotEmpty(t, spec.ImageSpecs)
-			for _, size := range spec.ImageSpecs {
-				driver["requestBody"] = map[string]any{"prompt": "coast", "resolution": size.Resolution}
+			assert.Equal(t, tc.wire, spec.DisplayName)
+			assert.Equal(t, "1024x1024", submit.Body["size"])
+			wants := []struct{ tier, size string }{{"1K", "1024x1024"}, {"2K", "2048x2048"}, {"4K", "3072x3072"}}
+			require.Len(t, spec.ImageSpecs, len(wants))
+			for i, want := range wants {
+				row := spec.ImageSpecs[i]
+				assert.Equal(t, want.tier, row.Resolution)
+				assert.Zero(t, row.MinImages)
+				require.NotNil(t, row.MaxImages)
+				assert.Equal(t, 10, *row.MaxImages)
+				assert.Equal(t, 1, row.MaxOutputs)
+				driver["requestBody"] = map[string]any{"prompt": "coast", "resolution": want.tier}
 				require.NoError(t, p.Engine.CallInto(t.Context(), &submit, "buildSubmitRequest", driver))
-				assert.Equal(t, size.Resolution, submit.Body["size"])
+				assert.Equal(t, want.size, submit.Body["size"])
 			}
 			for _, shape := range []any{[]any{map[string]any{"url": "https://cdn.example/img.png"}}, map[string]any{"url": "https://cdn.example/img.png"}} {
 				response := map[string]any{"body": map[string]any{"data": shape}}
@@ -299,6 +309,79 @@ func TestMJAPIImageAndVideoOrders(t *testing.T) {
 			req["n"] = 2
 			driver["requestBody"] = req
 			require.Error(t, p.Engine.CallInto(t.Context(), &submit, "buildSubmitRequest", driver))
+		})
+	}
+}
+
+func TestMJAPIImageEditReferences(t *testing.T) {
+	const modelName = "gpt-image-2.5"
+	p, ok := jsplugin.DefaultRegistry.Get("mjapi")
+	require.True(t, ok)
+	refs := make([]any, 11)
+	files := make([]gin.H, 11)
+	for i := range refs {
+		url := "https://cdn.example/" + strconv.Itoa(i) + ".png"
+		refs[i] = gin.H{"image_url": url}
+		files[i] = gin.H{"field": "image[]", "ref": strconv.Itoa(i), "mimeType": "image/png"}
+	}
+	for _, tc := range []struct {
+		name         string
+		body         gin.H
+		files        []gin.H
+		quantity     int
+		upstreamSize string
+		wantError    string
+	}{
+		{name: "canvas URL references", body: gin.H{"images": refs[:10], "size": "2k"}, quantity: 10, upstreamSize: "2048x2048"},
+		{name: "multipart reference files", body: gin.H{"resolution": "4k"}, files: files[:10], quantity: 10, upstreamSize: "3072x3072"},
+		{name: "existing pixel size and URL", body: gin.H{"image": "https://cdn.example/0.png", "size": "3840x2160"}, quantity: 1, upstreamSize: "3840x2160"},
+		{name: "too many URLs", body: gin.H{"images": refs}, wantError: "At most 10 reference images"},
+		{name: "too many files", files: files, wantError: "At most 10 reference images"},
+		{name: "empty edit", wantError: "requires a reference image"},
+		{name: "unsupported size", body: gin.H{"size": "3k"}, wantError: "Unsupported image size"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			body := gin.H{"model": modelName, "prompt": "coast"}
+			maps.Copy(body, tc.body)
+			protocolBody := gin.H{"kind": "json", "value": body}
+			if tc.files != nil {
+				fields := map[string][]string{}
+				for key, value := range body {
+					fields[key] = []string{value.(string)}
+				}
+				protocolBody = gin.H{"kind": "multipart", "fields": fields, "files": tc.files}
+			}
+			var intent struct {
+				Action      string
+				RequestBody gin.H
+			}
+			decodeErr := p.Engine.CallPathInto(t.Context(), &intent, "protocols", []string{"openai_image", "decodeRequest"}, gin.H{"model": modelName, "body": protocolBody, "operation": "edit"})
+			driver := gin.H{"model": modelName, "requestBody": body, "action": "edit", "files": tc.files, "publicTaskId": "task_public", "baseUrl": "https://channel.example"}
+			var facts map[string]any
+			if tc.wantError != "" {
+				require.ErrorContains(t, decodeErr, tc.wantError)
+				require.ErrorContains(t, p.Engine.CallInto(t.Context(), &facts, "extractUsage", driver), tc.wantError)
+				return
+			}
+			require.NoError(t, decodeErr)
+			assert.Equal(t, "edit", intent.Action)
+			driver["requestBody"] = intent.RequestBody
+			require.NoError(t, p.Engine.CallInto(t.Context(), &facts, "extractUsage", driver))
+			assert.Equal(t, map[string]any{"image_count": float64(1)}, facts)
+			var submit struct {
+				Body struct {
+					Size   string
+					Images []any
+				}
+			}
+			require.NoError(t, p.Engine.CallInto(t.Context(), &submit, "buildSubmitRequest", driver))
+			assert.Equal(t, tc.upstreamSize, submit.Body.Size)
+			require.Len(t, submit.Body.Images, tc.quantity)
+			if tc.files == nil {
+				assert.Equal(t, "https://cdn.example/0.png", submit.Body.Images[0])
+			} else {
+				assert.Equal(t, map[string]any{"__fileRef": "0", "encoding": "dataUrl", "mimeType": "image/png"}, submit.Body.Images[0])
+			}
 		})
 	}
 }

@@ -3,7 +3,7 @@
 const ratios = ["16:9", "9:16", "1:1", "4:3", "3:4", "21:9"];
 // A versioned, data-only override for flat Seedance video offers. The admin editor
 // replaces only this JSON literal. Keep technical capability profiles in the driver.
-const offerBook = /*@offer-book*/{"version":"1.1.0","changes":[]}/*@end-offer-book*/;
+const offerBook = /*@offer-book*/{"version":"1.2.0","changes":[]}/*@end-offer-book*/;
 const offerRows = [];
 const offerOverrides = new Map(offerBook.changes.map(change => [change.wire + "\n" + change.resolution, change]));
 
@@ -36,7 +36,11 @@ const videos = {
 // The gateway already prices the public gpt-image-2 by tokens. Keep the per-image offer on its own route.
 const imageModels = { "gpt-image-2-per-image-0.02": "gpt-image-2", "gpt-image-2.5": "gpt-image-2.5", "gpt-image-2.6": "gpt-image-2.6" };
 const images = Object.keys(imageModels);
-const imageSizes = ["1024x1024", "2048x2048", "3072x3072", "1280x960", "1600x1200", "2560x1920", "960x1280", "1200x1600", "1920x2560", "1792x1024", "1536x864", "2560x1440", "3840x2160", "1024x1792", "864x1536", "1440x2560", "2160x3840", "1536x512", "3072x1024", "4608x1536", "512x1536", "1024x3072", "1536x4608"];
+// The synchronous MJAPI Images endpoint accepts pixel presets. Its three square
+// presets back the public resolution choices; existing explicit pixel sizes also work.
+const imageResolutions = { "1K": "1024x1024", "2K": "2048x2048", "4K": "3072x3072" };
+const imageSizes = new Set([...Object.values(imageResolutions), "1280x960", "1600x1200", "2560x1920", "960x1280", "1200x1600", "1920x2560", "1792x1024", "1536x864", "2560x1440", "3840x2160", "1024x1792", "864x1536", "1440x2560", "2160x3840", "1536x512", "3072x1024", "4608x1536", "512x1536", "1024x3072", "1536x4608"]);
+const maxImageReferences = 10;
 const videoUnitPrice = { en: "Video generation unit price", zh: "视频生成单价" };
 const resolutionLabel = { en: "Output video resolution", zh: "输出视频分辨率" };
 const modelDefaults = {};
@@ -66,9 +70,9 @@ for (const [model, spec] of Object.entries(videos)) {
   modelDefaults[model] = defaults;
 }
 for (const model of images) {
-  modelDefaults[model] = { displayName: "GPT Image " + imageModels[model].slice("gpt-image-".length) + " · 按张", vendor: "OpenAI", icon: "OpenAI", tags: ["image", "per_image"],
-    description: { en: "Generate an image from a prompt or use reference images for editing. Choose a preset size and output quality", zh: "支持文生图和参考图编辑，可选输出尺寸和画质，每次生成一张图片" }, billingExpr: 'u("image_count") * 0.02',
-    imageSpecs: imageSizes.map(resolution => ({ resolution, minImages: 0, maxOutputs: 1 })) };
+  modelDefaults[model] = { displayName: imageModels[model], vendor: "OpenAI", icon: "OpenAI", tags: ["image", "per_image"],
+    description: { en: `Generate one image from a prompt or edit with up to ${maxImageReferences} reference images. Choose 1K, 2K or 4K and the output quality`, zh: `支持文生图，也可用最多 ${maxImageReferences} 张参考图编辑。可选 1K、2K、4K 和输出画质，每次生成一张图片` }, billingExpr: 'u("image_count") * 0.02',
+    imageSpecs: Object.keys(imageResolutions).map(resolution => ({ resolution, minImages: 0, maxImages: maxImageReferences, maxOutputs: 1 })) };
 }
 usageProfiles.push({ models: images, schema: { image_count: { type: "number", unit: "count", unitLabel: { en: "image", zh: "张" }, description: { en: "Image generation unit price", zh: "图片生成单价" } } } });
 export const meta = {
@@ -203,15 +207,20 @@ function imageOrder(ctx, model) {
   const req = ctx.requestBody;
   validateOrder(req, imageFields);
   const value = oneField(req, ["size", "resolution"]);
-  const size = value === undefined ? "1024x1024" : value;
-  if (!imageSizes.includes(size)) throw new Error("Unsupported image size");
+  const requested = value === undefined ? "1K" : value;
+  if (typeof requested !== "string") throw new Error("Unsupported image size");
+  const tier = requested.toUpperCase();
+  const size = Object.hasOwn(imageResolutions, tier) ? imageResolutions[tier] : requested;
+  if (!imageSizes.has(size)) throw new Error("Unsupported image size");
   const quality = req.quality === undefined ? "auto" : req.quality;
   if (!["auto", "low", "medium", "high"].includes(quality)) throw new Error("Unsupported image quality");
   if (req.response_format !== undefined && !["url", "b64_json"].includes(req.response_format)) throw new Error("Unsupported image response format");
   const references = oneField(req, ["image", "images"]);
-  const inputs = references === undefined ? [] : (Array.isArray(references) ? references : [references]).map(mediaURL);
+  const urls = references === undefined ? [] : (Array.isArray(references) ? references : [references]);
   const files = ctx.files || [];
-  if (inputs.length && files.length) throw new Error("Use reference URLs or image files separately");
+  if (urls.length + files.length > maxImageReferences) throw new Error(`At most ${maxImageReferences} reference images are supported`);
+  if (urls.length && files.length) throw new Error("Use reference URLs or image files separately");
+  const inputs = urls.map(item => mediaURL(item?.image_url ?? item));
   for (const file of files) {
     if (!["image", "images"].includes(file.field.replace(/\[\]$/, "")) || !file.ref || !["image/png", "image/jpeg", "image/webp"].includes(file.mimeType)) throw new Error("Unsupported image upload");
     inputs.push({ __fileRef: file.ref, encoding: "dataUrl", mimeType: file.mimeType });
