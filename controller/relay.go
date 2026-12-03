@@ -740,21 +740,14 @@ func executeTaskSubmissionWith(
 	// expected there and is polled inside the request.
 	var insertOmits []string
 	immediateTerminal := result.Immediate != nil && (result.Immediate.Status == model.TaskStatusSuccess || result.Immediate.Status == model.TaskStatusFailure)
-	if pinnedValue, exists := c.Get(pluginruntime.ContextKeyPinnedRoute); exists {
-		pinned, ok := pinnedValue.(pluginruntime.PinnedRoute)
-		if ok && pinned.Route.RetainResult != nil && !*pinned.Route.RetainResult {
-			if immediateTerminal {
-				task.PrivateData.ResultDiscarded = true
-				insertOmits = append(insertOmits, "data")
-			} else {
-				logger.LogWarn(c, common.LogText("task plugin route %s %s declares retainResult: false but returned an asynchronous result; retaining task %s", pinned.Route.Method, pinned.Route.Path, task.TaskID))
-			}
-		}
-	}
-	if pinnedValue, exists := c.Get(pluginruntime.ContextKeyPinnedEndpoint); exists && immediateTerminal {
-		if pinned, ok := pinnedValue.(pluginruntime.PinnedEndpoint); ok && pinned.Protocol == pluginruntime.ProtocolOpenAIImage {
+	if pluginruntime.DiscardsImmediateResult(c) {
+		if immediateTerminal {
 			task.PrivateData.ResultDiscarded = true
 			insertOmits = append(insertOmits, "data")
+		} else if value, exists := c.Get(pluginruntime.ContextKeyPinnedRoute); exists {
+			if pinned, ok := value.(pluginruntime.PinnedRoute); ok {
+				logger.LogWarn(c, common.LogText("task plugin route %s %s declares retainResult: false but returned an asynchronous result; retaining task %s", pinned.Route.Method, pinned.Route.Path, task.TaskID))
+			}
 		}
 	}
 	diagnostics.insertStart(task)

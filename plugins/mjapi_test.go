@@ -9,9 +9,11 @@ import (
 	"os"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/pkg/billingexpr"
 	"github.com/QuantumNous/new-api/pkg/jsplugin"
@@ -309,6 +311,56 @@ func TestMJAPIImageAndVideoOrders(t *testing.T) {
 			req["n"] = 2
 			driver["requestBody"] = req
 			require.Error(t, p.Engine.CallInto(t.Context(), &submit, "buildSubmitRequest", driver))
+		})
+	}
+}
+
+func TestMJAPIInlineImageResponseSize(t *testing.T) {
+	p, ok := jsplugin.DefaultRegistry.Get("mjapi")
+	require.True(t, ok)
+	previous := constant.MaxFileDownloadMB
+	constant.MaxFileDownloadMB = 2
+	t.Cleanup(func() { constant.MaxFileDownloadMB = previous })
+	for _, tc := range []struct {
+		path     string
+		bytes    int
+		accepted bool
+	}{
+		{"/v1/images/generations", (1 << 20) + 4, true},
+		{"/v1/images/edits", (1 << 20) + 4, true},
+		{"/v1/images/generations", 2 << 20, false},
+	} {
+		t.Run(tc.path+"/"+strconv.Itoa(tc.bytes), func(t *testing.T) {
+			const name = "gpt-image-2.5"
+			c, _ := gin.CreateTestContext(httptest.NewRecorder())
+			c.Request = httptest.NewRequest(http.MethodPost, tc.path, nil)
+			c.Set(jsplugin.ContextKeyPinnedEndpoint, jsplugin.PinnedEndpoint{Plugin: p, Protocol: jsplugin.ProtocolOpenAIImage, Model: name})
+			info := &relaycommon.RelayInfo{OriginModelName: name, ChannelMeta: &relaycommon.ChannelMeta{UpstreamModelName: name}, TaskRelayInfo: &relaycommon.TaskRelayInfo{PublicTaskID: "task_image"}}
+			a := taskplugin.New(p)
+			a.Init(info)
+			image := strings.Repeat("A", tc.bytes)
+			body := `{"data":[{"b64_json":"` + image + `"}]}`
+			result, taskErr := a.ParseResponse(c, &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}, info)
+			if !tc.accepted {
+				require.NotNil(t, taskErr)
+				require.ErrorContains(t, taskErr.Error, "exceeds size limit")
+				assert.True(t, taskErr.NoRetry, "a successful upstream image order must not be resubmitted")
+				return
+			}
+			require.Nil(t, taskErr)
+			require.NotNil(t, result.Immediate)
+			assert.Equal(t, "SUCCESS", result.Immediate.Status)
+			assert.EqualValues(t, 1, result.Immediate.UsageFacts["image_count"])
+			var data map[string]any
+			require.NoError(t, common.Unmarshal(result.TaskData, &data))
+			var presented struct {
+				Data []struct {
+					Base64 string `json:"b64_json"`
+				}
+			}
+			require.NoError(t, p.Engine.CallPathInto(t.Context(), &presented, "protocols", []string{"openai_image", "render"}, map[string]any{"model": name}, map[string]any{"data": data}))
+			require.Len(t, presented.Data, 1)
+			assert.True(t, image == presented.Data[0].Base64, "the image must reach the caller intact")
 		})
 	}
 }

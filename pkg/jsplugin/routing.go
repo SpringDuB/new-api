@@ -289,6 +289,19 @@ type PinnedEndpoint struct {
 	Candidates  []ProtocolBinding
 }
 
+// DiscardsImmediateResult reports whether the pinned endpoint delivers a terminal
+// submit result inline without storing its body. Pending tasks still need their data.
+func DiscardsImmediateResult(c *gin.Context) bool {
+	if value, exists := c.Get(ContextKeyPinnedEndpoint); exists {
+		if endpoint, ok := value.(PinnedEndpoint); ok && endpoint.Protocol == ProtocolOpenAIImage {
+			return true
+		}
+	}
+	value, _ := c.Get(ContextKeyPinnedRoute)
+	route, ok := value.(PinnedRoute)
+	return ok && route.Route.RetainResult != nil && !*route.Route.RetainResult
+}
+
 // FileReference returns the opaque ref of the index-th uploaded file in a
 // multipart field. The first file keeps the historical `request_file:<field>`
 // spelling; later files in the same repeated field (`image[]`, `image[]`)

@@ -674,15 +674,11 @@ func (a *TaskAdaptor) relaysSubmitEvents(c *gin.Context, info *relaycommon.Relay
 	}
 }
 
-// submitReplyLimit bounds the submit reply and each of its SSE events. A
-// native route that declares retainResult: false delivers the reply once and
-// never persists it, so it may be as large as a downloaded file, which lets a
-// vendor return Base64 images.
+// Inline results may include a Base64 image. Only their terminal task data
+// can use the media limit; anything persisted keeps the task-data limit.
 func submitReplyLimit(c *gin.Context) int64 {
-	if value, exists := c.Get(pluginruntime.ContextKeyPinnedRoute); exists {
-		if pinned, ok := value.(pluginruntime.PinnedRoute); ok && pinned.Route.RetainResult != nil && !*pinned.Route.RetainResult {
-			return max(maxInlineFileBytes(), maxTaskPluginPersistedJSONBytes)
-		}
+	if pluginruntime.DiscardsImmediateResult(c) {
+		return max(maxInlineFileBytes(), maxTaskPluginPersistedJSONBytes)
 	}
 	return maxTaskPluginPersistedJSONBytes
 }
@@ -744,7 +740,7 @@ func (a *TaskAdaptor) ParseResponse(c *gin.Context, resp *http.Response, info *r
 	}
 	if err != nil {
 		failure := service.TaskErrorWrapper(err, "read_response_body_failed", http.StatusBadGateway, common.UpstreamAddresses(c)...)
-		failure.NoRetry = streaming
+		failure.NoRetry = streaming || (resp.StatusCode/100 == 2 && pluginruntime.DiscardsImmediateResult(c))
 		return nil, failure
 	}
 	headers := make(map[string][]string, len(resp.Header))
