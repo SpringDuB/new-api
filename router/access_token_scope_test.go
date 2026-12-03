@@ -141,7 +141,8 @@ func TestCanvasIdentityAndWalletHaveIndependentUserBudgets(t *testing.T) {
 	assert.Equal(t, http.StatusTooManyRequests, canvasRateRequest(t, engine, "GET", "/api/canvas/identity", "sk-"+token.Key, secret, nil).Code)
 	assert.NotEqual(t, http.StatusTooManyRequests, canvasRateRequest(t, engine, "GET", "/api/canvas/model-catalog", "sk-"+token.Key, secret, nil).Code)
 	assert.Equal(t, http.StatusTooManyRequests, canvasRateRequest(t, engine, "GET", "/api/canvas/model-catalog", "sk-"+token.Key, secret, nil).Code)
-	assert.Equal(t, http.StatusOK, canvasRateRequest(t, engine, "GET", "/api/usage/token/", "sk-"+token.Key, "", nil).Code)
+	assert.Equal(t, http.StatusUnauthorized, canvasRateRequest(t, engine, "GET", "/api/usage/token/", "sk-"+token.Key, "", nil).Code)
+	assert.Equal(t, http.StatusOK, canvasRateRequest(t, engine, "GET", "/api/usage/token/", "sk-"+token.Key, secret, nil).Code)
 }
 
 func TestCanvasIdentityIngressDoesNotSpendOtherBridgeBudgets(t *testing.T) {

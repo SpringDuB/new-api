@@ -126,7 +126,7 @@ func TestProcessHeaderOverride_RuntimeOverrideIsFinalHeaderMap(t *testing.T) {
 	require.False(t, exists)
 }
 
-func TestProcessHeaderOverride_PassthroughSkipsAcceptEncoding(t *testing.T) {
+func TestProcessHeaderOverride_PassthroughSkipsGatewayOnlyHeaders(t *testing.T) {
 	t.Parallel()
 
 	gin.SetMode(gin.TestMode)
@@ -135,6 +135,7 @@ func TestProcessHeaderOverride_PassthroughSkipsAcceptEncoding(t *testing.T) {
 	ctx.Request = httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil)
 	ctx.Request.Header.Set("X-Trace-Id", "trace-123")
 	ctx.Request.Header.Set("Accept-Encoding", "gzip")
+	ctx.Request.Header.Set("X-Stolas-Client-Secret", "test-bridge-secret")
 
 	info := &relaycommon.RelayInfo{
 		IsChannelTest: false,
@@ -151,6 +152,7 @@ func TestProcessHeaderOverride_PassthroughSkipsAcceptEncoding(t *testing.T) {
 
 	_, hasAcceptEncoding := headers["accept-encoding"]
 	require.False(t, hasAcceptEncoding)
+	require.NotContains(t, headers, "x-stolas-client-secret")
 }
 
 func TestProcessHeaderOverride_PassHeadersTemplateSetsRuntimeHeaders(t *testing.T) {

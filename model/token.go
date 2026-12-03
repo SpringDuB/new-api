@@ -105,10 +105,17 @@ func (token *Token) GetIpLimits() []string {
 	return ipLimits
 }
 
+// userManagedTokens excludes the gateway-managed Canvas credential by association.
+// Relay authentication and internal lookups still use the unfiltered token queries.
+func userManagedTokens(db *gorm.DB, userID int) *gorm.DB {
+	canvasToken := db.Model(&User{}).Select("default_token_id").Where("id = ? AND default_token_id IS NOT NULL", userID)
+	return db.Model(&Token{}).Where("user_id = ? AND id NOT IN (?)", userID, canvasToken)
+}
+
 func GetAllUserTokens(userId int, startIdx int, num int) ([]*Token, error) {
 	var tokens []*Token
 	var err error
-	err = DB.Where("user_id = ?", userId).Order("id desc").Limit(num).Offset(startIdx).Find(&tokens).Error
+	err = userManagedTokens(DB, userId).Order("id desc").Limit(num).Offset(startIdx).Find(&tokens).Error
 	return tokens, err
 }
 
@@ -185,7 +192,7 @@ func SearchUserTokens(userId int, keyword string, token string, offset int, limi
 		}
 	}
 
-	baseQuery := DB.Model(&Token{}).Where("user_id = ?", userId)
+	baseQuery := userManagedTokens(DB, userId)
 
 	// 非空才加 LIKE 条件，空则跳过（不过滤该字段）
 	if keyword != "" {
@@ -265,7 +272,7 @@ func GetTokenByIds(id int, userId int) (*Token, error) {
 	}
 	token := Token{Id: id, UserId: userId}
 	var err error = nil
-	err = DB.First(&token, "id = ? and user_id = ?", id, userId).Error
+	err = userManagedTokens(DB, userId).First(&token, "id = ?", id).Error
 	return &token, err
 }
 
@@ -289,7 +296,7 @@ func GetTokenByKey(key string, fromDB bool) (token *Token, err error) {
 		// Don't return error - fall through to DB
 	}
 	token = &Token{}
-	if err = DB.Where(commonKeyCol+" = ?", key).First(token).Error; err != nil {
+	if err = DB.Where(map[string]any{"key": key}).First(token).Error; err != nil {
 		return nil, err
 	}
 	if common.RedisEnabled {
@@ -369,8 +376,7 @@ func DeleteTokenById(id int, userId int) (err error) {
 	if id == 0 || userId == 0 {
 		return common.NewMessage("Token ID or user ID is empty")
 	}
-	token := Token{Id: id, UserId: userId}
-	err = DB.Where(token).First(&token).Error
+	token, err := GetTokenByIds(id, userId)
 	if err != nil {
 		return err
 	}
@@ -440,7 +446,7 @@ func decreaseTokenQuota(id int, quota int) (err error) {
 // CountUserTokens returns total number of tokens for the given user, used for pagination
 func CountUserTokens(userId int) (int64, error) {
 	var total int64
-	err := DB.Model(&Token{}).Where("user_id = ?", userId).Count(&total).Error
+	err := userManagedTokens(DB, userId).Count(&total).Error
 	return total, err
 }
 
@@ -453,7 +459,7 @@ func BatchDeleteTokens(ids []int, userId int) (int, error) {
 	tx := DB.Begin()
 
 	var tokens []Token
-	if err := tx.Where("user_id = ? AND id IN (?)", userId, ids).Find(&tokens).Error; err != nil {
+	if err := userManagedTokens(tx, userId).Where("id IN ?", ids).Find(&tokens).Error; err != nil {
 		tx.Rollback()
 		return 0, err
 	}
@@ -461,7 +467,7 @@ func BatchDeleteTokens(ids []int, userId int) (int, error) {
 		common.SysLog(common.LogText("failed to invalidate token cache before batch delete: %s", err.Error()))
 	}
 
-	if err := tx.Where("user_id = ? AND id IN (?)", userId, ids).Delete(&Token{}).Error; err != nil {
+	if err := userManagedTokens(tx, userId).Where("id IN ?", ids).Delete(&Token{}).Error; err != nil {
 		tx.Rollback()
 		return 0, err
 	}
@@ -475,8 +481,8 @@ func BatchDeleteTokens(ids []int, userId int) (int, error) {
 
 func GetTokenKeysByIds(ids []int, userId int) ([]Token, error) {
 	var tokens []Token
-	err := DB.Select("id", commonKeyCol).
-		Where("user_id = ? AND id IN (?)", userId, ids).
+	err := userManagedTokens(DB, userId).Select("id", "key").
+		Where("id IN ?", ids).
 		Find(&tokens).Error
 	return tokens, err
 }
@@ -493,7 +499,7 @@ func InvalidateUserTokensCache(userId int) error {
 	}
 	var tokens []Token
 	if err := DB.Unscoped().
-		Select("id", commonKeyCol).
+		Select("id", "key").
 		Where("user_id = ?", userId).
 		Find(&tokens).Error; err != nil {
 		return err

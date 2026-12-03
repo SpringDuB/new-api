@@ -16,6 +16,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/oauth"
@@ -23,6 +24,7 @@ import (
 	builtinplugins "github.com/QuantumNous/new-api/plugins"
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/service"
+	"github.com/QuantumNous/new-api/setting"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"github.com/gin-gonic/gin"
@@ -70,6 +72,7 @@ func canvasDatabase(t *testing.T, kind, dsn string) *gorm.DB {
 }
 
 func TestCanvasModelCatalogDatabaseMatrix(t *testing.T) {
+	require.NoError(t, i18n.Init())
 	for _, dialect := range []struct{ kind, env string }{{"sqlite", ""}, {"mysql", "TEST_MYSQL_DSN"}, {"postgres", "TEST_POSTGRES_DSN"}} {
 		t.Run(dialect.kind, func(t *testing.T) {
 			if dialect.env != "" && os.Getenv(dialect.env) == "" {
@@ -140,6 +143,45 @@ func TestCanvasModelCatalogDatabaseMatrix(t *testing.T) {
 				require.NoError(t, common.Unmarshal(res.Body.Bytes(), &payload))
 				return payload.Data
 			}
+			previousRatios := ratio_setting.GroupRatio2JSONString()
+			previousAutoGroups := setting.AutoGroups2JsonString()
+			require.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(`{"default":1,"private":1}`))
+			require.NoError(t, setting.UpdateAutoGroupsByJsonString(`["default"]`))
+			t.Cleanup(func() {
+				require.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(previousRatios))
+				require.NoError(t, setting.UpdateAutoGroupsByJsonString(previousAutoGroups))
+			})
+			require.False(t, service.GroupInUserUsableGroups(user.Group, "private"))
+			require.NotContains(t, service.GetUserAutoGroup(user.Group), "private")
+			engine.POST("/v1/images/generations", middleware.TokenAuth(), middleware.Distribute(), func(c *gin.Context) {
+				assert.Empty(t, c.Request.Header.Get("X-Stolas-Client-Secret"))
+				c.JSON(http.StatusOK, gin.H{"group": common.GetContextKeyString(c, constant.ContextKeyAutoGroup)})
+			})
+			generate := func(key, bridge string) *httptest.ResponseRecorder {
+				req := httptest.NewRequest(http.MethodPost, "/v1/images/generations", strings.NewReader(`{"model":"gpt-image-private","prompt":"fixture"}`))
+				req.Header.Set("Content-Type", "application/json")
+				req.Header.Set("Authorization", "Bearer sk-"+key)
+				req.Header.Set("X-Stolas-Client-Secret", bridge)
+				res := httptest.NewRecorder()
+				engine.ServeHTTP(res, req)
+				return res
+			}
+			assert.Equal(t, http.StatusUnauthorized, generate(token.Key, "").Code)
+			assert.Equal(t, http.StatusUnauthorized, generate(token.Key, "wrong-bridge").Code)
+			assert.NotEqual(t, http.StatusOK, generate(other.Key, secret).Code)
+			privateModel := func(entry canvasCatalogModel) bool { return entry.ID == "gpt-image-private" }
+			assert.False(t, slices.ContainsFunc(catalog(), privateModel))
+			assert.Equal(t, http.StatusServiceUnavailable, generate(token.Key, secret).Code)
+			require.NoError(t, setting.UpdateAutoGroupsByJsonString(`["private","default"]`))
+			generated := generate(token.Key, secret)
+			require.Equal(t, http.StatusOK, generated.Code, generated.Body.String())
+			assert.JSONEq(t, `{"group":"private"}`, generated.Body.String())
+			assert.True(t, slices.ContainsFunc(catalog(), privateModel))
+			require.NoError(t, setting.UpdateAutoGroupsByJsonString(`["default"]`))
+			assert.False(t, slices.ContainsFunc(catalog(), privateModel))
+			assert.Equal(t, http.StatusServiceUnavailable, generate(token.Key, secret).Code)
+			require.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(previousRatios))
+
 			entries := catalog()
 			require.Len(t, entries, 2)
 			image, video := entries[0], entries[1]
@@ -1050,6 +1092,117 @@ func TestCanvasExchangeDatabaseMatrix(t *testing.T) {
 	}
 }
 
+func TestCanvasCredentialManagement(t *testing.T) {
+	for _, dialect := range []struct{ kind, env string }{{"sqlite", ""}, {"mysql", "TEST_MYSQL_DSN"}, {"postgres", "TEST_POSTGRES_DSN"}} {
+		t.Run(dialect.kind, func(t *testing.T) {
+			if dialect.env != "" && os.Getenv(dialect.env) == "" {
+				t.Skip("set " + dialect.env + " to run this database")
+			}
+			db := canvasDatabase(t, dialect.kind, os.Getenv(dialect.env))
+			user, bearer := canvasUserSession(t, db)
+			exchange := func() *httptest.ResponseRecorder {
+				return canvasRequest(t, CanvasExchange, os.Getenv("STOLAS_CANVAS_CLIENT_SECRET"), canvasExchangeInput(canvasAuthorizeCode(t, bearer)))
+			}
+			require.Equal(t, http.StatusOK, exchange().Code)
+			var owner model.User
+			require.NoError(t, db.First(&owner, user.Id).Error)
+			require.NotNil(t, owner.DefaultTokenID)
+			old, err := model.GetTokenById(*owner.DefaultTokenID)
+			require.NoError(t, err)
+			// Before dedicated keys had a prefix, only the persisted association identified them.
+			old.Key = "legacycanvasmanagementkey"
+			require.NoError(t, db.Model(old).Update("key", old.Key).Error)
+			legacyRelay := gin.New()
+			legacyRelay.GET("/v1/models", middleware.TokenAuth(), func(c *gin.Context) {
+				c.Status(http.StatusNoContent)
+			})
+			useOld := func(bridge string) int {
+				request := httptest.NewRequest(http.MethodGet, "/v1/models", nil)
+				request.Header.Set("Authorization", "Bearer sk-"+old.Key)
+				request.Header.Set("X-Stolas-Client-Secret", bridge)
+				response := httptest.NewRecorder()
+				legacyRelay.ServeHTTP(response, request)
+				return response.Code
+			}
+			assert.Equal(t, http.StatusUnauthorized, useOld(""))
+			assert.Equal(t, http.StatusNoContent, useOld(os.Getenv("STOLAS_CANVAS_CLIENT_SECRET")))
+
+			ordinary := model.Token{UserId: user.Id, Name: old.Name, Key: "ordinary-management-key"}
+			require.NoError(t, db.Create(&ordinary).Error)
+
+			listed, err := model.GetAllUserTokens(user.Id, 0, 10)
+			require.NoError(t, err)
+			require.Len(t, listed, 1)
+			assert.Equal(t, ordinary.Id, listed[0].Id)
+			count, err := model.CountUserTokens(user.Id)
+			require.NoError(t, err)
+			assert.EqualValues(t, 1, count)
+			found, total, err := model.SearchUserTokens(user.Id, old.Name, "", 0, 10)
+			require.NoError(t, err)
+			require.Len(t, found, 1)
+			assert.Equal(t, ordinary.Id, found[0].Id)
+			assert.EqualValues(t, 1, total)
+			_, err = model.GetTokenByIds(old.Id, user.Id)
+			assert.ErrorIs(t, err, gorm.ErrRecordNotFound)
+			keys, err := model.GetTokenKeysByIds([]int{old.Id, ordinary.Id}, user.Id)
+			require.NoError(t, err)
+			require.Len(t, keys, 1)
+			assert.Equal(t, ordinary.Id, keys[0].Id)
+			deleted, err := model.BatchDeleteTokens([]int{old.Id, ordinary.Id}, user.Id)
+			require.NoError(t, err)
+			assert.Equal(t, 1, deleted)
+			require.Equal(t, http.StatusOK, exchange().Code)
+
+			// Simulate a user who deleted the key while it was still user-visible.
+			require.NoError(t, old.Delete())
+			require.Equal(t, http.StatusForbidden, exchange().Code)
+			passwordHash, err := common.Password2Hash("fixture-password")
+			require.NoError(t, err)
+			require.NoError(t, db.Model(user).Update("password", passwordHash).Error)
+			require.NoError(t, db.AutoMigrate(&model.TwoFA{}, &model.PasskeyCredential{}, &model.AuditLog{}))
+			identity, err := service.ParseAccessToken(bearer)
+			require.NoError(t, err)
+			engine := gin.New()
+			engine.POST("/api/canvas/credential", middleware.UserAuth(), CanvasCredential)
+			engine.DELETE("/api/canvas/credential", middleware.UserAuth(), CanvasCredential)
+			manage := func(method, proof string) *httptest.ResponseRecorder {
+				request := httptest.NewRequest(method, "/api/canvas/credential", nil)
+				request.Header.Set("Authorization", "Bearer "+bearer)
+				request.Header.Set("X-Security-Proof", proof)
+				response := httptest.NewRecorder()
+				engine.ServeHTTP(response, request)
+				return response
+			}
+			proof := func(scope string) string {
+				binding, err := service.BindVerificationOperation(service.VerificationOperation{Scope: scope})
+				require.NoError(t, err)
+				verified, err := service.CompleteSecurityVerification(identity, binding, service.VerificationMethodPassword)
+				require.NoError(t, err)
+				return verified.ProofToken
+			}
+			assert.Equal(t, http.StatusForbidden, manage(http.MethodPost, "").Code)
+			recoverProof := proof(service.VerificationScopeCanvasRecover)
+			assert.Equal(t, http.StatusForbidden, manage(http.MethodDelete, recoverProof).Code)
+			recovered := manage(http.MethodPost, recoverProof)
+			require.Equal(t, http.StatusOK, recovered.Code, recovered.Body.String())
+			assert.NotContains(t, recovered.Body.String(), `"key":`)
+			assert.Equal(t, http.StatusForbidden, manage(http.MethodPost, recoverProof).Code)
+			response := exchange()
+			require.Equal(t, http.StatusOK, response.Code, response.Body.String())
+			var result struct{ Data service.CanvasExchangeData }
+			require.NoError(t, common.Unmarshal(response.Body.Bytes(), &result))
+			assert.NotEqual(t, old.Id, result.Data.Token.ID)
+			assert.NotEqual(t, "sk-"+old.Key, result.Data.Token.Key)
+			revoked := manage(http.MethodDelete, proof(service.VerificationScopeCanvasRevoke))
+			require.Equal(t, http.StatusOK, revoked.Code, revoked.Body.String())
+			assert.Equal(t, http.StatusForbidden, exchange().Code)
+			_, err = model.ValidateUserToken(strings.TrimPrefix(result.Data.Token.Key, "sk-"))
+			assert.Error(t, err)
+
+		})
+	}
+}
+
 func TestCanvasRegistrationInitializesDefaultToken(t *testing.T) {
 	for _, dialect := range []struct{ kind, env string }{{"sqlite", ""}, {"mysql", "TEST_MYSQL_DSN"}, {"postgres", "TEST_POSTGRES_DSN"}} {
 		t.Run(dialect.kind, func(t *testing.T) {
@@ -1064,6 +1217,7 @@ func TestCanvasRegistrationInitializesDefaultToken(t *testing.T) {
 			require.Len(t, tokens, 1, "registration must create its default model credential atomically")
 			assert.True(t, tokens[0].UnlimitedQuota)
 			assert.True(t, tokens[0].AllowUserQuotaQuery)
+			assert.Equal(t, "auto", tokens[0].Group)
 			assert.False(t, tokens[0].ModelLimitsEnabled)
 			assert.Equal(t, int64(-1), tokens[0].ExpiredTime)
 		})

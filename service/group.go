@@ -96,6 +96,24 @@ func FilterUserTokenAutoGroups(userGroup string, groups []string) []string {
 // The absence of the context value means that the token inherits the complete
 // global Auto list; a present (even empty) value is an explicit token snapshot.
 func GetRequestAutoGroups(c *gin.Context, userGroup string) []string {
+	if common.GetContextKeyBool(c, constant.ContextKeyCanvasCredential) {
+		// The site-wide Auto list is the administrator's grant for Canvas.
+		configured := setting.GetAutoGroups()
+		groups := make([]string, 0, len(configured))
+		seen := make(map[string]struct{}, len(configured))
+		for _, group := range configured {
+			if group == "" || group == "auto" || !ratio_setting.ContainsGroupRatio(group) {
+				continue
+			}
+			if _, duplicate := seen[group]; duplicate {
+				continue
+			}
+			seen[group] = struct{}{}
+			groups = append(groups, group)
+		}
+		return groups
+	}
+
 	value, ok := common.GetContextKey(c, constant.ContextKeyTokenAutoGroups)
 	if !ok {
 		return GetUserAutoGroup(userGroup)

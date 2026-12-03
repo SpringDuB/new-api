@@ -111,12 +111,14 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
-async function renderPage(path = '/security') {
+async function renderPage(path = '/security', canvasEnabled = false) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   })
   client.setQueryData(['status'], {
     checkin_enabled: false,
+    canvas_enabled: canvasEnabled,
+    canvas_url: 'https://canvas.stolas.cc',
     wechat_login: true,
     github_oauth: true,
     oidc_enabled: true,
@@ -240,6 +242,71 @@ describe('security page migration', () => {
     await user.keyboard('{Escape}')
     await waitFor(() =>
       expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    )
+  })
+
+  it('disconnects canvas access only after a scoped verification', async () => {
+    const user = userEvent.setup()
+    const get = vi.mocked(api.get)
+    const previousGet = get.getMockImplementation()
+    if (!previousGet) throw new Error('Missing default GET handler')
+    const scope = 'canvas.credential.revoke'
+    get.mockImplementation(async (url, options) => {
+      if (url !== '/api/verify/methods') return previousGet(url, options)
+      expect(options?.params).toEqual({ scope })
+      return {
+        data: {
+          success: true,
+          data: {
+            scope,
+            methods: [{ method: 'password', available: true }],
+            oauth_providers: [],
+            password_encryption_enabled: false,
+          },
+        },
+      }
+    })
+    const verify = vi.spyOn(api, 'post').mockResolvedValue({
+      data: {
+        success: true,
+        data: {
+          proof_token: 'fixture-proof',
+          expires_at: 9999999999,
+          method: 'password',
+          scope,
+        },
+      },
+    })
+    const request = vi.spyOn(api, 'request').mockResolvedValue({
+      data: { success: true, data: null },
+    })
+    await renderPage('/security', true)
+    await user.click(
+      await screen.findByRole('button', { name: 'Disconnect canvas' })
+    )
+    const dialog = await screen.findByRole('dialog', {
+      name: 'Disconnect canvas',
+    })
+    expect(request).not.toHaveBeenCalled()
+    await user.type(
+      within(dialog).getByLabelText('Password', { selector: 'input' }),
+      'fixture-password'
+    )
+    await user.click(within(dialog).getByRole('button', { name: 'Verify' }))
+    await waitFor(() =>
+      expect(request).toHaveBeenCalledWith(
+        expect.objectContaining({
+          url: '/api/canvas/credential',
+          method: 'DELETE',
+          headers: { 'X-Security-Proof': 'fixture-proof' },
+          singleUseAuthorization: true,
+        })
+      )
+    )
+    expect(verify).toHaveBeenCalledWith(
+      '/api/verify',
+      expect.objectContaining({ scope }),
+      expect.anything()
     )
   })
 

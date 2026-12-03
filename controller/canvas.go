@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/gin-gonic/gin"
@@ -35,6 +36,40 @@ func CanvasAuthorize(c *gin.Context) {
 		return
 	}
 	common.ApiSuccess(c, gin.H{"redirect_url": redirect})
+}
+
+// CanvasCredential manages the private Canvas credential without returning it.
+func CanvasCredential(c *gin.Context) {
+	setAuthNoStore(c)
+	recoverCredential := c.Request.Method == http.MethodPost
+	if recoverCredential {
+		if _, _, enabled := common.StolasCanvasConfiguration(); !enabled {
+			writeCanvasError(c, service.ErrCanvasDisabled)
+			return
+		}
+	}
+	scope := service.VerificationScopeCanvasRevoke
+	if recoverCredential {
+		scope = service.VerificationScopeCanvasRecover
+	}
+	succeeded := false
+	defer func() {
+		recordUserSecurityAudit(c, c.GetInt("id"), "user."+scope, map[string]any{"success": succeeded})
+	}()
+	identity, ok := middleware.GetSessionAuthIdentity(c)
+	if !ok {
+		writeCanvasError(c, service.ErrAuthTokenInvalid)
+		return
+	}
+	if middleware.RequireSecurityProof(c, service.VerificationOperation{Scope: scope}) == nil {
+		return
+	}
+	if err := model.ManageCanvasCredential(identity, recoverCredential); err != nil {
+		writeCanvasError(c, err)
+		return
+	}
+	succeeded = true
+	common.ApiSuccess(c, nil)
 }
 
 func CanvasExchange(c *gin.Context) {

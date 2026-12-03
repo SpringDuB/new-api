@@ -42,7 +42,7 @@ type canvasCatalogTag struct {
 // CanvasModelCatalog exposes presentation metadata, not channel configuration.
 // Both the bridge and the user's current default model key are required.
 func CanvasModelCatalog(c *gin.Context) {
-	if !common.IsStolasCanvasClient(c.GetHeader("X-Stolas-Client-Secret")) {
+	if !common.GetContextKeyBool(c, constant.ContextKeyCanvasCredential) {
 		writeCanvasError(c, service.ErrAuthTokenInvalid)
 		return
 	}

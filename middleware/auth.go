@@ -452,6 +452,20 @@ func TokenOrUserAuth() func(c *gin.Context) {
 	}
 }
 
+// authenticateCanvasCredential requires the configured bridge for both current
+// and legacy Canvas keys. The association, not the key prefix, grants access.
+func authenticateCanvasCredential(c *gin.Context, token *model.Token) (bool, error) {
+	prefixed := strings.HasPrefix(token.Key, model.CanvasTokenKeyPrefix)
+	managed, err := model.IsCanvasDefaultToken(token.UserId, token.Id)
+	if err != nil {
+		return false, err
+	}
+	if (managed || prefixed) && (!managed || !common.IsStolasCanvasClient(c.GetHeader("X-Stolas-Client-Secret"))) {
+		return false, service.ErrAuthTokenInvalid
+	}
+	return managed, nil
+}
+
 // TokenAuthReadOnly 宽松版本的令牌认证中间件，用于只读查询接口。
 // 只验证令牌 key 是否存在，不检查过期时间和额度。
 // 即使令牌已过期或已耗尽，也允许访问；已禁用的令牌会被拒绝。
@@ -514,6 +528,16 @@ func TokenAuthReadOnly() func(c *gin.Context) {
 		}
 		if userCache.Status != common.UserStatusEnabled {
 			common.ApiErrorStatus(c, http.StatusForbidden, errors.New(common.TranslateMessage(c, i18n.MsgAuthUserBanned)))
+			c.Abort()
+			return
+		}
+
+		if _, err := authenticateCanvasCredential(c, token); err != nil {
+			status, message := http.StatusInternalServerError, i18n.MsgDatabaseError
+			if errors.Is(err, service.ErrAuthTokenInvalid) {
+				status, message = http.StatusUnauthorized, i18n.MsgTokenInvalid
+			}
+			common.ApiErrorStatus(c, status, errors.New(common.TranslateMessage(c, message)))
 			c.Abort()
 			return
 		}
@@ -617,11 +641,31 @@ func TokenAuth() func(c *gin.Context) {
 			return
 		}
 
+		canvasCredential, err := authenticateCanvasCredential(c, token)
+		if err != nil {
+			status, message := http.StatusInternalServerError, i18n.MsgDatabaseError
+			if errors.Is(err, service.ErrAuthTokenInvalid) {
+				status, message = http.StatusUnauthorized, i18n.MsgTokenInvalid
+			}
+			abortWithOpenAiMessage(c, status, common.TranslateMessage(c, message))
+			return
+		}
+		// The bridge secret authenticates this gateway hop only. Do not expose
+		// it to channel header overrides, providers or task plugins.
+		c.Request.Header.Del("X-Stolas-Client-Secret")
+
 		userCache.WriteContext(c)
 
 		userGroup := userCache.Group
 		tokenGroup := token.Group
-		if tokenGroup != "" {
+		if canvasCredential {
+			if len(parts) != 1 {
+				abortWithOpenAiMessage(c, http.StatusUnauthorized, common.TranslateMessage(c, i18n.MsgTokenInvalid))
+				return
+			}
+			common.SetContextKey(c, constant.ContextKeyCanvasCredential, true)
+			userGroup = "auto"
+		} else if tokenGroup != "" {
 			// check common.UserUsableGroups[userGroup]
 			if _, ok := service.GetUserUsableGroups(userGroup)[tokenGroup]; !ok {
 				abortWithOpenAiMessage(c, http.StatusForbidden, i18n.T(c, i18n.MsgAuthTokenGroupForbidden, map[string]any{"Group": tokenGroup}))
@@ -642,6 +686,11 @@ func TokenAuth() func(c *gin.Context) {
 		if err != nil {
 			return
 		}
+		if canvasCredential {
+			common.SetContextKey(c, constant.ContextKeyTokenGroup, "auto")
+			common.SetContextKey(c, constant.ContextKeyTokenCrossGroupRetry, true)
+		}
+
 		c.Next()
 	}
 }
