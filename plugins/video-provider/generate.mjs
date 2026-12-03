@@ -4,7 +4,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 const driver = await readFile(new URL('driver.js', import.meta.url), 'utf8');
 const references = (await readFile(new URL('video-references.js', import.meta.url), 'utf8')).trimEnd();
 const priceBook = (await readFile(new URL('price-book.js', import.meta.url), 'utf8')).trimEnd();
-const versions = { miliapi: '1.4.0', 'ling-light': '1.6.0', zenveo: '1.4.0', mjapi: '1.2.1' };
+const versions = { miliapi: '1.4.0', 'ling-light': '1.6.0', zenveo: '1.4.0', mjapi: '1.3.0' };
 for (const [key, version] of Object.entries(versions)) {
   const provider = (await readFile(new URL(`${key}.js`, import.meta.url), 'utf8')).trimEnd();
   const sources = key === 'mjapi' ? provider : `${provider}\n\n${driver.trimEnd()}`;

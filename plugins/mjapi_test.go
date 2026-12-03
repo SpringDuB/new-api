@@ -288,7 +288,7 @@ func TestMJAPIImageAndVideoOrders(t *testing.T) {
 				assert.Zero(t, row.MinImages)
 				require.NotNil(t, row.MaxImages)
 				assert.Equal(t, 10, *row.MaxImages)
-				assert.Equal(t, 1, row.MaxOutputs)
+				assert.Equal(t, 2, row.MaxOutputs)
 				driver["requestBody"] = map[string]any{"prompt": "coast", "resolution": want.tier}
 				require.NoError(t, p.Engine.CallInto(t.Context(), &submit, "buildSubmitRequest", driver))
 				assert.Equal(t, want.size, submit.Body["size"])
@@ -308,8 +308,14 @@ func TestMJAPIImageAndVideoOrders(t *testing.T) {
 			var empty struct{ Immediate map[string]any }
 			require.NoError(t, p.Engine.CallInto(t.Context(), &empty, "parseSubmitResponse", driver, map[string]any{"body": map[string]any{"data": []any{map[string]any{"revised_prompt": "no image"}}}}))
 			assert.Equal(t, "FAILURE", empty.Immediate["status"])
-			req["n"] = 2
+			req["n"], req["resolution"], req["aspect_ratio"] = 2, "2K", "16:9"
 			driver["requestBody"] = req
+			require.NoError(t, p.Engine.CallInto(t.Context(), &submit, "buildSubmitRequest", driver))
+			assert.Equal(t, "2560x1440", submit.Body["size"])
+			assert.EqualValues(t, 2, submit.Body["n"])
+			require.NoError(t, p.Engine.CallInto(t.Context(), &facts, "extractUsage", driver))
+			assert.EqualValues(t, 2, facts["image_count"])
+			req["n"] = 3
 			require.Error(t, p.Engine.CallInto(t.Context(), &submit, "buildSubmitRequest", driver))
 		})
 	}
@@ -325,10 +331,12 @@ func TestMJAPIImageDataURL(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		data any
-		want map[string]string
+		want []gin.H
 	}{
-		{"inline PNG in URL field", []gin.H{{"url": inline, "revised_prompt": "red square"}}, map[string]string{"b64_json": encoded, "revised_prompt": "red square"}},
-		{"split representations of one image", []gin.H{{"url": remote}, {"url": inline}}, map[string]string{"url": remote, "b64_json": encoded}},
+		{"inline PNG in URL field", []gin.H{{"url": inline, "revised_prompt": "red square"}}, []gin.H{{"b64_json": encoded, "revised_prompt": "red square"}}},
+		{"split representations of one image", []gin.H{{"url": remote}, {"url": inline}}, []gin.H{{"url": remote, "b64_json": encoded}}},
+		{"two inline images", []gin.H{{"url": inline}, {"revised_prompt": "no output"}, {"url": "data:image/png;base64,AQID"}}, []gin.H{{"b64_json": encoded}, {"b64_json": "AQID"}}},
+		{"two images and alternate formats", []gin.H{{"url": remote}, {"url": remote + "?second"}, {"url": inline}, {"b64_json": "AQID"}}, []gin.H{{"url": remote, "b64_json": encoded}, {"url": remote + "?second", "b64_json": "AQID"}}},
 		{"empty image", gin.H{"url": "data:image/png;base64,"}, nil},
 		{"malformed base64", gin.H{"url": "data:image/png;base64,!!??"}, nil},
 		{"non-image data", gin.H{"url": "data:text/plain;base64," + encoded}, nil},
@@ -348,10 +356,13 @@ func TestMJAPIImageDataURL(t *testing.T) {
 				return
 			}
 			require.Equal(t, "SUCCESS", submitted.Immediate.Status)
-			assert.Equal(t, map[string]int{"image_count": 1}, usage)
-			var rendered struct{ Data []map[string]string }
+			assert.Equal(t, map[string]int{"image_count": len(tc.want)}, usage)
+			var complete map[string]int
+			require.NoError(t, plugin.Engine.CallInto(t.Context(), &complete, "extractUsageOnComplete", driver, gin.H{"status": "SUCCESS"}, submitted.TaskData))
+			assert.Equal(t, usage, complete)
+			var rendered struct{ Data []gin.H }
 			require.NoError(t, plugin.Engine.CallPathInto(t.Context(), &rendered, "protocols", []string{"openai_image", "render"}, driver, gin.H{"data": submitted.TaskData}))
-			assert.Equal(t, []map[string]string{tc.want}, rendered.Data)
+			assert.Equal(t, tc.want, rendered.Data)
 		})
 	}
 }

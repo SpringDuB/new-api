@@ -663,6 +663,24 @@ func TestCatalogVideoSpecsOnlyQuoteEffectivePrices(t *testing.T) {
 	}
 }
 
+func TestMJAPIImageCanvasParameters(t *testing.T) {
+	plugin, ok := jsplugin.DefaultRegistry.Get("mjapi")
+	require.True(t, ok)
+	for _, name := range []string{"gpt-image-2-per-image-0.02", "gpt-image-2.5", "gpt-image-2.6"} {
+		for _, language := range []string{"en", "zh"} {
+			t.Run(name+"/"+language, func(t *testing.T) {
+				description := plugin.Meta.ModelDefaults[name].Description[language]
+				params, _ := canvasRouteContract(plugin.Meta, name, name, description, "image", &model.Channel{})
+				assert.Equal(t, []string{"1:1", "4:3", "3:4", "16:9", "9:16", "3:1", "1:3"}, params["aspect_ratio"].Values)
+				assert.Equal(t, "1:1", params["aspect_ratio"].Default)
+				assert.Equal(t, []string{"1K", "2K", "4K"}, params["resolution"].Values)
+				assert.Equal(t, canvasMediaParameter{Min: 1, Max: 2, Default: "1"}, params["n"])
+				assert.Equal(t, 10, params["images"].Max)
+			})
+		}
+	}
+}
+
 func TestCatalogImageSpecsQuoteImageAndRequestPrices(t *testing.T) {
 	source, err := builtinplugins.Source("lecapi")
 	require.NoError(t, err)

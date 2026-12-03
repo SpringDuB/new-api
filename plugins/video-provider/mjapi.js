@@ -10,10 +10,22 @@ const videos = {
 // The gateway already prices the public gpt-image-2 by tokens. Keep the per-image offer on its own route.
 const imageModels = { "gpt-image-2-per-image-0.02": "gpt-image-2", "gpt-image-2.5": "gpt-image-2.5", "gpt-image-2.6": "gpt-image-2.6" };
 const images = Object.keys(imageModels);
-// The synchronous MJAPI Images endpoint accepts pixel presets. Its three square
-// presets back the public resolution choices; existing explicit pixel sizes also work.
-const imageResolutions = { "1K": "1024x1024", "2K": "2048x2048", "4K": "3072x3072" };
-const imageSizes = new Set([...Object.values(imageResolutions), "1280x960", "1600x1200", "2560x1920", "960x1280", "1200x1600", "1920x2560", "1792x1024", "1536x864", "2560x1440", "3840x2160", "1024x1792", "864x1536", "1440x2560", "2160x3840", "1536x512", "3072x1024", "4608x1536", "512x1536", "1024x3072", "1536x4608"]);
+const imageResolutions = ["1K", "2K", "4K"];
+const imageSizesByRatio = {
+  "1:1": ["1024x1024", "2048x2048", "3072x3072"],
+  "4:3": ["1280x960", "1600x1200", "2560x1920"],
+  "3:4": ["960x1280", "1200x1600", "1920x2560"],
+  "16:9": ["1536x864", "2560x1440", "3840x2160"],
+  "9:16": ["864x1536", "1440x2560", "2160x3840"],
+  "3:1": ["1536x512", "3072x1024", "4608x1536"],
+  "1:3": ["512x1536", "1024x3072", "1536x4608"],
+};
+const imageRatioBySize = { "1792x1024": "16:9", "1024x1792": "9:16" };
+for (const [ratio, sizes] of Object.entries(imageSizesByRatio)) {
+  for (const size of sizes) imageRatioBySize[size] = ratio;
+}
+const imageRatioOptions = Object.keys(imageSizesByRatio).join(" / ");
+const maxImageOutputs = 2;
 const maxImageReferences = 10;
 const videoUnitPrice = { en: "Video generation unit price", zh: "视频生成单价" };
 const resolutionLabel = { en: "Output video resolution", zh: "输出视频分辨率" };
@@ -45,8 +57,11 @@ for (const [model, spec] of Object.entries(videos)) {
 }
 for (const model of images) {
   modelDefaults[model] = { displayName: imageModels[model], vendor: "OpenAI", icon: "OpenAI", tags: ["image", "per_image"],
-    description: { en: `Generate one image from a prompt or edit with up to ${maxImageReferences} reference images. Choose 1K, 2K or 4K and the output quality`, zh: `支持文生图，也可用最多 ${maxImageReferences} 张参考图编辑。可选 1K、2K、4K 和输出画质，每次生成一张图片` }, billingExpr: 'u("image_count") * 0.02',
-    imageSpecs: Object.keys(imageResolutions).map(resolution => ({ resolution, minImages: 0, maxImages: maxImageReferences, maxOutputs: 1 })) };
+    description: {
+      en: `Generate images from a prompt or edit reference images; aspect_ratio: options: ${imageRatioOptions}, default 1:1; resolution: options: ${imageResolutions.join(" / ")}, default 1K; quality: options: auto / low / medium / high, default auto; n: 1–${maxImageOutputs} images, default 1; images: up to ${maxImageReferences} reference images`,
+      zh: `支持文生图和参考图编辑，可选择画面比例、分辨率和画质；aspect_ratio：可选 ${imageRatioOptions}，默认 1:1；resolution：可选 ${imageResolutions.join(" / ")}，默认 1K；quality：可选 auto / low / medium / high，默认 auto；n：每次生成 1–${maxImageOutputs} 张图片，默认 1；images：最多 ${maxImageReferences} 张参考图`,
+    }, billingExpr: 'u("image_count") * 0.02',
+    imageSpecs: imageResolutions.map(resolution => ({ resolution, minImages: 0, maxImages: maxImageReferences, maxOutputs: maxImageOutputs })) };
 }
 usageProfiles.push({ models: images, schema: { image_count: { type: "number", unit: "count", unitLabel: { en: "image", zh: "张" }, description: { en: "Image generation unit price", zh: "图片生成单价" } } } });
 export const meta = {
@@ -59,7 +74,7 @@ export const meta = {
 // @include video-references.js
 
 const videoFields = ["model", "prompt", "seconds", "duration", "resolution", "ratio", "aspect_ratio", "size", "n", "images", "videos", "audios", "input_reference", "references", "files"];
-const imageFields = ["model", "prompt", "n", "size", "resolution", "quality", "response_format", "image", "images"];
+const imageFields = ["model", "prompt", "n", "size", "resolution", "aspect_ratio", "quality", "response_format", "image", "images"];
 
 function selectedModel(ctx) {
   const model = Object.hasOwn(modelDefaults, ctx.model) ? ctx.model : ctx.upstreamModel;
@@ -72,7 +87,6 @@ function validateOrder(req, fields) {
   if (!req || typeof req !== "object" || Array.isArray(req)) throw new Error("Expected a request object");
   for (const field of Object.keys(req)) if (!fields.includes(field)) throw new Error("Unsupported request field: " + field);
   if (typeof req.prompt !== "string" || !req.prompt.trim()) throw new Error("A prompt is required");
-  if (req.n !== undefined && req.n !== 1 && req.n !== "1") throw new Error("Each request generates one output");
 }
 
 function videoOrder(ctx, model) {
@@ -80,6 +94,7 @@ function videoOrder(ctx, model) {
   const spec = videos[model];
   if (!spec) throw new Error("Expected a video model");
   validateOrder(req, videoFields);
+  if (req.n !== undefined && req.n !== 1 && req.n !== "1") throw new Error("Each request generates one output");
   if (ctx.action === "remix" || ctx.originTaskId || ctx.originTasks?.length) throw new Error("Video remix is unsupported");
   if (ctx.files?.length) throw new Error("Supply video reference media as public URLs");
   let resolution = req.resolution?.toLowerCase();
@@ -119,9 +134,14 @@ function imageOrder(ctx, model) {
   const value = oneField(req, ["size", "resolution"]);
   const requested = value === undefined ? "1K" : value;
   if (typeof requested !== "string") throw new Error("Unsupported image size");
-  const tier = requested.toUpperCase();
-  const size = Object.hasOwn(imageResolutions, tier) ? imageResolutions[tier] : requested;
-  if (!imageSizes.has(size)) throw new Error("Unsupported image size");
+  const ratio = req.aspect_ratio;
+  if (ratio !== undefined && (typeof ratio !== "string" || !Object.hasOwn(imageSizesByRatio, ratio))) throw new Error("Unsupported image aspect ratio");
+  const tier = imageResolutions.indexOf(requested.toUpperCase());
+  const size = tier < 0 ? requested : imageSizesByRatio[ratio ?? "1:1"][tier];
+  if (!Object.hasOwn(imageRatioBySize, size)) throw new Error("Unsupported image size");
+  if (ratio !== undefined && imageRatioBySize[size] !== ratio) throw new Error("Image size does not match aspect_ratio");
+  const n = req.n === undefined ? 1 : (typeof req.n === "string" && /^[1-9]\d*$/.test(req.n) ? Number(req.n) : req.n);
+  if (!Number.isSafeInteger(n) || n < 1 || n > maxImageOutputs) throw new Error(`n must be an integer from 1 to ${maxImageOutputs}`);
   const quality = req.quality === undefined ? "auto" : req.quality;
   if (!["auto", "low", "medium", "high"].includes(quality)) throw new Error("Unsupported image quality");
   if (req.response_format !== undefined && !["url", "b64_json"].includes(req.response_format)) throw new Error("Unsupported image response format");
@@ -136,7 +156,7 @@ function imageOrder(ctx, model) {
     inputs.push({ __fileRef: file.ref, encoding: "dataUrl", mimeType: file.mimeType });
   }
   if ((ctx.action === "edit" || ctx.operation === "edit") && !inputs.length) throw new Error("Image editing requires a reference image");
-  const body = { model: imageModels[model], prompt: req.prompt, size, quality, n: 1, response_format: "url" };
+  const body = { model: imageModels[model], prompt: req.prompt, size, quality, n, response_format: "url" };
   if (inputs.length) body.images = inputs;
   return { body, action: inputs.length ? "edit" : "generate" };
 }
@@ -157,16 +177,18 @@ function decodeOrder(ctx, image) {
   return { kind: "submit", model: ctx.model, action: order.action, requestBody: request };
 }
 
-// This image endpoint accepts n=1. The host may supply a split URL and base64 for that one image.
+// Preserve paired entries. Some providers return URL and base64 representations
+// in separate entries; pair those by position so each image is delivered and billed once.
 function imageOutput(body) {
   const entries = Array.isArray(body?.data) ? body.data : [body?.data];
-  const output = {};
+  const outputs = [], urlOnly = [], base64Only = [];
   for (const entry of entries) {
+    const output = {};
     const url = entry?.url;
     if (typeof url === "string") {
-      if (!output.url && /^https?:\/\/[^\s]+$/i.test(url)) {
+      if (/^https?:\/\/[^\s]+$/i.test(url)) {
         output.url = url;
-      } else if (!output.b64_json) {
+      } else {
         // MJAPI can put the complete image in url even when response_format is url.
         const prefix = /^data:image\/(?:png|jpeg|webp|gif|avif);base64,/i.exec(url);
         if (prefix) {
@@ -175,10 +197,22 @@ function imageOutput(body) {
         }
       }
     }
-    if (typeof entry?.b64_json === "string" && entry.b64_json.trim() && !output.b64_json) output.b64_json = entry.b64_json;
-    if ((output.url || output.b64_json) && typeof entry?.revised_prompt === "string" && !output.revised_prompt) output.revised_prompt = entry.revised_prompt;
+    if (!output.b64_json && typeof entry?.b64_json === "string" && entry.b64_json.trim()) output.b64_json = entry.b64_json;
+    if (!output.url && !output.b64_json) continue;
+    if (typeof entry.revised_prompt === "string") output.revised_prompt = entry.revised_prompt;
+    if (!output.url || !output.b64_json) {
+      const counterpart = (output.url ? base64Only : urlOnly).shift();
+      if (counterpart) {
+        if (output.url) counterpart.url = output.url;
+        else counterpart.b64_json = output.b64_json;
+        if (!counterpart.revised_prompt && output.revised_prompt) counterpart.revised_prompt = output.revised_prompt;
+        continue;
+      }
+      (output.url ? urlOnly : base64Only).push(output);
+    }
+    outputs.push(output);
   }
-  return output.url || output.b64_json ? [output] : [];
+  return outputs;
 }
 
 export const protocols = {
@@ -213,8 +247,7 @@ export function buildSubmitRequest(ctx) {
 export function extractUsage(ctx) {
   const model = selectedModel(ctx);
   if (images.includes(model)) {
-    imageOrder(ctx, model);
-    return { image_count: 1 };
+    return { image_count: imageOrder(ctx, model).body.n };
   }
   const { body } = videoOrder(ctx, model);
   return videos[model].perVideo ? { requests: 1 } : { seconds: body.duration, resolution: body.resolution };
@@ -255,15 +288,19 @@ export function parseSubmitResponse(ctx, response) {
   return result;
 }
 
+function imageUsage(body) {
+  const count = imageOutput(body).length;
+  return count > 0 && count <= maxImageOutputs ? { image_count: count } : {};
+}
+
 export function extractUsageOnSubmit(ctx, body) {
-  if (images.includes(selectedModel(ctx)) && imageOutput(body).length) return { image_count: 1 };
-  return {};
+  return images.includes(selectedModel(ctx)) ? imageUsage(body) : {};
 }
 
 export function extractUsageOnComplete(ctx, result, body) {
   if (result.status !== "SUCCESS") return {};
   const model = selectedModel(ctx);
-  if (images.includes(model)) return imageOutput(body).length ? { image_count: 1 } : {};
+  if (images.includes(model)) return imageUsage(body);
   if (ctx.taskId !== body?.id || parseTaskResult(ctx, body).status !== "SUCCESS") return {};
   const spec = videos[model];
   if (spec.secondPrices && Number.isSafeInteger(body.duration) && body.duration >= spec.min && body.duration <= spec.max) {
