@@ -35,7 +35,7 @@ func buildDashboardTaskQueryResponse(c *gin.Context, task *model.Task) (*model.T
 	var err error
 	queryPath := ""
 	status := http.StatusOK
-	ossRequired := service.TaskUsesOSSDelivery(task)
+	publicVideoReceipt := service.TaskUsesPublicVideoReceipt(task)
 	// Host /v1/videos retrieval hands native submissions back to their own
 	// matching query route. Preserve that choice in the console as well.
 	nativeVideo := false
@@ -52,7 +52,7 @@ func buildDashboardTaskQueryResponse(c *gin.Context, task *model.Task) (*model.T
 			break
 		}
 		queryPath = "/v1/videos/" + task.TaskID
-		if ossRequired {
+		if publicVideoReceipt {
 			var response service.PublicVideoTask
 			response, err = service.BuildPublicVideoTask(c.Request.Context(), task)
 			if err == nil {
@@ -67,7 +67,7 @@ func buildDashboardTaskQueryResponse(c *gin.Context, task *model.Task) (*model.T
 		body, err = converter.ConvertToOpenAIVideo(task)
 	case "/v1/video/generations":
 		queryPath = "/v1/video/generations/" + task.TaskID
-		if !ossRequired {
+		if !publicVideoReceipt {
 			body, err = common.Marshal(service.PublicUpstreamVideoTask(task, true))
 			break
 		}
@@ -78,7 +78,7 @@ func buildDashboardTaskQueryResponse(c *gin.Context, task *model.Task) (*model.T
 			body, err = common.Marshal(dto.TaskResponse[any]{Code: "success", Data: response})
 		}
 	case "/v1/images/generations", "/v1/images/edits":
-		if ossRequired && model.IsImageTaskAction(task.Action) {
+		if model.IsImageTaskAction(task.Action) && service.TaskArtifactOSSRequired() {
 			queryPath = "/v1/tasks/" + task.TaskID + "/artifacts"
 			var response service.PublicImageTask
 			response, err = service.BuildPublicImageTask(c.Request.Context(), task)

@@ -6,9 +6,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"mime"
 	"net"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -33,6 +35,7 @@ var errTaskMediaRequestRejected = errors.New("task media request rejected")
 
 var taskMediaResponseHeaderTimeout = 60 * time.Second
 var taskMediaDataURLMaxEncodedBytes = 64 << 20
+var taskVideoContentRange = regexp.MustCompile(`^bytes ([0-9]+-[0-9]+|\*)/([0-9]+|\*)$`)
 
 type taskMediaProxyError struct {
 	status  int
@@ -86,6 +89,12 @@ func VideoProxy(c *gin.Context) {
 		return
 	}
 	if !service.TaskUsesOSSDelivery(task) {
+		if task.Platform == constant.TaskPlatformVideoSpecials {
+			if err := proxyPrimaryTaskVideo(c, task); err != nil {
+				writeTaskMediaProxyError(c, err)
+			}
+			return
+		}
 		descriptor := &relaychannel.TaskContentRequest{URL: task.GetResultURL(), Method: c.Request.Method, Credentialless: true}
 		if taskHasPluginExecution(task) {
 			artifacts, projectionErr := projectTaskArtifacts(task)
@@ -171,9 +180,8 @@ func proxyTaskVideoArtifact(c *gin.Context, task *model.Task, artifact relaychan
 }
 
 func proxyTaskMedia(c *gin.Context, task *model.Task, descriptor *relaychannel.TaskContentRequest) error {
-	// This route delivers only archived video. Never pass a provider response
-	// body, redirect, or filename back to its clients on a storage failure.
-	if task.Platform == constant.TaskPlatformVideoSpecials {
+	// Private tasks in OSS mode must finish storage before delivery.
+	if task.Platform == constant.TaskPlatformVideoSpecials && service.TaskUsesOSSDelivery(task) {
 		return service.ErrTaskVideoDelivery
 	}
 	return consumeTaskMedia(c, task, descriptor, nil)
@@ -183,6 +191,7 @@ func proxyTaskMedia(c *gin.Context, task *model.Task, descriptor *relaychannel.T
 // archiving. An archive consumer only receives a complete, non-range response.
 func consumeTaskMedia(c *gin.Context, task *model.Task, descriptor *relaychannel.TaskContentRequest, consume func(io.Reader, *http.Response) error) (mediaErr error) {
 	upstreamStatus := 0
+	privateVideo := consume == nil && task.Platform == constant.TaskPlatformVideoSpecials
 	defer func() {
 		if mediaErr != nil {
 			logger.LogTaskArtifactFailure(c.Request.Context(), task.TaskID, "media_download", upstreamStatus)
@@ -202,6 +211,9 @@ func consumeTaskMedia(c *gin.Context, task *model.Task, descriptor *relaychannel
 		}
 	}
 	if strings.HasPrefix(rawURL, "data:") {
+		if privateVideo && !strings.HasPrefix(rawURL, "data:video/mp4;base64,") {
+			return service.ErrTaskVideoDelivery
+		}
 		if len(rawURL) > taskMediaDataURLMaxEncodedBytes {
 			return &taskMediaProxyError{
 				status: http.StatusBadGateway, code: "artifact_request_rejected",
@@ -324,6 +336,11 @@ func consumeTaskMedia(c *gin.Context, task *model.Task, descriptor *relaychannel
 	clientHeaders := map[string]string{}
 	if len(descriptor.ContentPath) == 0 {
 		clientHeaders = taskArtifactClientHeaders(c.Request.Header)
+		if privateVideo {
+			delete(clientHeaders, "If-None-Match")
+			delete(clientHeaders, "If-Modified-Since")
+			delete(clientHeaders, "If-Range")
+		}
 	}
 	for name, value := range clientHeaders {
 		req.Header.Set(name, value)
@@ -357,6 +374,11 @@ func consumeTaskMedia(c *gin.Context, task *model.Task, descriptor *relaychannel
 	}
 	defer resp.Body.Close()
 	if len(descriptor.ContentPath) > 0 && resp.StatusCode == http.StatusOK {
+		if privateVideo {
+			safeDescriptor := *descriptor
+			safeDescriptor.MimeType = "video/mp4"
+			descriptor = &safeDescriptor
+		}
 		return writeTaskMediaContentPath(c, resp.Body, descriptor, consume)
 	}
 	if consume != nil {
@@ -368,11 +390,18 @@ func consumeTaskMedia(c *gin.Context, task *model.Task, descriptor *relaychannel
 
 	switch resp.StatusCode {
 	case http.StatusOK, http.StatusPartialContent, http.StatusNotModified, http.StatusRequestedRangeNotSatisfiable:
-		copyTaskMediaResponseHeaders(c.Writer.Header(), resp.Header)
+		if privateVideo {
+			if err := setPrivateTaskVideoResponseHeaders(c.Writer.Header(), resp); err != nil {
+				return err
+			}
+		} else {
+			copyTaskMediaResponseHeaders(c.Writer.Header(), resp.Header)
+		}
 		setTaskMediaResponseSecurityHeaders(c.Writer.Header())
 		c.Status(resp.StatusCode)
 		c.Writer.WriteHeaderNow()
-		if c.Request.Method == http.MethodHead || resp.StatusCode == http.StatusNotModified {
+		if c.Request.Method == http.MethodHead || resp.StatusCode == http.StatusNotModified ||
+			privateVideo && resp.StatusCode == http.StatusRequestedRangeNotSatisfiable {
 			return nil
 		}
 		if _, err := io.Copy(c.Writer, resp.Body); err != nil {
@@ -390,7 +419,7 @@ func consumeTaskMedia(c *gin.Context, task *model.Task, descriptor *relaychannel
 			message: "Artifact content is no longer available",
 		}
 	case http.StatusTooManyRequests:
-		if retryAfter := strings.TrimSpace(resp.Header.Get("Retry-After")); retryAfter != "" &&
+		if retryAfter := strings.TrimSpace(resp.Header.Get("Retry-After")); !privateVideo && retryAfter != "" &&
 			len(retryAfter) <= 256 && !strings.ContainsAny(retryAfter, "\r\n") {
 			c.Header("Retry-After", retryAfter)
 		}
@@ -724,6 +753,32 @@ func copyTaskMediaResponseHeaders(destination, source http.Header) {
 			destination.Add(name, value)
 		}
 	}
+}
+
+// Private routes publish only the video and the metadata needed for byte ranges.
+func setPrivateTaskVideoResponseHeaders(header http.Header, resp *http.Response) error {
+	contentRange := resp.Header.Get("Content-Range")
+	validRange := taskVideoContentRange.MatchString(contentRange)
+	if resp.StatusCode == http.StatusPartialContent && !validRange {
+		return service.ErrTaskVideoDelivery
+	}
+	if resp.StatusCode == http.StatusOK || resp.StatusCode == http.StatusPartialContent {
+		mediaType, _, err := mime.ParseMediaType(resp.Header.Get("Content-Type"))
+		if err != nil || !strings.HasPrefix(mediaType, "video/") && mediaType != "application/octet-stream" {
+			return service.ErrTaskVideoDelivery
+		}
+		header.Set("Content-Type", "video/mp4")
+		if resp.ContentLength >= 0 {
+			header.Set("Content-Length", strconv.FormatInt(resp.ContentLength, 10))
+		}
+	}
+	if validRange && (resp.StatusCode == http.StatusPartialContent || resp.StatusCode == http.StatusRequestedRangeNotSatisfiable) {
+		header.Set("Content-Range", contentRange)
+	}
+	if strings.EqualFold(resp.Header.Get("Accept-Ranges"), "bytes") {
+		header.Set("Accept-Ranges", "bytes")
+	}
+	return nil
 }
 
 func setTaskMediaResponseSecurityHeaders(header http.Header) {

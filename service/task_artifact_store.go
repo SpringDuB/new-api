@@ -85,8 +85,11 @@ type TaskVideoDelivery struct {
 	Ref        *StoredArtifactRef
 }
 
-// PublicURL keeps approved Ark TOS links visible while retaining the archived URL.
-func (delivery TaskVideoDelivery) PublicURL() string {
+// PublicURL keeps approved Ark TOS links visible on routes that expose upstream URLs.
+func (delivery TaskVideoDelivery) PublicURL(task *model.Task) string {
+	if task.Platform == constant.TaskPlatformVideoSpecials {
+		return delivery.URL
+	}
 	for _, source := range delivery.SourceURLs {
 		if IsVolcengineArkSourceURL(source) {
 			return source
@@ -137,6 +140,10 @@ func BuildPublicVideoTask(ctx context.Context, task *model.Task) (PublicVideoTas
 	if task.Status != model.TaskStatusSuccess {
 		return response, nil
 	}
+	if task.Platform == constant.TaskPlatformVideoSpecials && !TaskUsesOSSDelivery(task) {
+		// Clients get the video through the authenticated content endpoint.
+		return response, nil
+	}
 	if ResolveTaskVideoDelivery == nil {
 		return response, ErrTaskVideoDelivery
 	}
@@ -145,11 +152,11 @@ func BuildPublicVideoTask(ctx context.Context, task *model.Task) (PublicVideoTas
 	if err != nil || primary == "" {
 		return response, ErrTaskVideoDelivery
 	}
-	response.URL = deliveries[primary].PublicURL()
+	response.URL = deliveries[primary].PublicURL(task)
 	if len(deliveries) > 1 {
 		response.Videos = make(map[string]string, len(deliveries))
 		for key, delivery := range deliveries {
-			response.Videos[key] = delivery.PublicURL()
+			response.Videos[key] = delivery.PublicURL(task)
 		}
 	}
 	return response, nil
@@ -465,10 +472,21 @@ func TaskArtifactOSSRequired() bool {
 	return system_setting.LoadTaskArtifactStoreConfig().Mode == system_setting.TaskArtifactStoreModeOSS
 }
 
-// TaskUsesOSSDelivery also keeps private video routes on stored delivery when
-// the global mode changes. Archived objects can still be read with writes off.
+// TaskUsesOSSDelivery follows the configured mode for new results and preserves
+// reads of private videos that have already been archived.
 func TaskUsesOSSDelivery(task *model.Task) bool {
-	return task.Platform == constant.TaskPlatformVideoSpecials || TaskArtifactOSSRequired()
+	if task.Platform == constant.TaskPlatformVideoSpecials && task.PrivateData.ArtifactArchive != nil &&
+		slices.ContainsFunc(task.PrivateData.ArtifactArchive.Artifacts, func(artifact model.TaskArchivedArtifact) bool {
+			return artifact.Type == "video" && artifact.Backend == "oss"
+		}) {
+		return true
+	}
+	return TaskArtifactOSSRequired()
+}
+
+// TaskUsesPublicVideoReceipt keeps private task metadata behind the gateway in either mode.
+func TaskUsesPublicVideoReceipt(task *model.Task) bool {
+	return task.Platform == constant.TaskPlatformVideoSpecials || TaskUsesOSSDelivery(task)
 }
 
 // GetTaskArtifactStore applies the current administrator storage configuration.

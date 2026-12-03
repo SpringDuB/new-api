@@ -2252,20 +2252,34 @@ func TestSelfTaskMediaURLGuard(t *testing.T) {
 	assert.False(t, isTaskMediaFallbackLoop(remoteURL.String(), "task-2"))
 }
 
-func TestVideoSpecialsOnlyDeliverStoredResults(t *testing.T) {
+func TestVideoSpecialsFollowStorageModeWithoutExposingUpstream(t *testing.T) {
 	require.NoError(t, i18n.Init())
 	task := setupGenericTaskTest(t)
 	allowPrivateTaskMediaTest(t)
 	previousCache := common.MemoryCacheEnabled
 	common.MemoryCacheEnabled = false
 	t.Cleanup(func() { common.MemoryCacheEnabled = previousCache })
+	const videoBytes = "private-video-bytes"
 	var fetches atomic.Int32
+	var upstreamError atomic.Bool
 	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		assert.Equal(t, "/v1/videos/private-id/content", r.URL.Path)
 		assert.Equal(t, "Bearer key", r.Header.Get("Authorization"))
+		if r.URL.Path == "/v1/videos/private-id" {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"id":"private-id","status":"completed"}`)
+			return
+		}
+		assert.Equal(t, "/v1/videos/private-id/content", r.URL.Path)
 		fetches.Add(1)
+		if upstreamError.Load() {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = io.WriteString(w, `{"id":"private-id","actual_cost":0.45}`)
+			return
+		}
 		w.Header().Set("Content-Type", "video/mp4")
-		_, _ = io.WriteString(w, "private-video-bytes")
+		w.Header().Set("Content-Disposition", `inline; filename="private-id.mp4"`)
+		w.Header().Set("ETag", `"private-id"`)
+		http.ServeContent(w, r, "private-id.mp4", time.Time{}, strings.NewReader(videoBytes))
 	}))
 	t.Cleanup(origin.Close)
 	require.NoError(t, model.DB.Model(&model.Channel{}).Where("id = ?", task.ChannelId).Updates(map[string]any{
@@ -2285,9 +2299,11 @@ func TestVideoSpecialsOnlyDeliverStoredResults(t *testing.T) {
 		c, res := imageLogReadContext(path, task.TaskID, task.UserId, common.RoleCommonUser)
 		c.Params = gin.Params{{Key: "task_id", Value: task.TaskID}, {Key: "key", Value: task.TaskID}, {Key: "artifact_key", Value: "video"}}
 		handler(c)
-		wire := res.Body.String() + res.Header().Get("Location")
-		for _, marker := range []string{string(task.Platform), "private-id", "seedance_v2.5_full", "actual_cost", origin.URL, "signature=private", "private-video-bytes"} {
-			require.NotContains(t, wire, marker)
+		var wire strings.Builder
+		wire.Write(res.Body.Bytes())
+		require.NoError(t, res.Header().Write(&wire))
+		for _, marker := range []string{string(task.Platform), "private-id", "seedance_v2.5_full", "actual_cost", origin.URL, "signature=private"} {
+			require.NotContains(t, wire.String(), marker)
 		}
 		return res
 	}
@@ -2312,9 +2328,38 @@ func TestVideoSpecialsOnlyDeliverStoredResults(t *testing.T) {
 		}
 		require.Equal(t, http.StatusOK, request(dashboard, GetDashboardTaskResponse).Code)
 	}
+	for _, res := range []*httptest.ResponseRecorder{request(video+"/content", VideoProxy), request(content, TaskArtifactContent)} {
+		require.Equal(t, http.StatusOK, res.Code)
+		assert.Equal(t, "video/mp4", res.Header().Get("Content-Type"))
+		assert.Equal(t, videoBytes, res.Body.String())
+	}
+	res := request(video+"/content", func(c *gin.Context) {
+		c.Request.Header.Set("Range", "bytes=1-3")
+		VideoProxy(c)
+	})
+	require.Equal(t, http.StatusPartialContent, res.Code)
+	assert.Equal(t, fmt.Sprintf("bytes 1-3/%d", len(videoBytes)), res.Header().Get("Content-Range"))
+	assert.Equal(t, videoBytes[1:4], res.Body.String())
+	res = request(video+"/content", func(c *gin.Context) {
+		c.Request.Method = http.MethodHead
+		VideoProxy(c)
+	})
+	require.Equal(t, http.StatusOK, res.Code)
+	assert.Empty(t, res.Body.String())
+	beforeDenied := fetches.Load()
+	require.Equal(t, http.StatusNotFound, request(video+"/content", func(c *gin.Context) {
+		c.Set("id", task.UserId+1)
+		VideoProxy(c)
+	}).Code)
+	require.Equal(t, beforeDenied, fetches.Load())
+	upstreamError.Store(true)
 	require.Equal(t, http.StatusBadGateway, request(video+"/content", VideoProxy).Code)
-	require.Equal(t, http.StatusBadGateway, request(content, TaskArtifactContent).Code)
-	require.Zero(t, fetches.Load())
+	upstreamError.Store(false)
+
+	var unarchived model.Task
+	require.NoError(t, model.DB.First(&unarchived, task.ID).Error)
+	require.Nil(t, unarchived.PrivateData.ArtifactArchive)
+	beforeArchive := fetches.Load()
 
 	ossURL := configureMediaDeliveryTestOSS(t, "video/mp4")
 	service.ScheduleTaskArtifactArchive(task)
@@ -2329,10 +2374,18 @@ func TestVideoSpecialsOnlyDeliverStoredResults(t *testing.T) {
 		require.Equal(t, http.StatusTemporaryRedirect, res.Code)
 		assert.Contains(t, res.Header().Get("Location"), ossURL)
 	}
-	require.EqualValues(t, 1, fetches.Load(), "reuse the stored object on subsequent requests")
+	require.Equal(t, beforeArchive+1, fetches.Load(), "reuse the stored object on subsequent requests")
 	var archived model.Task
 	require.NoError(t, model.DB.First(&archived, task.ID).Error)
 	require.Equal(t, model.TaskArchiveCompleted, archived.PrivateData.ArtifactArchive.Status)
 	require.Len(t, archived.PrivateData.ArtifactArchive.Artifacts, 1)
 	assert.Equal(t, "oss", archived.PrivateData.ArtifactArchive.Artifacts[0].Backend)
+
+	t.Setenv("TASK_ARTIFACT_STORE_MODE", "upstream")
+	require.False(t, service.GetTaskArtifactStore().Enabled())
+	assert.Contains(t, request(video, query).Body.String(), ossURL)
+	res = request(video+"/content", VideoProxy)
+	require.Equal(t, http.StatusTemporaryRedirect, res.Code)
+	assert.Contains(t, res.Header().Get("Location"), ossURL)
+	assert.Equal(t, beforeArchive+1, fetches.Load())
 }
