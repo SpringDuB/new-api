@@ -3383,7 +3383,7 @@ const SEEDANCE_REQUEST_SERIES = {
 // @begin price-book.js
 // A versioned, data-only override for flat Seedance video offers. The admin editor
 // replaces only this JSON literal. Keep technical capability profiles in the driver.
-const offerBook = /*@offer-book*/{"version":"1.29.1","changes":[]}/*@end-offer-book*/;
+const offerBook = /*@offer-book*/{"version":"1.29.2","changes":[]}/*@end-offer-book*/;
 const offerRows = [];
 const offerOverrides = new Map(offerBook.changes.map(change => [change.wire + "\n" + change.resolution, change]));
 
@@ -5114,7 +5114,7 @@ function videoPoolSubmission(ctx, profile, includeAlternatives) {
     const spec = [profile.vendorModel, selected.resolution, selected.seconds, media].join("/");
     return { ...selected, routeAlternatives, routeCosts, dispatch: dispatchCosts && { spec, costs: dispatchCosts } };
   }
-  throw new Error("No LecAPI route supports this combination of resolution, duration and reference materials");
+  throw new Error("No LecAPI route supports this combination of resolution, duration and reference materials. Available resolutions: " + resolutionParameter.values.join(", "));
 }
 
 // Delayed retries can outlive the factory catalog that froze their candidates.
@@ -5573,7 +5573,8 @@ function decodeRequest(ctx, kind, nativeRoute) {
   if (INTERNAL_VIDEO_MODELS.has(vendorModel) || INTERNAL_VIDEO_MODELS.has(vendorModelName(body.model)))
     throw new Error("Use a public LecAPI video entry instead of a retired route model name");
   if (vendorModel && MODELS[vendorModel].kind !== kind) throw new Error("model does not support this media endpoint");
-  if (!nativeRoute && SEEDANCE_REQUEST_TIERS[vendorModel]) {
+  const seedancePerSecond = SEEDANCE_POOLS[vendorModel] && MODELS[vendorModel].billing.billing_unit === "second";
+  if (seedancePerSecond || (!nativeRoute && SEEDANCE_REQUEST_TIERS[vendorModel])) {
     resolveSubmission({ model, upstreamModel: vendorModel, requestBody: body, files: ctx.body.files, validateRouteOnly: true });
   }
   // Image response_format belongs to the host presenter. The vendor still

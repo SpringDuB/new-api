@@ -173,7 +173,7 @@ func TestYuanxiangSD25PerItemStableRoute(t *testing.T) {
 	}
 }
 
-func TestYuanxiangSharesSeedancePerRequestModelsWithLecAPI(t *testing.T) {
+func TestYuanxiangLegacyRequestIDsRemainSeparateFromLecAPIRetailTiers(t *testing.T) {
 	registry := jsplugin.NewRegistry()
 	for _, key := range []string{"lecapi", "yuanxiang"} {
 		source, err := builtinplugins.Source(key)
@@ -190,9 +190,8 @@ func TestYuanxiangSharesSeedancePerRequestModelsWithLecAPI(t *testing.T) {
 	assert.Empty(t, generation.LookupEndpointCandidates("POST", "/v1/images/generations", "GT Image 2.5-YX"))
 	for _, model := range []string{sd20, sd25} {
 		bindings := generation.LookupEndpointCandidates("POST", modelPath, model)
-		require.Len(t, bindings, 2)
-		assert.Equal(t, "lecapi", bindings[0].Plugin.Meta.Key)
-		assert.Equal(t, "yuanxiang", bindings[1].Plugin.Meta.Key)
+		require.Len(t, bindings, 1)
+		assert.Equal(t, "yuanxiang", bindings[0].Plugin.Meta.Key)
 	}
 	for _, tc := range []struct {
 		public, wire, line, ratio, quality string
@@ -236,25 +235,30 @@ func TestYuanxiangSharesSeedancePerRequestModelsWithLecAPI(t *testing.T) {
 	lecapi, ok := generation.Get("lecapi")
 	require.True(t, ok)
 	for _, tc := range []struct {
-		model  string
-		fields map[string]any
-		accept *jsplugin.LoadedPlugin
-		reject *jsplugin.LoadedPlugin
+		yuanxiangID, lecapiID string
+		fields                map[string]any
+		yuanxiangOK, lecapiOK bool
 	}{
-		{sd25, map[string]any{"resolution": "480p"}, lecapi, yuanxiang},
-		{sd20, map[string]any{"quality": "真人模特", "duration": 10}, yuanxiang, lecapi},
-		{sd20, map[string]any{"videos": []string{"https://media.example/ref.mp4"}, "images": []string{"https://media.example/ref.png"}, "duration": 5}, lecapi, yuanxiang},
-		{sd25, map[string]any{"channel": "arbitrary"}, nil, yuanxiang},
-		{sd20, map[string]any{"options": map[string]any{"quality": "满血9图"}}, nil, yuanxiang},
+		{sd25, "sd25-480p-per-video-4", map[string]any{"resolution": "480p"}, false, true},
+		{sd20, "sd2-720p-per-video-3.5", map[string]any{"quality": "真人模特", "duration": 10}, true, false},
+		{sd20, "sd2-720p-per-video-3.5", map[string]any{"videos": []string{"https://media.example/ref.mp4"}, "images": []string{"https://media.example/ref.png"}, "duration": 5}, false, true},
+		{sd25, "sd25-720p-per-video-3", map[string]any{"channel": "arbitrary"}, false, false},
+		{sd20, "sd2-720p-per-video-3.5", map[string]any{"options": map[string]any{"quality": "满血9图"}}, false, false},
 	} {
-		input := map[string]any{"model": tc.model, "prompt": "boat"}
-		maps.Copy(input, tc.fields)
-		ctx := map[string]any{"model": tc.model, "body": map[string]any{"kind": "json", "value": input}}
-		_, err := tc.reject.Engine.CallPath(t.Context(), "protocols", []string{"openai_video", "decodeRequest"}, ctx)
-		require.Error(t, err)
-		if tc.accept != nil {
-			_, err = tc.accept.Engine.CallPath(t.Context(), "protocols", []string{"openai_video", "decodeRequest"}, ctx)
-			require.NoError(t, err)
+		for _, c := range []struct {
+			id     string
+			plugin *jsplugin.LoadedPlugin
+			ok     bool
+		}{{tc.yuanxiangID, yuanxiang, tc.yuanxiangOK}, {tc.lecapiID, lecapi, tc.lecapiOK}} {
+			input := map[string]any{"model": c.id, "prompt": "boat"}
+			maps.Copy(input, tc.fields)
+			ctx := map[string]any{"model": c.id, "body": map[string]any{"kind": "json", "value": input}}
+			_, err := c.plugin.Engine.CallPath(t.Context(), "protocols", []string{"openai_video", "decodeRequest"}, ctx)
+			if c.ok {
+				require.NoError(t, err, c.id)
+			} else {
+				require.Error(t, err, c.id)
+			}
 		}
 	}
 }
