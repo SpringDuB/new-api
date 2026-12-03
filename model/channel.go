@@ -305,6 +305,18 @@ func (channel *Channel) GetModels() []string {
 	return strings.Split(strings.Trim(channel.Models, ","), ",")
 }
 
+const ChannelModelFamilySeedance = "seedance"
+
+func (channel *Channel) SupportsSeedance() bool {
+	for name := range strings.SplitSeq(channel.Models, ",") {
+		name = strings.ToLower(strings.TrimSpace(name))
+		if strings.Contains(name, "seedance") || strings.HasPrefix(name, "sd25-") {
+			return true
+		}
+	}
+	return false
+}
+
 func (channel *Channel) GetGroups() []string {
 	if channel.Group == "" {
 		return []string{}
@@ -398,33 +410,27 @@ func GetChannelsByTag(tag string, idSort bool, selectAll bool, sortOptions ...Ch
 	return channels, err
 }
 
-func SearchChannels(keyword string, group string, model string, idSort bool, sortOptions ...ChannelSortOptions) ([]*Channel, error) {
-	var channels []*Channel
-	modelsCol := "`models`"
-
-	// 如果是 PostgreSQL，使用双引号
-	if common.UsingMainDatabase(common.DatabaseTypePostgreSQL) {
-		modelsCol = `"models"`
-	}
-
+func channelSearchQuery(keyword, group, modelKeyword, modelFamily string) *gorm.DB {
 	baseURLCol := "`base_url`"
-	// 如果是 PostgreSQL，使用双引号
+	modelsCol := "`models`"
 	if common.UsingMainDatabase(common.DatabaseTypePostgreSQL) {
 		baseURLCol = `"base_url"`
+		modelsCol = `"models"`
 	}
-
-	order := resolveChannelSortOptions(idSort, sortOptions)
-
-	// 构造基础查询
-	baseQuery := DB.Model(&Channel{}).Omit("key")
-
-	// 构造WHERE子句
 	whereClause := "(id = ? OR name LIKE ? OR " + commonKeyCol + " = ? OR " + baseURLCol + " LIKE ?) AND " + modelsCol + " LIKE ?"
-	args := []any{common.String2Int(keyword), "%" + keyword + "%", keyword, "%" + keyword + "%", "%" + model + "%"}
-	baseQuery = ApplyChannelGroupFilter(baseQuery.Where(whereClause, args...), group)
+	query := DB.Model(&Channel{}).Omit("key").Where(whereClause,
+		common.String2Int(keyword), "%"+keyword+"%", keyword, "%"+keyword+"%", "%"+modelKeyword+"%")
+	if modelFamily == ChannelModelFamilySeedance {
+		// Select candidates before checking the comma-separated model IDs.
+		query = query.Where("(LOWER(models) LIKE ? OR LOWER(models) LIKE ?)", "%seedance%", "%sd25-%")
+	}
+	return ApplyChannelGroupFilter(query, group)
+}
 
-	// 执行查询
-	err := order.Apply(baseQuery).Find(&channels).Error
+func SearchChannels(keyword, group, modelKeyword, modelFamily string, idSort bool, sortOptions ...ChannelSortOptions) ([]*Channel, error) {
+	var channels []*Channel
+	order := resolveChannelSortOptions(idSort, sortOptions)
+	err := order.Apply(channelSearchQuery(keyword, group, modelKeyword, modelFamily)).Find(&channels).Error
 	if err != nil {
 		return nil, err
 	}
@@ -949,35 +955,13 @@ func GetPaginatedChannelTags(query *gorm.DB, offset int, limit int) ([]*string, 
 	return tags, err
 }
 
-func SearchTags(keyword string, group string, model string, idSort bool) ([]*string, error) {
+func SearchTags(keyword, group, modelKeyword, modelFamily string, idSort bool) ([]*string, error) {
 	var tags []*string
-	modelsCol := "`models`"
-
-	// 如果是 PostgreSQL，使用双引号
-	if common.UsingMainDatabase(common.DatabaseTypePostgreSQL) {
-		modelsCol = `"models"`
-	}
-
-	baseURLCol := "`base_url`"
-	// 如果是 PostgreSQL，使用双引号
-	if common.UsingMainDatabase(common.DatabaseTypePostgreSQL) {
-		baseURLCol = `"base_url"`
-	}
-
 	order := "priority desc"
 	if idSort {
 		order = "id desc"
 	}
-
-	// 构造基础查询
-	baseQuery := DB.Model(&Channel{}).Omit("key")
-
-	// 构造WHERE子句
-	whereClause := "(id = ? OR name LIKE ? OR " + commonKeyCol + " = ? OR " + baseURLCol + " LIKE ?) AND " + modelsCol + " LIKE ?"
-	args := []any{common.String2Int(keyword), "%" + keyword + "%", keyword, "%" + keyword + "%", "%" + model + "%"}
-	baseQuery = ApplyChannelGroupFilter(baseQuery.Where(whereClause, args...), group)
-
-	subQuery := baseQuery.
+	subQuery := channelSearchQuery(keyword, group, modelKeyword, modelFamily).
 		Select("tag").
 		Where("tag != ''").
 		Order(order)

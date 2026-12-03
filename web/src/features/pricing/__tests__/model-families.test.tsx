@@ -120,6 +120,7 @@ describe('model series', () => {
     ['Seedance2.5-fast', 'Seedance 2.5'],
     ['sd25-720p-per-video-3.5', 'Seedance 2.5'],
     ['sd25-720p-per-video-4', 'Seedance 2.5'],
+    ['sd25-all-resolutions-per-second', 'Seedance 2.5'],
     ['sd250-720p-per-video-4', undefined],
     ['prefix-seedance_2_0-720p', 'Seedance 2.0'],
     ['seedance-2-50', 'Seedance 2.50'],

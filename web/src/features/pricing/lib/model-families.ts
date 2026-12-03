@@ -31,8 +31,9 @@ const familyPriority = new Map(
 
 const versionedFamilyPattern =
   /(?:^|[^a-z0-9])(seedance|seedream)[-_. ]?v?(\d+)(?:[-_. ](\d+))?(?=$|[^a-z0-9])/
+const seedance25AliasPattern = /^sd25-/
 const familyPatterns: readonly [RegExp, string][] = [
-  [/^sd25-\d+p-per-video-\d+(?:\.\d+)?$/, 'Seedance 2.5'],
+  [seedance25AliasPattern, 'Seedance 2.5'],
   [/^(?:mf-magi-2|mg-magi-2|magi-2-per-second|vm-magi2|fh-magi2)$/, 'Magi-2'],
   [/(?:^|[^a-z0-9])(?:minimax|h3(?:video)?)(?=$|[^a-z0-9])/, 'MiniMax'],
   [/(?:^|[^a-z0-9])wan(?:x?\d+)?(?=$|[^a-z0-9])/, 'Wan'],
@@ -52,6 +53,13 @@ const familyPatterns: readonly [RegExp, string][] = [
   [/(?:^|[^a-z0-9])video[-_ ]upscale(?=$|[^a-z0-9])/, 'Video Upscale'],
   [/(?:^|[^a-z0-9])face[-_ ]processing(?=$|[^a-z0-9])/, 'Face Processing'],
 ]
+
+export function isSeedanceModelName(name: string): boolean {
+  const normalized = name.trim().toLowerCase()
+  return (
+    normalized.includes('seedance') || seedance25AliasPattern.test(normalized)
+  )
+}
 
 export function inferModelFamily(name: string): string | undefined {
   const normalized = name.toLowerCase()

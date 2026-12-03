@@ -364,6 +364,7 @@ func SearchChannels(c *gin.Context) {
 	keyword := c.Query("keyword")
 	group := c.Query("group")
 	modelKeyword := c.Query("model")
+	modelFamily := c.Query("model_family")
 	statusParam := c.Query("status")
 	statusFilter := parseStatusFilter(statusParam)
 	idSort, _ := strconv.ParseBool(c.Query("id_sort"))
@@ -371,7 +372,7 @@ func SearchChannels(c *gin.Context) {
 	enableTagMode, _ := strconv.ParseBool(c.Query("tag_mode"))
 	channelData := make([]*model.Channel, 0)
 	if enableTagMode {
-		tags, err := model.SearchTags(keyword, group, modelKeyword, idSort)
+		tags, err := model.SearchTags(keyword, group, modelKeyword, modelFamily, idSort)
 		if err != nil {
 			common.ApiError(c, err)
 			return
@@ -390,12 +391,18 @@ func SearchChannels(c *gin.Context) {
 			}
 		}
 	} else {
-		channels, err := model.SearchChannels(keyword, group, modelKeyword, idSort, sortOptions)
+		channels, err := model.SearchChannels(keyword, group, modelKeyword, modelFamily, idSort, sortOptions)
 		if err != nil {
 			common.ApiError(c, err)
 			return
 		}
 		channelData = channels
+	}
+
+	if modelFamily == model.ChannelModelFamilySeedance {
+		channelData = slices.DeleteFunc(channelData, func(channel *model.Channel) bool {
+			return !channel.SupportsSeedance()
+		})
 	}
 
 	if statusFilter == common.ChannelStatusEnabled || statusFilter == 0 {

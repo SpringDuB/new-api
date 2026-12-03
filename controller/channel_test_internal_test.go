@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"sync/atomic"
 	"testing"
 
@@ -48,6 +49,51 @@ func TestGetChannelDefaultBaseURLsUsesBuiltInDefaults(t *testing.T) {
 	assert.NotContains(t, response.Data, constant.ChannelTypeAzure)
 	assert.NotContains(t, response.Data, constant.ChannelTypeNewAPI)
 	assert.NotContains(t, response.Data, constant.ChannelTypeTaskPlugin)
+}
+
+func TestSearchChannelsIncludesSeedanceAliases(t *testing.T) {
+	for _, dialect := range []struct{ kind, env string }{{"sqlite", ""}, {"mysql", "TEST_MYSQL_DSN"}, {"postgres", "TEST_POSTGRES_DSN"}} {
+		t.Run(dialect.kind, func(t *testing.T) {
+			dsn := os.Getenv(dialect.env)
+			if dialect.env != "" && dsn == "" {
+				t.Skipf("%s not configured", dialect.env)
+			}
+			db := modelManagementDB(t, dialect.kind, dsn)
+			tag := "video"
+			require.NoError(t, db.Create(&[]model.Channel{
+				{Id: 101, Name: "Mixed", Models: "seedance-2-5-full,sd25-720p-per-video-4.5", Group: "default", Tag: &tag},
+				{Id: 102, Name: "Aliases only", Models: "gpt-test, SD25-720p-per-video-3,sd25-all-resolutions-per-second", Group: "default", Tag: &tag},
+				{Id: 103, Name: "Unrelated", Models: "xsd25-720p-per-video-3,sd250-720p-per-video-3", Group: "default", Tag: &tag},
+			}).Error)
+			for _, tc := range []struct {
+				query string
+				ids   []int
+				total int
+			}{
+				{"model_family=seedance&page_size=1", []int{102}, 2},
+				{"model_family=seedance&page_size=1&p=2", []int{101}, 2},
+				{"model_family=seedance&tag_mode=true", []int{102, 101}, 2},
+				{"model=seedance", []int{101}, 1},
+			} {
+				var result struct {
+					Success bool
+					Data    struct {
+						Items []struct{ ID int }
+						Total int
+					}
+				}
+				response := modelManagementRequest(t, SearchChannels, http.MethodGet, "/api/channel/search?"+tc.query, nil, &result)
+				require.Equal(t, http.StatusOK, response.Code)
+				require.True(t, result.Success, response.Body.String())
+				assert.Equal(t, tc.total, result.Data.Total, tc.query)
+				ids := make([]int, 0, len(result.Data.Items))
+				for _, item := range result.Data.Items {
+					ids = append(ids, item.ID)
+				}
+				assert.Equal(t, tc.ids, ids, tc.query)
+			}
+		})
+	}
 }
 
 func TestValidateChannelProxy(t *testing.T) {

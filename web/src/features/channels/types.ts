@@ -296,6 +296,7 @@ export interface SearchChannelsParams {
   keyword?: string
   group?: string
   model?: string
+  model_family?: 'seedance'
   status?: string
   type?: number
   id_sort?: boolean

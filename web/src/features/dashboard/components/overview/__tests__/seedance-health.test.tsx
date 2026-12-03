@@ -74,6 +74,13 @@ beforeEach(() => {
                 avg_latency_ms: 1000,
                 avg_tps: 3,
               },
+              {
+                model_name: 'sd25-720p-per-video-3',
+                request_count: 1,
+                success_rate: 100,
+                avg_latency_ms: 598000,
+                avg_tps: 0,
+              },
             ],
           },
         },
@@ -90,8 +97,9 @@ beforeEach(() => {
                 id: 1,
                 name: 'Studio route',
                 status: 1,
-                models: 'seedance-2-mini',
-                test_model: 'seedance-2-mini',
+                models:
+                  'gpt-test, SD25-720p-per-video-3,sd25-all-resolutions-per-second',
+                test_model: 'sd25-720p-per-video-3',
                 response_time: 1200,
                 test_time: windowEnd,
               },
@@ -167,13 +175,27 @@ describe('Seedance health', () => {
     ).toEqual(['seedance-z', 'seedance-b', 'seedance-a', 'seedance-unused'])
   })
   it('shows only accessible Seedance models and separates a single observed request from unused models', async () => {
-    await renderHealth()
+    await renderHealth([
+      'seedance-2-mini',
+      'seedance-2-pro',
+      'gpt-test',
+      'sd25-720p-per-video-3',
+      'sd25-all-resolutions-per-second',
+      'sd250-720p-per-video-3',
+    ])
     const observed = await screen.findByRole('region', {
       name: 'seedance-2-mini',
     })
     expect(within(observed).getByText('100.00%')).toBeVisible()
     expect(within(observed).getByText('276.00s')).toBeVisible()
     expect(within(observed).getByText('1')).toBeVisible()
+    const alias = screen.getByRole('region', { name: 'sd25-720p-per-video-3' })
+    expect(within(alias).getByText('100.00%')).toBeVisible()
+    expect(within(alias).getByText('1')).toBeVisible()
+    expect(
+      screen.getByRole('region', { name: 'sd25-all-resolutions-per-second' })
+    ).toBeVisible()
+    expect(screen.queryByText('sd250-720p-per-video-3')).not.toBeInTheDocument()
     const unused = screen.getByRole('region', { name: 'seedance-2-pro' })
     expect(within(unused).getByText('No recent requests')).toBeVisible()
     expect(within(unused).queryByText('100.00%')).not.toBeInTheDocument()
@@ -241,6 +263,7 @@ describe('Seedance health', () => {
       .click(screen.getByRole('tab', { name: 'Channel status' }))
     const active = await screen.findByRole('region', { name: 'Studio route' })
     expect(within(active).getByText('Enabled')).toBeVisible()
+    expect(within(active).getByText(/2 models/)).toBeVisible()
     expect(within(active).getByText('1.20s')).toBeVisible()
     const paused = screen.getByRole('region', { name: 'Paused route' })
     expect(within(paused).getByText('Auto Disabled')).toBeVisible()
@@ -313,7 +336,7 @@ describe('Seedance health', () => {
     expect(screen.getByText('Page 2 of 2')).toBeVisible()
     expect(screen.getByRole('button', { name: 'Next page' })).toBeDisabled()
     expect(api.get).toHaveBeenLastCalledWith('/api/channel/search', {
-      params: { model: 'seedance', p: 2, page_size: 6 },
+      params: { model_family: 'seedance', p: 2, page_size: 6 },
     })
   })
 

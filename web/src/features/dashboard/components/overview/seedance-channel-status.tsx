@@ -13,6 +13,7 @@ import {
   CHANNEL_STATUS_LABELS,
 } from '@/features/channels/constants'
 import { formatLatency } from '@/features/performance-metrics/lib/format'
+import { isSeedanceModelName } from '@/features/pricing/lib/model-families'
 import { toIntlLocale } from '@/i18n/languages'
 import { ROLE } from '@/lib/roles'
 import { requireServerSuccess } from '@/lib/server-error-message'
@@ -58,7 +59,7 @@ export function SeedanceChannelStatus({
     queryFn: async () =>
       requireServerSuccess(
         await searchChannels({
-          model: 'seedance',
+          model_family: 'seedance',
           p: page,
           page_size: SEEDANCE_PAGE_SIZE,
         })
@@ -134,7 +135,8 @@ export function SeedanceChannelStatus({
       >
         {channels.map((channel) => {
           const hasSeedanceTest =
-            channel.test_time > 0 && /seedance/i.test(channel.test_model ?? '')
+            channel.test_time > 0 &&
+            isSeedanceModelName(channel.test_model ?? '')
           const statusKey =
             CHANNEL_STATUS_LABELS[
               channel.status as keyof typeof CHANNEL_STATUS_LABELS
@@ -149,11 +151,7 @@ export function SeedanceChannelStatus({
                 <h3>{channel.name}</h3>
                 <p>
                   #{channel.id} ·{' '}
-                  {
-                    channel.models
-                      .split(',')
-                      .filter((model) => /seedance/i.test(model)).length
-                  }{' '}
+                  {channel.models.split(',').filter(isSeedanceModelName).length}{' '}
                   {t('models')}
                 </p>
               </div>

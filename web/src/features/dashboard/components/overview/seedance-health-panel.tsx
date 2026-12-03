@@ -34,6 +34,7 @@ import {
   getSuccessRateDotClass,
 } from '@/features/performance-metrics/lib/format'
 import type { PerfModelSummary } from '@/features/performance-metrics/types'
+import { isSeedanceModelName } from '@/features/pricing/lib/model-families'
 import { toIntlLocale } from '@/i18n/languages'
 import { formatNumber } from '@/lib/format'
 import { getLobeIcon } from '@/lib/lobe-icon'
@@ -167,10 +168,7 @@ export function SeedanceHealthPanel(props: SeedanceHealthPanelProps) {
   const [channelPage, setChannelPage] = useState(1)
   const activeTab = isAdmin ? selectedTab : 'models'
   const modelNames = useMemo(
-    () =>
-      [
-        ...new Set(props.models.filter((name) => /seedance/i.test(name))),
-      ].sort(),
+    () => [...new Set(props.models.filter(isSeedanceModelName))].sort(),
     [props.models]
   )
   const metricsQuery = useQuery({
