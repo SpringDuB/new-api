@@ -85,9 +85,6 @@ func taskOfferChannelChange(ch Channel, before, after []TaskPriceOffer, edited T
 			}
 		}
 	}
-	if (len(change.Add) > 0 || len(change.Remove) > 0) && (ch.Type != constant.ChannelTypeTaskPlugin || len(ch.GetSetting().TaskPluginBindings()) != 1) {
-		return change, fmt.Errorf("channel %d has shared plugin bindings; review its model membership before publishing", ch.Id)
-	}
 	return change, nil
 }
 
@@ -105,7 +102,11 @@ func taskOfferChannels(db *gorm.DB, key string, before, after, edited []TaskPric
 	changes := []OfferChannelChange{}
 	bound := make(map[int]Channel)
 	for _, ch := range channels {
-		if !ch.GetSetting().BindsTaskPlugin(key) {
+		settings, err := ch.parseSetting()
+		if err != nil {
+			return nil, nil, common.NewMessage("Invalid channel settings format: {{error}}", map[string]any{"error": fmt.Sprintf("#%d", ch.Id)})
+		}
+		if !settings.BindsTaskPlugin(key) {
 			continue
 		}
 		change := OfferChannelChange{ID: ch.Id, Name: ch.Name}
@@ -127,6 +128,9 @@ func taskOfferChannels(db *gorm.DB, key string, before, after, edited []TaskPric
 		}
 		if len(change.Add)+len(change.Remove) == 0 {
 			continue
+		}
+		if ch.Type != constant.ChannelTypeTaskPlugin || len(settings.TaskPluginBindings()) != 1 {
+			return nil, nil, fmt.Errorf("channel %d has shared plugin bindings; review its model membership before publishing", ch.Id)
 		}
 		changes = append(changes, change)
 		bound[ch.Id] = ch

@@ -315,11 +315,14 @@ func TestCanvasPublishedMediaPools(t *testing.T) {
 			for _, spec := range []struct{ plugin, id, target, group string }{
 				{"zenveo", three, "活动2seadanco2.5-720", "default"}, {"miliapi", three, "ak-seedance2.5", "default"},
 				{"ling-light", special, "seedance2.5-LL-EC", "default"}, {"g7zy", special, "seedance_v2.5_full", "private"},
+				{"lecapi", special, "", "default"},
 			} {
-				mapping, err := common.Marshal(map[string]string{spec.id: spec.target})
-				require.NoError(t, err)
-				mapped := string(mapping)
-				ch := &model.Channel{Name: "not-public-" + spec.plugin, Group: spec.group, Key: "fixture", Type: constant.ChannelTypeTaskPlugin, Status: common.ChannelStatusEnabled, Models: spec.id, ModelMapping: &mapped}
+				ch := &model.Channel{Name: "not-public-" + spec.plugin, Group: spec.group, Key: "fixture", Type: constant.ChannelTypeTaskPlugin, Status: common.ChannelStatusEnabled, Models: spec.id}
+				if spec.target != "" {
+					mapping, err := common.Marshal(map[string]string{spec.id: spec.target})
+					require.NoError(t, err)
+					ch.ModelMapping = common.GetPointer(string(mapping))
+				}
 				ch.SetSetting(dto.ChannelSettings{TaskPluginKey: spec.plugin})
 				require.NoError(t, ch.Insert())
 				if spec.plugin == "miliapi" {
@@ -338,6 +341,7 @@ func TestCanvasPublishedMediaPools(t *testing.T) {
 				assert.Equal(t, "720p", entry.Parameters["resolution"].Default)
 				assert.Equal(t, []string{"16:9", "9:16", "1:1", "4:3", "3:4", "21:9"}, entry.Parameters["aspect_ratio"].Values)
 				assert.Equal(t, canvasMediaParameter{Min: 5, Max: 30, Default: "5"}, entry.Parameters["duration"])
+				assert.Equal(t, 30, entry.Parameters["reference_media"].Max)
 				assert.Equal(t, 30, entry.Parameters["images"].Max)
 				assert.Equal(t, 10, entry.Parameters["videos"].Max)
 				assert.Equal(t, 10, entry.Parameters["audios"].Max)
@@ -346,7 +350,6 @@ func TestCanvasPublishedMediaPools(t *testing.T) {
 				assert.Equal(t, []canvasPriceAmount{{Unit: "request", Amount: map[string]float64{three: 3, special: 4.5}[id]}}, entry.Price.Estimate)
 			}
 			assert.Equal(t, 2, pools[0].Parameters["reference_clips"].MinClipSeconds)
-			assert.Equal(t, 30, pools[0].Parameters["reference_media"].Max)
 			assert.Equal(t, 10, pools[1].Parameters["reference_clips"].Max)
 			require.NoError(t, db.Model(mili).Update("status", common.ChannelStatusManuallyDisabled).Error)
 			pools = catalog()

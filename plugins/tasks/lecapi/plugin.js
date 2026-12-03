@@ -3383,7 +3383,7 @@ const SEEDANCE_REQUEST_SERIES = {
 // @begin price-book.js
 // A versioned, data-only override for flat Seedance video offers. The admin editor
 // replaces only this JSON literal. Keep technical capability profiles in the driver.
-const offerBook = /*@offer-book*/{"version":"1.29.0","changes":[]}/*@end-offer-book*/;
+const offerBook = /*@offer-book*/{"version":"1.29.1","changes":[]}/*@end-offer-book*/;
 const offerRows = [];
 const offerOverrides = new Map(offerBook.changes.map(change => [change.wire + "\n" + change.resolution, change]));
 
@@ -3776,8 +3776,8 @@ for (const [id, tier] of Object.entries(SEEDANCE_REQUEST_TIERS)) {
     ...(max - min + 1 === durations.length ? {} : { values: durations }) };
   if (standard720p) ratios.delete("auto");
   profile.parameters.aspect_ratio = { type: "enum", default: ratios.has("16:9") ? "16:9" : Array.from(ratios)[0], values: Array.from(ratios) };
-  delete profile.max_reference_total; // Each route retains its own material limits.
-  if (standard720p) profile.max_reference_total = 30;
+  if (standard720p || sharedFourHalf) profile.max_reference_total = 30;
+  else delete profile.max_reference_total; // Other tiers use each route's own material limits.
   if (sharedFourHalf) profile.maxAudioVideo = 10;
   MODELS[id] = profile;
 }

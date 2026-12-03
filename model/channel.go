@@ -994,12 +994,9 @@ func SearchTags(keyword string, group string, model string, idSort bool) ([]*str
 }
 
 func (channel *Channel) ValidateSettings() error {
-	channelParams := &dto.ChannelSettings{}
-	if channel.Setting != nil && *channel.Setting != "" {
-		err := common.Unmarshal([]byte(*channel.Setting), channelParams)
-		if err != nil {
-			return err
-		}
+	channelParams, err := channel.parseSetting()
+	if err != nil {
+		return err
 	}
 	if _, err := common.ParseProxyURLStrict(channelParams.Proxy); err != nil {
 		return fmt.Errorf("invalid channel proxy: %w", err)
@@ -1038,15 +1035,20 @@ func (channel *Channel) ValidateSettings() error {
 	return nil
 }
 
-func (channel *Channel) GetSetting() dto.ChannelSettings {
-	setting := dto.ChannelSettings{}
+func (channel *Channel) parseSetting() (dto.ChannelSettings, error) {
+	var setting dto.ChannelSettings
 	if channel.Setting != nil && *channel.Setting != "" {
-		err := common.Unmarshal([]byte(*channel.Setting), &setting)
-		if err != nil {
-			common.SysLog(common.LogText("failed to unmarshal setting: channel_id=%d, error=%v", channel.Id, err))
-			channel.Setting = nil // 清空设置以避免后续错误
-			_ = channel.Save()    // 保存修改
+		if err := common.UnmarshalJsonStr(*channel.Setting, &setting); err != nil {
+			return dto.ChannelSettings{}, err
 		}
+	}
+	return setting, nil
+}
+
+func (channel *Channel) GetSetting() dto.ChannelSettings {
+	setting, err := channel.parseSetting()
+	if err != nil {
+		common.SysLog(common.LogText("failed to unmarshal setting: channel_id=%d, error=%v", channel.Id, err))
 	}
 	return setting
 }

@@ -2,6 +2,7 @@ package plugins_test
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -246,7 +247,6 @@ func TestMediaVideoPoolInputLimits(t *testing.T) {
 		{"sd25-720p-per-video-4.5", []string{"g7zy", "lecapi", "ling-light"}, map[string]any{"seconds": 4}},
 		{"sd25-720p-per-video-4.5", []string{"g7zy", "lecapi", "ling-light"}, map[string]any{"size": "1920x1080"}},
 		{"sd25-720p-per-video-4.5", []string{"g7zy", "lecapi", "ling-light"}, map[string]any{"ratio": "auto"}},
-		{"sd25-720p-per-video-4.5", []string{"g7zy", "lecapi", "ling-light"}, map[string]any{"videos": slices.Repeat([]string{"https://cdn.example/v.mp4"}, 6), "audios": slices.Repeat([]string{"https://cdn.example/a.wav"}, 5)}},
 	} {
 		tc.fields["prompt"] = "waves"
 		for _, key := range tc.keys {
@@ -255,6 +255,53 @@ func TestMediaVideoPoolInputLimits(t *testing.T) {
 			_, err := p.Engine.CallPath(t.Context(), "protocols", []string{"openai_video", "decodeRequest"}, map[string]any{"model": tc.pool, "body": map[string]any{"kind": "json", "value": tc.fields}})
 			assert.Error(t, err, "%s %s", tc.pool, key)
 		}
+	}
+	const pool = "sd25-720p-per-video-4.5"
+	references := func(count int, extension string) []string {
+		urls := make([]string, count)
+		for i := range urls {
+			urls[i] = fmt.Sprintf("https://cdn.example/ref-%d.%s", i, extension)
+		}
+		return urls
+	}
+	images, videos, audios := references(30, "png"), references(6, "mp4"), references(5, "wav")
+	for _, key := range []string{"lecapi", "g7zy", "ling-light"} {
+		t.Run(pool+"/"+key, func(t *testing.T) {
+			p, ok := jsplugin.DefaultRegistry.Get(key)
+			require.True(t, ok)
+			defaults, ok := p.Meta.DefaultsForModel(pool)
+			require.True(t, ok)
+			require.Len(t, defaults.VideoSpecs, 1)
+			spec := defaults.VideoSpecs[0]
+			require.NotNil(t, spec.Controls)
+			assert.Equal(t, 10, spec.Controls.MaxAudioVideo)
+			var maxMaterials int
+			for _, combination := range spec.Combinations {
+				maxMaterials = max(maxMaterials, combination.Total)
+			}
+			assert.Equal(t, 30, maxMaterials)
+			for _, tc := range []struct {
+				images, videos, audios int
+				valid                  bool
+			}{
+				{29, 0, 1, true}, {30, 0, 1, false},
+				{20, 5, 5, true}, {19, 6, 5, false},
+			} {
+				body := map[string]any{"prompt": "waves", "images": images[:tc.images], "audios": audios[:tc.audios]}
+				if tc.videos > 0 {
+					body["videos"] = videos[:tc.videos]
+				}
+				_, decodeErr := p.Engine.CallPath(t.Context(), "protocols", []string{"openai_video", "decodeRequest"}, map[string]any{"model": pool, "body": map[string]any{"kind": "json", "value": body}})
+				_, submitErr := p.Engine.Call(t.Context(), "buildSubmitRequest", map[string]any{"model": pool, "requestBody": body, "publicTaskId": "fixture", "baseUrl": "https://channel.example"})
+				if tc.valid {
+					require.NoError(t, decodeErr)
+					require.NoError(t, submitErr)
+				} else {
+					assert.Error(t, decodeErr)
+					assert.Error(t, submitErr)
+				}
+			}
+		})
 	}
 }
 

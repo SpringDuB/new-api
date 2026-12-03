@@ -1724,7 +1724,7 @@ func TestUpstreamOfferPublicationDatabaseMatrix(t *testing.T) {
 			require.Len(t, state.Offers, 2)
 			ch := model.Channel{Name: "Test promotions", Key: "fixture", Type: constant.ChannelTypeTaskPlugin, Models: oldID, Group: "default,vip", Setting: common.GetPointer(`{"task_plugin_key":"zenveo"}`)}
 			require.NoError(t, ch.Insert())
-			other := model.Channel{Name: "Other provider", Key: "fixture", Type: constant.ChannelTypeTaskPlugin, Models: oldID, Setting: common.GetPointer(`{"task_plugin_key":"miliapi"}`)}
+			other := model.Channel{Name: "Other provider", Key: "fixture", BaseURL: common.GetPointer("https://other.example"), UsedQuota: 42, Type: constant.ChannelTypeTaskPlugin, Models: oldID, Setting: common.GetPointer(`{"task_plugin_key":"miliapi"}`)}
 			require.NoError(t, other.Insert())
 			edited := state.Offers[0].TaskOfferEdit
 			edited.CostFen = common.GetPointer(350)
@@ -1735,6 +1735,36 @@ func TestUpstreamOfferPublicationDatabaseMatrix(t *testing.T) {
 			var versions int64
 			require.NoError(t, db.Model(&model.TaskPlugin{}).Count(&versions).Error)
 			assert.Zero(t, versions)
+			// A channel can become unreadable after preview, including one bound to another plugin.
+			batchPreview, release, offers, err := prepareTaskOffers(t.Context(), key, state, []model.TaskOfferEdit{edited})
+			require.NoError(t, err)
+			validSetting := *other.Setting
+			brokenSetting := `{"task_plugin_key":"miliapi","task_extend_plugin_keys":false}`
+			require.NoError(t, db.Model(&other).Update("setting", brokenSetting).Error)
+			before, err := model.GetChannelById(other.Id, true)
+			require.NoError(t, err)
+			badPreview := post(state.Revision, edited, "")
+			require.False(t, badPreview.Success)
+			channelNumber := fmt.Sprintf("#%d", other.Id)
+			assert.Contains(t, badPreview.Message, channelNumber)
+			factory := &model.TaskPlugin{Key: key, APIVersion: 1, Version: state.Version, Source: model.LongText(state.Source), SourceHash: state.Revision, Active: true, Enabled: true}
+			err = model.PublishTaskOffer(release, state.ActiveHash, factory, state.Offers, offers, batchPreview.Offers, batchPreview.Channels)
+			require.ErrorContains(t, err, channelNumber)
+			var projection model.Channel
+			require.NoError(t, db.Select("id", "setting").First(&projection, other.Id).Error)
+			assert.Empty(t, projection.GetSetting().TaskPluginBindings())
+			after, err := model.GetChannelById(other.Id, true)
+			require.NoError(t, err)
+			assert.Equal(t, before, after)
+			bound, err := model.GetChannelById(ch.Id, true)
+			require.NoError(t, err)
+			assert.Equal(t, oldID, bound.Models)
+			var newAbilities int64
+			require.NoError(t, db.Model(&model.Ability{}).Where("model = ?", newID).Count(&newAbilities).Error)
+			assert.Zero(t, newAbilities)
+			require.NoError(t, db.Model(&model.TaskPlugin{}).Count(&versions).Error)
+			assert.Zero(t, versions)
+			require.NoError(t, db.Model(&other).Update("setting", validSetting).Error)
 			// An intervening manual channel edit invalidates the confirmation without changing the plugin.
 			require.NoError(t, db.Model(&ch).Update("model_mapping", `{"`+oldID+`":"`+edited.Wire+`"}`).Error)
 			assert.False(t, post(state.Revision, edited, r.Data.Confirmation).Success)
