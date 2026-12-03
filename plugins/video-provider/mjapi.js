@@ -162,7 +162,19 @@ function imageOutput(body) {
   const entries = Array.isArray(body?.data) ? body.data : [body?.data];
   const output = {};
   for (const entry of entries) {
-    if (typeof entry?.url === "string" && /^https?:\/\/[^\s]+$/i.test(entry.url) && !output.url) output.url = entry.url;
+    const url = entry?.url;
+    if (typeof url === "string") {
+      if (!output.url && /^https?:\/\/[^\s]+$/i.test(url)) {
+        output.url = url;
+      } else if (!output.b64_json) {
+        // MJAPI can put the complete image in url even when response_format is url.
+        const prefix = /^data:image\/(?:png|jpeg|webp|gif|avif);base64,/i.exec(url);
+        if (prefix) {
+          const encoded = url.slice(prefix[0].length);
+          if (encoded.length % 4 === 0 && /^[A-Za-z0-9+/]+={0,2}$/.test(encoded)) output.b64_json = encoded;
+        }
+      }
+    }
     if (typeof entry?.b64_json === "string" && entry.b64_json.trim() && !output.b64_json) output.b64_json = entry.b64_json;
     if ((output.url || output.b64_json) && typeof entry?.revised_prompt === "string" && !output.revised_prompt) output.revised_prompt = entry.revised_prompt;
   }

@@ -315,6 +315,47 @@ func TestMJAPIImageAndVideoOrders(t *testing.T) {
 	}
 }
 
+func TestMJAPIImageDataURL(t *testing.T) {
+	const encoded = "iVBORw0KGgo="
+	const inline = "data:image/png;base64," + encoded
+	const remote = "https://cdn.example/image.png"
+	plugin, ok := jsplugin.DefaultRegistry.Get("mjapi")
+	require.True(t, ok)
+	driver := gin.H{"model": "gpt-image-2.5", "publicTaskId": "task_image"}
+	for _, tc := range []struct {
+		name string
+		data any
+		want map[string]string
+	}{
+		{"inline PNG in URL field", []gin.H{{"url": inline, "revised_prompt": "red square"}}, map[string]string{"b64_json": encoded, "revised_prompt": "red square"}},
+		{"split representations of one image", []gin.H{{"url": remote}, {"url": inline}}, map[string]string{"url": remote, "b64_json": encoded}},
+		{"empty image", gin.H{"url": "data:image/png;base64,"}, nil},
+		{"malformed base64", gin.H{"url": "data:image/png;base64,!!??"}, nil},
+		{"non-image data", gin.H{"url": "data:text/plain;base64," + encoded}, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			body := gin.H{"data": tc.data}
+			var submitted struct {
+				Immediate struct{ Status string }
+				TaskData  gin.H
+			}
+			require.NoError(t, plugin.Engine.CallInto(t.Context(), &submitted, "parseSubmitResponse", driver, gin.H{"body": body}))
+			var usage map[string]int
+			require.NoError(t, plugin.Engine.CallInto(t.Context(), &usage, "extractUsageOnSubmit", driver, body))
+			if tc.want == nil {
+				assert.Equal(t, "FAILURE", submitted.Immediate.Status)
+				assert.Empty(t, usage)
+				return
+			}
+			require.Equal(t, "SUCCESS", submitted.Immediate.Status)
+			assert.Equal(t, map[string]int{"image_count": 1}, usage)
+			var rendered struct{ Data []map[string]string }
+			require.NoError(t, plugin.Engine.CallPathInto(t.Context(), &rendered, "protocols", []string{"openai_image", "render"}, driver, gin.H{"data": submitted.TaskData}))
+			assert.Equal(t, []map[string]string{tc.want}, rendered.Data)
+		})
+	}
+}
+
 func TestMJAPIInlineImageResponseSize(t *testing.T) {
 	p, ok := jsplugin.DefaultRegistry.Get("mjapi")
 	require.True(t, ok)
