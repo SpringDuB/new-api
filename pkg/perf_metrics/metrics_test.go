@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -416,6 +417,26 @@ func TestPerformanceAggregationAndFlush(t *testing.T) {
 				assert.EqualValues(t, 2, rows[0].RequestCount)
 				assert.EqualValues(t, 1, rows[0].SuccessCount)
 				assert.EqualValues(t, 160, rows[0].TotalLatencyMs)
+			})
+			t.Run("a completed video is visible after losing the active bucket", func(t *testing.T) {
+				const name = "sd25-720p-per-video-3"
+				finishedAt := time.Now().Unix()
+				RecordTaskResult(&model.Task{
+					Platform: "g7zy", Status: model.TaskStatusSuccess, Group: "a",
+					SubmitTime: finishedAt - 600, FinishTime: finishedAt,
+					Properties: model.Properties{OriginModelName: name, UpstreamModelName: "seedance_v2.5"},
+				}, nil)
+				// The task poller and the marketplace can run in different processes.
+				hotBuckets.Clear()
+				summary, err := QuerySummaryAll(24, groups, name)
+				require.NoError(t, err)
+				points := summary.RecentSuccessSeries[name]
+				require.Len(t, points, 1)
+				assert.Equal(t, 100.0, points[0].SuccessRate)
+				idx := slices.IndexFunc(summary.Models, func(m ModelSummary) bool { return m.ModelName == name })
+				require.NotEqual(t, -1, idx)
+				assert.EqualValues(t, 1, summary.Models[idx].RequestCount)
+				assert.EqualValues(t, 600_000, summary.Models[idx].AvgLatencyMs)
 			})
 		})
 	}

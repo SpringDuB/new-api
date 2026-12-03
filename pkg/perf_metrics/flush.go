@@ -48,27 +48,33 @@ func flushBucketsBefore(cutoff int64) {
 			return true
 		}
 
-		err := model.UpsertPerfMetric(&model.PerfMetric{
-			ModelName:      k.model,
-			Group:          k.group,
-			BucketTs:       k.bucketTs,
-			RequestCount:   drained.requestCount,
-			SuccessCount:   drained.successCount,
-			TotalLatencyMs: drained.totalLatencyMs,
-			TtftSumMs:      drained.ttftSumMs,
-			TtftCount:      drained.ttftCount,
-			OutputTokens:   drained.outputTokens,
-			GenerationMs:   drained.generationMs,
-		})
-		if err != nil {
+		if !persistBucket(k, drained) {
 			bucket.addCounters(drained)
-			common.SysError(common.LogText("failed to flush perf metric bucket model=%s group=%s bucket=%d: %s", k.model, k.group, k.bucketTs, err.Error()))
 			return true
 		}
 
 		deleteOldEmptyBucket(k, key)
 		return true
 	})
+}
+
+func persistBucket(key bucketKey, value counters) bool {
+	err := model.UpsertPerfMetric(&model.PerfMetric{
+		ModelName:      key.model,
+		Group:          key.group,
+		BucketTs:       key.bucketTs,
+		RequestCount:   value.requestCount,
+		SuccessCount:   value.successCount,
+		TotalLatencyMs: value.totalLatencyMs,
+		TtftSumMs:      value.ttftSumMs,
+		TtftCount:      value.ttftCount,
+		OutputTokens:   value.outputTokens,
+		GenerationMs:   value.generationMs,
+	})
+	if err != nil {
+		common.SysError(common.LogText("failed to persist perf metric bucket model=%s group=%s bucket=%d: %s", key.model, key.group, key.bucketTs, err.Error()))
+	}
+	return err == nil
 }
 
 func deleteOldEmptyBucket(k bucketKey, rawKey any) {

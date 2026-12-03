@@ -111,7 +111,10 @@ type atomicBucket struct {
 func (b *atomicBucket) add(s Sample) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	c := &b.pending
+	b.pending.add(s)
+}
+
+func (c *counters) add(s Sample) {
 	c.requestCount++
 	if s.Success {
 		c.successCount++

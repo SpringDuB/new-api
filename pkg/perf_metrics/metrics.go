@@ -78,7 +78,8 @@ func RecordRelayResult(ctx context.Context, info *relaycommon.RelayInfo, apiErr 
 // RecordTaskResult samples one async task exactly once, at its terminal
 // transition, after the polling status CAS is won. Latency is the end-to-end
 // task duration (second resolution, unlike the ms-resolution relay samples);
-// throughput is only present when the provider reports tokens.
+// throughput is only present when the provider reports tokens. Persist the
+// sample so a restart or a reader on a different node can still see it.
 func RecordTaskResult(task *model.Task, result *relaycommon.TaskInfo) {
 	if task == nil {
 		return
@@ -129,7 +130,7 @@ func RecordTaskResult(task *model.Task, result *relaycommon.TaskInfo) {
 			sample.GenerationMs = (endTs - genStart) * 1000
 		}
 	}
-	Record(sample)
+	recordSample(sample, true)
 }
 
 // RecordTaskSubmissionFailure is called after retries, never for individual attempts.
@@ -177,6 +178,10 @@ func RecordImmediateTaskResult(info *relaycommon.RelayInfo, result *relaycommon.
 }
 
 func Record(sample Sample) {
+	recordSample(sample, false)
+}
+
+func recordSample(sample Sample, persist bool) {
 	setting := perf_metrics_setting.GetSetting()
 	if !setting.Enabled || sample.Model == "" || strings.HasPrefix(strings.ToLower(sample.Model), model.LecAPIRouteMetricPrefix) {
 		return
@@ -192,6 +197,13 @@ func Record(sample Sample) {
 		model:    sample.Model,
 		group:    sample.Group,
 		bucketTs: bucketStart(time.Now().Unix()),
+	}
+	if persist && model.DB != nil {
+		var value counters
+		value.add(sample)
+		if persistBucket(key, value) {
+			return
+		}
 	}
 	actual, _ := hotBuckets.LoadOrStore(key, &atomicBucket{})
 	actual.(*atomicBucket).add(sample)
