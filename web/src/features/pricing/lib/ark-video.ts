@@ -33,6 +33,14 @@ export function arkVideoRequest(example: Record<string, unknown>) {
       for (const url of urls) content.push({ type, [type]: { url }, role })
     }
   }
+  for (const [url, role] of [
+    [example.first_frame ?? example.start_image, 'first_frame'],
+    [example.last_frame ?? example.end_image, 'last_frame'],
+  ] as const) {
+    if (typeof url === 'string' && url) {
+      content.push({ type: 'image_url', image_url: { url }, role })
+    }
+  }
   const duration = example.seconds ?? example.duration
   return {
     model: example.model,

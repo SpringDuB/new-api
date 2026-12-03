@@ -514,10 +514,14 @@ it('links asynchronous image submission to polling and an artifact URL response'
 })
 
 it('uses the native content contract only for Ark-enabled video models', async () => {
+  const user = userEvent.setup()
   const ark = {
     ...videoModel,
     model_name: 'ark-public',
     supported_endpoint_types: ['ark-video', 'openai-video'],
+    video_specs: [],
+    description:
+      'prompt: required; duration: integer, required, default 5; aspect_ratio: default 16:9; first_frame: optional; last_frame: optional',
   }
   await renderReference(
     '/docs?endpoint=ark-video-create&model=ark-public',
@@ -542,4 +546,70 @@ it('uses the native content contract only for Ark-enabled video models', async (
       { name: 'Check an Ark video task' }
     )
   ).toHaveAttribute('href', '/docs?endpoint=ark-video-status')
+  await user.click(screen.getByRole('tab', { name: 'Reference frames' }))
+  await user.click(screen.getByRole('button', { name: 'Copy request' }))
+  const curl = await navigator.clipboard.readText()
+  expect(JSON.parse(curl.split("--data '")[1].slice(0, -1))).toMatchObject({
+    model: 'ark-public',
+    duration: 5,
+    content: [
+      { type: 'text' },
+      { type: 'image_url', role: 'first_frame' },
+      { type: 'image_url', role: 'last_frame' },
+    ],
+  })
+})
+
+it('documents native Ark requests and polling even without a published catalog model', async () => {
+  const user = userEvent.setup()
+  const router = await renderReference('/docs?endpoint=ark-video-create')
+
+  await user.click(screen.getByRole('tab', { name: 'First and last frames' }))
+  await user.click(screen.getByRole('button', { name: 'Copy request' }))
+  const curl = await navigator.clipboard.readText()
+  expect(curl).toContain('/api/v3/contents/generations/tasks')
+  expect(JSON.parse(curl.split("--data '")[1].slice(0, -1))).toMatchObject({
+    content: [
+      { type: 'text' },
+      {
+        type: 'image_url',
+        role: 'first_frame',
+        image_url: { url: expect.any(String) },
+      },
+      {
+        type: 'image_url',
+        role: 'last_frame',
+        image_url: { url: expect.any(String) },
+      },
+    ],
+    return_last_frame: true,
+  })
+  expect(screen.getByText(/callback_url is unsupported/)).toBeVisible()
+
+  await user.click(
+    within(screen.getByRole('region', { name: 'Related endpoints' })).getByRole(
+      'link',
+      { name: 'Check an Ark video task' }
+    )
+  )
+  expect(router.state.location.href).toBe('/docs?endpoint=ark-video-status')
+  await user.click(screen.getByRole('button', { name: 'Copy response' }))
+  expect(JSON.parse(await navigator.clipboard.readText())).toMatchObject({
+    id: 'task_example',
+    status: 'succeeded',
+    content: {
+      video_url: expect.any(String),
+      last_frame_url: expect.any(String),
+    },
+  })
+
+  await user.click(
+    screen.getByRole('tab', { name: 'Completed with OSS delivery' })
+  )
+  await user.click(screen.getByRole('button', { name: 'Copy response' }))
+  expect(JSON.parse(await navigator.clipboard.readText())).toMatchObject({
+    object: 'video',
+    status: 'completed',
+    url: expect.any(String),
+  })
 })

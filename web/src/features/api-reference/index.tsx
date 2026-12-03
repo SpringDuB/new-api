@@ -503,7 +503,7 @@ function EndpointDetail({
             <h2 id='endpoint-response' className='mb-2 text-base font-semibold'>
               {t('Response')}
             </h2>
-            <p className='text-muted-foreground text-sm/6'>
+            <p className='text-muted-foreground text-sm/6 whitespace-pre-line'>
               {endpoint.responseNote}
             </p>
           </section>
@@ -576,12 +576,11 @@ function CatalogEndpointDetail({
     usePricingData(canRead)
   // The async image endpoint replays a JSON generation request. Match the same
   // published POST binding that supplies the example on the model details page.
-  const path =
-    endpoint.catalog === 'image'
-      ? '/v1/images/generations'
-      : endpoint.catalog === 'ark-video'
-        ? ARK_VIDEO_PATH
-        : '/v1/videos'
+  const path = {
+    image: '/v1/images/generations',
+    'ark-video': ARK_VIDEO_PATH,
+    video: '/v1/videos',
+  }[endpoint.catalog ?? 'video']
   const options =
     canRead && !error
       ? models.filter((model) =>
@@ -632,9 +631,13 @@ function CatalogEndpointDetail({
     controls = (
       <section aria-label={t('Select Model')} className='space-y-2'>
         <p className='text-muted-foreground text-sm'>
-          {t(
-            'Select a model to see the same fields and limits as its model card.'
-          )}
+          {endpoint.catalog === 'ark-video'
+            ? t(
+                'Select a model to see its published limits. Each example shows which model it uses in the request body.'
+              )
+            : t(
+                'Select a model to see the same fields and limits as its model card.'
+              )}
         </p>
         <div className='flex flex-wrap items-center gap-3'>
           <ModelSelector

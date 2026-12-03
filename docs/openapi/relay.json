@@ -31,6 +31,9 @@
       "name": "视频生成/Sora兼容格式"
     },
     {
+      "name": "视频生成/火山方舟（Seedance）"
+    },
+    {
       "name": "视频生成/Kling格式"
     },
     {
@@ -547,7 +550,7 @@
       "post": {
         "summary": "创建视频 ",
         "deprecated": false,
-        "description": "OpenAI 兼容的视频生成接口。\n\n参考文档: https://platform.openai.com/docs/api-reference/videos/create\n",
+        "description": "OpenAI 兼容的视频生成接口。\n\n使用 Seedance 的方舟原生 `content`、首尾帧或多模态参考参数时，可调用 `POST /doubao/api/v3/contents/generations/tasks`。\n\n参考文档: https://platform.openai.com/docs/api-reference/videos/create\n",
         "operationId": "createVideo",
         "tags": [
           "视频生成/Sora兼容格式"
@@ -823,6 +826,420 @@
               }
             },
             "headers": {}
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ]
+      }
+    },
+    "/doubao/api/v3/contents/generations/tasks": {
+      "post": {
+        "summary": "创建火山方舟视频生成任务",
+        "description": "通过 `doubao` 任务插件提交异步视频生成任务。请先在网关启用该插件，为渠道配置 Seedance 模型，并确认 API 令牌有权调用该模型。请求发往网关，使用网关 API 令牌。`POST /api/v3/contents/generations/tasks` 也可调用，带 `/doubao` 的路径会定向到该插件。\n\n请求体为方舟格式的 JSON。用 `content` 数组传入提示词和素材，输出参数放在请求顶层。HTTP 200 表示任务已提交，请保存响应中的 `id` 用于轮询。网关不支持 `callback_url`。\n\n| 场景 | `content` 写法 |\n| --- | --- |\n| 文生视频 | 一个 `type: text` 元素，提示词放在 `text` 中 |\n| 首帧图生视频 | 一个 `image_url` 元素，`role` 为 `first_frame` 或省略 |\n| 首尾帧图生视频 | 两个 `image_url` 元素，分别用 `first_frame` 与 `last_frame` |\n| 全模态参考生视频 | 按需组合 `reference_image`、`reference_video`、`reference_audio`，可加文本说明各素材的用途 |\n\n首帧、首尾帧和全模态参考模式互斥。Seedance 2.0 系列使用参考音频时须同时提供图像或视频，Seedance 2.5 系列支持单独提供参考音频。示例中的素材 URL 请替换成火山方舟可以读取的实际地址。\n\n| 模型 | 内置模型的输出分辨率 | 全模态参考上限（图 / 视频 / 音频） |\n| --- | --- | --- |\n| Seedance 2.0 | 480p、720p、1080p、4k | 9 / 3 / 3 |\n| Seedance 2.0 Fast、Mini | 480p、720p | 9 / 3 / 3 |\n| Seedance 2.5 | 480p、720p、1080p、4k | 30 / 10 / 10 |\n| Seedance 2.5 Flash | 480p、720p | 10 / 5 / 5 |\n\n渠道或模型别名可能仅开放部分档位。参考视频支持 MP4 或 MOV，参考音频支持 WAV 或 MP3。参考视频和参考音频分别计算总时长，Seedance 2.0 系列各最多 15 秒，2.5 系列各最多 30 秒。更多素材限制及参数组合见 [方舟创建任务文档](https://docs.volcengine.com/docs/ark/create-video-generation-task-api?lang=zh)。\n\n使用方舟 SDK 时，可将 SDK 的 `base_url` 设为 `https://你的网关域名/doubao/api/v3`，将 `api_key` 设为网关 API 令牌，然后调用 `content_generation.tasks.create()` 和 `content_generation.tasks.get(task_id=...)`。\n\n下面的 cURL 示例使用 `NEW_API_BASE_URL` 和 `NEW_API_KEY` 环境变量，分别为网关地址和网关 API 令牌。\n\n```bash\ncurl \"$NEW_API_BASE_URL/doubao/api/v3/contents/generations/tasks\" \\\n  -H \"Authorization: Bearer $NEW_API_KEY\" \\\n  -H \"Content-Type: application/json\" \\\n  --data-binary @- <<'JSON'\n    {\n      \"model\": \"doubao-seedance-2-0-260128\",\n      \"content\": [{\"type\": \"text\", \"text\": \"一艘纸船沿溪流漂过石桥，镜头缓慢跟拍。\"}],\n      \"resolution\": \"720p\",\n      \"ratio\": \"16:9\",\n      \"duration\": 5\n    }\nJSON\n```",
+        "operationId": "createArkVideoTask",
+        "tags": [
+          "视频生成/火山方舟（Seedance）"
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ArkVideoCreateRequest"
+              },
+              "examples": {
+                "textToVideo": {
+                  "summary": "文生视频",
+                  "value": {
+                    "model": "doubao-seedance-2-0-260128",
+                    "content": [
+                      {
+                        "type": "text",
+                        "text": "一艘纸船沿溪流漂过石桥，镜头缓慢跟拍。"
+                      }
+                    ],
+                    "resolution": "720p",
+                    "ratio": "16:9",
+                    "duration": 5
+                  }
+                },
+                "firstFrame": {
+                  "summary": "首帧图生视频",
+                  "value": {
+                    "model": "doubao-seedance-2-0-260128",
+                    "content": [
+                      {
+                        "type": "text",
+                        "text": "一艘纸船沿溪流漂过石桥，镜头缓慢跟拍。"
+                      },
+                      {
+                        "type": "image_url",
+                        "image_url": {
+                          "url": "https://media.example.com/first.png"
+                        },
+                        "role": "first_frame"
+                      }
+                    ],
+                    "resolution": "720p",
+                    "ratio": "16:9",
+                    "duration": 5
+                  }
+                },
+                "firstAndLastFrames": {
+                  "summary": "首尾帧图生视频并返回生成视频的尾帧",
+                  "value": {
+                    "model": "doubao-seedance-2-0-260128",
+                    "content": [
+                      {
+                        "type": "text",
+                        "text": "一艘纸船沿溪流漂过石桥，镜头缓慢跟拍。"
+                      },
+                      {
+                        "type": "image_url",
+                        "image_url": {
+                          "url": "https://media.example.com/first.png"
+                        },
+                        "role": "first_frame"
+                      },
+                      {
+                        "type": "image_url",
+                        "image_url": {
+                          "url": "https://media.example.com/last.png"
+                        },
+                        "role": "last_frame"
+                      }
+                    ],
+                    "resolution": "720p",
+                    "ratio": "16:9",
+                    "duration": 5,
+                    "return_last_frame": true
+                  }
+                },
+                "multimodalReference": {
+                  "summary": "参考图、视频和音频混合输入",
+                  "value": {
+                    "model": "doubao-seedance-2-0-260128",
+                    "content": [
+                      {
+                        "type": "text",
+                        "text": "沿用参考图里的纸船、参考视频的运镜和参考音频的溪水声，生成一段新的镜头。"
+                      },
+                      {
+                        "type": "image_url",
+                        "image_url": {
+                          "url": "https://media.example.com/boat.png"
+                        },
+                        "role": "reference_image"
+                      },
+                      {
+                        "type": "video_url",
+                        "video_url": {
+                          "url": "https://media.example.com/camera.mp4"
+                        },
+                        "role": "reference_video"
+                      },
+                      {
+                        "type": "audio_url",
+                        "audio_url": {
+                          "url": "https://media.example.com/water.mp3"
+                        },
+                        "role": "reference_audio"
+                      }
+                    ],
+                    "resolution": "720p",
+                    "ratio": "adaptive",
+                    "duration": 5,
+                    "generate_audio": true
+                  }
+                },
+                "editVideo": {
+                  "summary": "Seedance 2.5 编辑已有视频",
+                  "value": {
+                    "model": "doubao-seedance-2-5-260628",
+                    "content": [
+                      {
+                        "type": "text",
+                        "text": "将视频中石桥下的白色纸船改成红色，保留原有的镜头运动。"
+                      },
+                      {
+                        "type": "video_url",
+                        "video_url": {
+                          "url": "https://media.example.com/original.mp4"
+                        },
+                        "role": "reference_video"
+                      }
+                    ],
+                    "omni_reference_task_type": "edit",
+                    "resolution": "720p",
+                    "ratio": "adaptive",
+                    "duration": -1
+                  }
+                },
+                "draft": {
+                  "summary": "生成 Seedance 2.5 样片",
+                  "value": {
+                    "model": "doubao-seedance-2-5-260628",
+                    "content": [
+                      {
+                        "type": "text",
+                        "text": "一艘纸船沿溪流漂过石桥，镜头缓慢跟拍。"
+                      }
+                    ],
+                    "resolution": "480p",
+                    "ratio": "16:9",
+                    "duration": 5,
+                    "draft": true
+                  }
+                },
+                "fromDraft": {
+                  "summary": "用网关返回的样片 ID 生成正式视频",
+                  "value": {
+                    "model": "doubao-seedance-2-5-260628",
+                    "content": [
+                      {
+                        "type": "draft_task",
+                        "draft_task": {
+                          "id": "task_ark_draft_example"
+                        }
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "任务已提交，响应中的 `id` 是网关任务 ID",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArkVideoTaskCreated"
+                },
+                "examples": {
+                  "submitted": {
+                    "summary": "提交成功",
+                    "value": {
+                      "id": "task_ark_example"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "请求体、参数或素材组合无效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArkVideoRequestError"
+                },
+                "examples": {
+                  "missingContent": {
+                    "summary": "缺少生成内容",
+                    "value": {
+                      "error": {
+                        "code": "InvalidParameter",
+                        "message": "content is required"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "缺少网关令牌或令牌无效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArkVideoRequestError"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "无权调用或配额不足",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArkVideoRequestError"
+                }
+              }
+            }
+          },
+          "413": {
+            "description": "请求体超过网关大小限制",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArkVideoRequestError"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "请求体媒体类型不受支持",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArkVideoRequestError"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "触发限流，请退避后再试",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArkVideoRequestError"
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "BearerAuth": []
+          }
+        ]
+      }
+    },
+    "/doubao/api/v3/contents/generations/tasks/{task_id}": {
+      "get": {
+        "summary": "查询火山方舟视频生成任务",
+        "description": "使用创建任务返回的网关 `id` 查询任务，将其填入下方示例的 `TASK_ID`。`GET /api/v3/contents/generations/tasks/{task_id}` 也是可用路径，带 `/doubao` 的路径会定向到该插件。\n\n| 方舟格式 `status` | 客户端处理 |\n| --- | --- |\n| `queued`、`running` | 间隔数秒继续查询，并设置轮询超时 |\n| `succeeded` | 读取 `content.video_url`。如果创建时设置了 `return_last_frame: true`，可读取返回的 `content.last_frame_url` |\n| `failed`、`expired`、`cancelled` | 停止轮询，读取返回的 `error.code` 和 `error.message`（如有） |\n\n在配置 `TASK_ARTIFACT_STORE_MODE=oss` 的网关上，查询返回 `object: \"video\"` 的网关视频对象。此时 `queued` 和 `in_progress` 表示仍在处理，`completed` 时从顶层 `url` 下载，`failed` 时读取顶层 `error`。\n\n获取链接后请及时下载或转存。方舟原始下载链接有效期为 24 小时，Seedance 2.5 系列的原始视频链接最多可下载 100 次。网关对象存储链接的有效期取决于部署配置。参见 [方舟查询任务文档](https://docs.volcengine.com/docs/ark/get-video-generation-task-api?lang=zh)。\n\n```bash\ncurl \"$NEW_API_BASE_URL/doubao/api/v3/contents/generations/tasks/$TASK_ID\" \\\n  -H \"Authorization: Bearer $NEW_API_KEY\"\n```",
+        "operationId": "getArkVideoTask",
+        "tags": [
+          "视频生成/火山方舟（Seedance）"
+        ],
+        "parameters": [
+          {
+            "name": "task_id",
+            "in": "path",
+            "description": "创建任务返回的网关 `id`。",
+            "required": true,
+            "schema": {
+              "type": "string"
+            },
+            "example": "task_ark_example"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "任务已找到，任务状态与生成结果见响应体",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/ArkVideoTaskStatus"
+                    },
+                    {
+                      "$ref": "#/components/schemas/ArkStoredVideoTaskStatus"
+                    }
+                  ]
+                },
+                "examples": {
+                  "queued": {
+                    "summary": "排队中",
+                    "value": {
+                      "id": "task_ark_example",
+                      "status": "queued"
+                    }
+                  },
+                  "succeeded": {
+                    "summary": "方舟格式，生成成功",
+                    "value": {
+                      "id": "task_ark_example",
+                      "model": "doubao-seedance-2-0-260128",
+                      "status": "succeeded",
+                      "content": {
+                        "video_url": "https://media.example.com/generated.mp4",
+                        "last_frame_url": "https://media.example.com/generated-last.jpg"
+                      },
+                      "resolution": "720p",
+                      "ratio": "16:9",
+                      "duration": 5,
+                      "usage": {
+                        "completion_tokens": 108000,
+                        "total_tokens": 108000
+                      }
+                    }
+                  },
+                  "failed": {
+                    "summary": "方舟格式，生成失败",
+                    "value": {
+                      "id": "task_ark_example",
+                      "status": "failed",
+                      "error": {
+                        "code": "InternalServiceError",
+                        "message": "task failed"
+                      }
+                    }
+                  },
+                  "storedCompleted": {
+                    "summary": "网关对象存储格式，生成成功",
+                    "value": {
+                      "id": "task_ark_example",
+                      "object": "video",
+                      "model": "doubao-seedance-2-0-260128",
+                      "status": "completed",
+                      "progress": 100,
+                      "created_at": 1796256000,
+                      "completed_at": 1796256060,
+                      "url": "https://media.example.com/stored-video.mp4"
+                    }
+                  },
+                  "storedQueued": {
+                    "summary": "网关对象存储格式，排队中",
+                    "value": {
+                      "id": "task_ark_example",
+                      "object": "video",
+                      "model": "doubao-seedance-2-0-260128",
+                      "status": "queued",
+                      "progress": 0,
+                      "created_at": 1796256000
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "缺少网关令牌或令牌无效",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArkVideoRequestError"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "当前用户查不到该任务。请核对提交返回的 `id` 和令牌所属用户。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArkVideoRequestError"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "网关暂时无法提供已生成的视频",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArkVideoRequestError"
+                }
+              }
+            }
           }
         },
         "security": [
@@ -2309,6 +2726,501 @@
   },
   "components": {
     "schemas": {
+      "ArkVideoCreateRequest": {
+        "type": "object",
+        "required": [
+          "model",
+          "content"
+        ],
+        "properties": {
+          "model": {
+            "type": "string",
+            "description": "网关渠道配置的 Seedance 模型名或模型别名。",
+            "minLength": 1,
+            "example": "doubao-seedance-2-0-260128"
+          },
+          "content": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "oneOf": [
+                {
+                  "$ref": "#/components/schemas/ArkVideoTextInput"
+                },
+                {
+                  "$ref": "#/components/schemas/ArkVideoImageInput"
+                },
+                {
+                  "$ref": "#/components/schemas/ArkVideoReferenceInput"
+                },
+                {
+                  "$ref": "#/components/schemas/ArkVideoAudioInput"
+                },
+                {
+                  "$ref": "#/components/schemas/ArkVideoDraftInput"
+                }
+              ]
+            }
+          },
+          "omni_reference_task_type": {
+            "type": "string",
+            "description": "Seedance 2.5 系列的全模态任务类型。`auto` 由模型判断，`reference` 基于素材生成，`edit` 编辑视频，`extend` 延长视频。`edit` 和 `extend` 都需要至少一个 `reference_video`，并且仅支持 `ratio: adaptive`。",
+            "enum": [
+              "auto",
+              "reference",
+              "edit",
+              "extend"
+            ]
+          },
+          "resolution": {
+            "type": "string",
+            "description": "输出分辨率。可用档位由模型和渠道决定。",
+            "enum": [
+              "480p",
+              "720p",
+              "1080p",
+              "4k"
+            ]
+          },
+          "ratio": {
+            "type": "string",
+            "description": "输出宽高比。`adaptive` 由模型按素材或提示词选取。 Seedance 2.5 系列在首帧、首尾帧、视频编辑及视频延长场景仅支持 `adaptive`。",
+            "enum": [
+              "adaptive",
+              "16:9",
+              "9:16",
+              "1:1",
+              "4:3",
+              "3:4",
+              "21:9"
+            ]
+          },
+          "duration": {
+            "type": "integer",
+            "description": "时长（秒）。Seedance 2.0 系列为 4–15，2.5 系列为 4–30。支持自动时长的模型可填 `-1`，在查询结果中读取实际时长。请勿与 `frames` 同时传入。 Seedance 2.5 系列编辑视频时，仅支持 `-1`。",
+            "example": 5
+          },
+          "frames": {
+            "type": "integer",
+            "description": "按帧数指定输出长度，仅适用于支持该参数的模型，请与 `duration` 二选一。",
+            "minimum": 1
+          },
+          "generate_audio": {
+            "type": "boolean",
+            "description": "是否生成同步声音，取决于模型支持。参考音频作为素材放在 `content` 中。"
+          },
+          "watermark": {
+            "type": "boolean",
+            "description": "是否在视频上添加水印。"
+          },
+          "output_format": {
+            "type": "string",
+            "description": "Seedance 2.5 系列的输出格式，方舟默认使用 `mp4`。",
+            "enum": [
+              "mp4",
+              "mov"
+            ]
+          },
+          "return_last_frame": {
+            "type": "boolean",
+            "description": "是否返回生成视频的 JPEG 尾帧图像 URL。"
+          },
+          "draft": {
+            "type": "boolean",
+            "description": "Seedance 2.5 样片模式。开启时使用 `480p`。由样片生成正式视频时，在 `content` 中传入 `draft_task`。"
+          }
+        }
+      },
+      "ArkVideoTextInput": {
+        "type": "object",
+        "required": [
+          "type",
+          "text"
+        ],
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": [
+              "text"
+            ]
+          },
+          "text": {
+            "type": "string",
+            "description": "描述画面、动作或运镜的提示词。",
+            "minLength": 1
+          }
+        }
+      },
+      "ArkVideoImageInput": {
+        "type": "object",
+        "required": [
+          "type",
+          "image_url"
+        ],
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": [
+              "image_url"
+            ]
+          },
+          "image_url": {
+            "type": "object",
+            "required": [
+              "url"
+            ],
+            "properties": {
+              "url": {
+                "type": "string",
+                "description": "图片的公网 URL、图片 Base64 data URL 或模型支持的 `asset://` 素材 ID。",
+                "minLength": 1
+              }
+            }
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "first_frame",
+              "last_frame",
+              "reference_image"
+            ]
+          }
+        }
+      },
+      "ArkVideoReferenceInput": {
+        "type": "object",
+        "required": [
+          "type",
+          "video_url",
+          "role"
+        ],
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": [
+              "video_url"
+            ]
+          },
+          "video_url": {
+            "type": "object",
+            "required": [
+              "url"
+            ],
+            "properties": {
+              "url": {
+                "type": "string",
+                "description": "视频的公网 URL 或模型支持的 `asset://` 素材 ID。",
+                "minLength": 1
+              }
+            }
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "reference_video"
+            ]
+          }
+        }
+      },
+      "ArkVideoAudioInput": {
+        "type": "object",
+        "required": [
+          "type",
+          "audio_url",
+          "role"
+        ],
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": [
+              "audio_url"
+            ]
+          },
+          "audio_url": {
+            "type": "object",
+            "required": [
+              "url"
+            ],
+            "properties": {
+              "url": {
+                "type": "string",
+                "description": "参考音频的公网 URL、音频 Base64 data URL 或模型支持的 `asset://` 素材 ID。",
+                "minLength": 1
+              }
+            }
+          },
+          "role": {
+            "type": "string",
+            "enum": [
+              "reference_audio"
+            ]
+          }
+        }
+      },
+      "ArkVideoDraftInput": {
+        "type": "object",
+        "required": [
+          "type",
+          "draft_task"
+        ],
+        "properties": {
+          "type": {
+            "type": "string",
+            "enum": [
+              "draft_task"
+            ]
+          },
+          "draft_task": {
+            "type": "object",
+            "required": [
+              "id"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "description": "由当前用户在此网关提交的 Seedance 2.5 样片任务 `id`。 请使用已生成成功且仍在有效期内的样片。",
+                "minLength": 1
+              }
+            }
+          }
+        }
+      },
+      "ArkVideoTaskCreated": {
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "网关任务 ID，供查询接口使用。"
+          }
+        }
+      },
+      "ArkVideoTaskStatus": {
+        "type": "object",
+        "required": [
+          "id",
+          "status"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "网关任务 ID。"
+          },
+          "status": {
+            "type": "string",
+            "description": "方舟格式的任务状态。",
+            "enum": [
+              "queued",
+              "running",
+              "succeeded",
+              "failed",
+              "expired",
+              "cancelled"
+            ]
+          },
+          "model": {
+            "type": "string",
+            "description": "视频生成模型。"
+          },
+          "content": {
+            "type": "object",
+            "properties": {
+              "video_url": {
+                "type": "string",
+                "description": "生成的视频下载地址。",
+                "format": "uri",
+                "nullable": true
+              },
+              "last_frame_url": {
+                "type": "string",
+                "description": "生成视频的尾帧图像地址。",
+                "format": "uri",
+                "nullable": true
+              }
+            },
+            "nullable": true
+          },
+          "error": {
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "string"
+              },
+              "message": {
+                "type": "string"
+              }
+            },
+            "nullable": true
+          },
+          "created_at": {
+            "type": "integer",
+            "description": "任务创建时间，Unix 秒。",
+            "format": "int64"
+          },
+          "updated_at": {
+            "type": "integer",
+            "description": "上游任务最近更新时间，Unix 秒。",
+            "format": "int64"
+          },
+          "resolution": {
+            "type": "string",
+            "description": "实际输出分辨率。"
+          },
+          "ratio": {
+            "type": "string",
+            "description": "实际输出宽高比。"
+          },
+          "duration": {
+            "type": "integer",
+            "description": "方舟报告的输出时长，单位为整数秒。实际视频可能带小数秒。",
+            "nullable": true
+          },
+          "frames": {
+            "type": "integer",
+            "description": "按帧数指定长度时返回的实际帧数。",
+            "nullable": true
+          },
+          "output_format": {
+            "type": "string",
+            "description": "实际视频格式，取决于模型。",
+            "nullable": true
+          },
+          "usage": {
+            "type": "object",
+            "properties": {
+              "completion_tokens": {
+                "type": "integer",
+                "description": "方舟返回的生成 Token 数。"
+              },
+              "total_tokens": {
+                "type": "integer",
+                "description": "方舟返回的总 Token 数。"
+              }
+            },
+            "nullable": true
+          },
+          "draft": {
+            "type": "boolean",
+            "description": "是否为 Seedance 2.5 样片。"
+          }
+        },
+        "not": {
+          "type": "object",
+          "required": [
+            "object"
+          ],
+          "properties": {
+            "object": {
+              "type": "string",
+              "enum": [
+                "video"
+              ]
+            }
+          }
+        }
+      },
+      "ArkStoredVideoTaskStatus": {
+        "type": "object",
+        "required": [
+          "id",
+          "object",
+          "status"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "description": "网关任务 ID。"
+          },
+          "object": {
+            "type": "string",
+            "enum": [
+              "video"
+            ]
+          },
+          "model": {
+            "type": "string",
+            "description": "网关模型名。"
+          },
+          "status": {
+            "type": "string",
+            "description": "网关对象存储模式的任务状态。",
+            "enum": [
+              "unknown",
+              "queued",
+              "in_progress",
+              "completed",
+              "failed"
+            ]
+          },
+          "progress": {
+            "type": "integer",
+            "description": "任务进度百分比。",
+            "minimum": 0,
+            "maximum": 100
+          },
+          "created_at": {
+            "type": "integer",
+            "description": "任务创建时间，Unix 秒。",
+            "format": "int64"
+          },
+          "completed_at": {
+            "type": "integer",
+            "description": "任务完成时间，Unix 秒。",
+            "format": "int64"
+          },
+          "url": {
+            "type": "string",
+            "description": "任务完成后返回的视频下载地址。",
+            "format": "uri"
+          },
+          "videos": {
+            "type": "object",
+            "description": "有多个视频产物时，按产物名称提供下载地址。",
+            "additionalProperties": {
+              "type": "string",
+              "format": "uri"
+            }
+          },
+          "error": {
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "string"
+              },
+              "message": {
+                "type": "string"
+              }
+            }
+          }
+        }
+      },
+      "ArkVideoRequestError": {
+        "type": "object",
+        "required": [
+          "error"
+        ],
+        "properties": {
+          "error": {
+            "type": "object",
+            "required": [
+              "code",
+              "message"
+            ],
+            "properties": {
+              "code": {
+                "type": "string",
+                "description": "错误码。"
+              },
+              "message": {
+                "type": "string",
+                "description": "错误说明。"
+              }
+            }
+          }
+        }
+      },
       "ErrorResponse": {
         "type": "object",
         "properties": {

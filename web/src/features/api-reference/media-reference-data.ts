@@ -43,6 +43,37 @@ const imageEditForm = [
   `prompt=${editPrompt}`,
 ]
 const videoTask = { id: taskId, object: 'video' }
+const arkModel = 'doubao-seedance-2-0-260128'
+const arkEditModel = 'doubao-seedance-2-5-260628'
+const arkPrompt = {
+  type: 'text',
+  text: 'A small paper boat drifts under a stone bridge.',
+}
+const arkTextRequest = {
+  model: arkModel,
+  content: [arkPrompt],
+  ratio: '16:9',
+  resolution: '720p',
+  duration: 5,
+}
+const arkFirstFrame = {
+  type: 'image_url',
+  role: 'first_frame',
+  image_url: { url: 'https://example.com/first.png' },
+}
+const arkSucceeded = {
+  id: taskId,
+  model: arkModel,
+  status: 'succeeded',
+  content: {
+    video_url: 'https://example.com/result.mp4',
+    last_frame_url: 'https://example.com/last-frame.jpg',
+  },
+  resolution: '720p',
+  ratio: '16:9',
+  duration: 5,
+  usage: { completion_tokens: 108000, total_tokens: 108000 },
+}
 const imageTask = { id: taskId, object: 'image.task', created_at: 1710000000 }
 const videoContentHeaders = 'Content-Type: video/mp4\nContent-Length: 7340032'
 
@@ -391,34 +422,338 @@ export function getMediaReferenceSections(t: TFunction): ReferenceSection[] {
           id: 'ark-video-create',
           title: t('Generate video with Volcengine Ark'),
           summary: t(
-            'Send an Ark content array to this gateway using your platform API key.'
+            'Submit an asynchronous Seedance task with your gateway API key and a model enabled on an Ark channel. The /doubao prefix routes the request directly to the Doubao plugin.'
           ),
           method: 'POST',
           path: ARK_VIDEO_PATH,
           auth: 'bearer',
           catalog: 'ark-video',
+          fields: [
+            {
+              name: 'model',
+              type: 'string',
+              required: true,
+              description: t(
+                'Use a Seedance model ID or alias enabled on this gateway.'
+              ),
+            },
+            {
+              name: 'content',
+              type: 'array',
+              required: true,
+              description: t(
+                'Provide at least one input. Choose text only, a first frame, first and last frames, or multimodal references. Frame inputs and multimodal references cannot be combined.'
+              ),
+            },
+            {
+              name: 'content[].text',
+              type: 'string',
+              required: 'conditional',
+              description: t(
+                'Use type: text and put the prompt in text. For media requests, describe how each reference should influence the result.'
+              ),
+            },
+            {
+              name: 'content[].image_url.url',
+              type: 'string',
+              required: 'conditional',
+              description: t(
+                'Use type: image_url. Set role to first_frame, last_frame, or reference_image. Supply the first frame when using a last frame.'
+              ),
+            },
+            {
+              name: 'content[].video_url.url',
+              type: 'string',
+              required: 'conditional',
+              description: t(
+                'Use type: video_url and role: reference_video. Supply an MP4 or MOV URL that Ark can access.'
+              ),
+            },
+            {
+              name: 'content[].audio_url.url',
+              type: 'string',
+              required: 'conditional',
+              description: t(
+                'Use type: audio_url and role: reference_audio. Supply a WAV or MP3 URL that Ark can access. Seedance 2.0 also requires an image or video reference.'
+              ),
+            },
+            {
+              name: 'resolution',
+              type: 'string',
+              required: false,
+              description: t(
+                'Output resolution. Depending on the model, choose 480p, 720p, 1080p, or 4k.'
+              ),
+            },
+            {
+              name: 'ratio',
+              type: 'string',
+              required: false,
+              description: t(
+                'Output aspect ratio, such as 16:9 or 9:16. Use adaptive to let Ark choose. Seedance 2.5 requires adaptive for first-frame, first-and-last-frame, edit, and extend requests.'
+              ),
+            },
+            {
+              name: 'duration',
+              type: 'integer',
+              required: false,
+              description: t(
+                'Output duration in seconds. Seedance 2.0 supports 4–15 seconds and Seedance 2.5 supports 4–30 seconds. Use -1 to let Ark choose on supported models. Send either duration or frames.'
+              ),
+            },
+            {
+              name: 'frames',
+              type: 'integer',
+              required: false,
+              description: t(
+                'Output frame count on supported models. Send either frames or duration.'
+              ),
+            },
+            {
+              name: 'generate_audio',
+              type: 'boolean',
+              required: false,
+              description: t(
+                'Generate synchronized audio on supported models. Input audio goes in content[].audio_url.'
+              ),
+            },
+            {
+              name: 'watermark',
+              type: 'boolean',
+              required: false,
+              description: t('Add a watermark to the generated video.'),
+            },
+            {
+              name: 'output_format',
+              type: 'string',
+              required: false,
+              description: t(
+                'Seedance 2.5 output container. Choose mp4 or mov. The default is mp4.'
+              ),
+            },
+            {
+              name: 'return_last_frame',
+              type: 'boolean',
+              required: false,
+              description: t(
+                'Request the last frame of the generated video. Read content.last_frame_url from an Ark-format query response.'
+              ),
+            },
+            {
+              name: 'omni_reference_task_type',
+              type: 'string',
+              required: false,
+              description: t(
+                'Seedance 2.5 task mode: auto, reference, edit, or extend. edit and extend need a reference video and ratio: adaptive. edit also requires duration: -1.'
+              ),
+            },
+            {
+              name: 'draft',
+              type: 'boolean',
+              required: false,
+              description: t(
+                'Create a 480p Seedance 2.5 draft. To create a final video, submit content with type: draft_task and put the successful draft’s gateway ID in draft_task.id.'
+              ),
+            },
+          ],
           response: { id: taskId },
-          responseNote: t('Save the id returned by the creation request.'),
+          responseNote: t(
+            'HTTP 200 means the task was submitted. Save the gateway id and poll the query endpoint. callback_url is unsupported.'
+          ),
           relatedIds: ['ark-video-status', 'video-create'],
+          examples: [
+            {
+              id: 'text-to-video',
+              title: t('Text to Video'),
+              description: t(
+                'Use a Seedance model available on your gateway. Set the output options at the top level.'
+              ),
+              request: { payload: { json: arkTextRequest } },
+            },
+            {
+              id: 'first-frame',
+              title: t('First frame'),
+              description: t(
+                'Use an image URL that Ark can access as the starting frame.'
+              ),
+              request: {
+                payload: {
+                  json: {
+                    ...arkTextRequest,
+                    content: [arkPrompt, arkFirstFrame],
+                  },
+                },
+              },
+            },
+            {
+              id: 'first-last-frames',
+              title: t('First and last frames'),
+              description: t(
+                'Use two image URLs to define the opening and closing frames. Set return_last_frame to also get the generated closing frame.'
+              ),
+              request: {
+                payload: {
+                  json: {
+                    ...arkTextRequest,
+                    content: [
+                      arkPrompt,
+                      arkFirstFrame,
+                      {
+                        type: 'image_url',
+                        role: 'last_frame',
+                        image_url: { url: 'https://example.com/last.png' },
+                      },
+                    ],
+                    return_last_frame: true,
+                  },
+                },
+              },
+            },
+            {
+              id: 'multimodal-references',
+              title: t('Multimodal references'),
+              description: t(
+                'Replace the example URLs with your media. Use the prompt to describe the subject, camera movement, and sound to borrow.'
+              ),
+              request: {
+                payload: {
+                  json: {
+                    ...arkTextRequest,
+                    ratio: 'adaptive',
+                    generate_audio: true,
+                    content: [
+                      {
+                        type: 'text',
+                        text: 'Use the boat in the image, the camera movement in the video, and the sound of water in the audio.',
+                      },
+                      {
+                        type: 'image_url',
+                        role: 'reference_image',
+                        image_url: { url: 'https://example.com/boat.png' },
+                      },
+                      {
+                        type: 'video_url',
+                        role: 'reference_video',
+                        video_url: { url: 'https://example.com/camera.mp4' },
+                      },
+                      {
+                        type: 'audio_url',
+                        role: 'reference_audio',
+                        audio_url: { url: 'https://example.com/water.mp3' },
+                      },
+                    ],
+                  },
+                },
+              },
+            },
+            {
+              id: 'edit-video',
+              title: t('Edit a video'),
+              description: t(
+                'This Seedance 2.5 example uses the input clip as a reference and lets Ark set the output duration.'
+              ),
+              request: {
+                payload: {
+                  json: {
+                    model: arkEditModel,
+                    content: [
+                      {
+                        type: 'text',
+                        text: 'Make the paper boat red and preserve the camera movement.',
+                      },
+                      {
+                        type: 'video_url',
+                        role: 'reference_video',
+                        video_url: { url: 'https://example.com/boat.mp4' },
+                      },
+                    ],
+                    omni_reference_task_type: 'edit',
+                    ratio: 'adaptive',
+                    resolution: '720p',
+                    duration: -1,
+                  },
+                },
+              },
+            },
+          ],
         },
         {
           id: 'ark-video-status',
           title: t('Check an Ark video task'),
-          summary: t('Query the task until it succeeds or fails.'),
+          summary: t(
+            'Use the id returned by the gateway to track the task and retrieve download links.'
+          ),
           method: 'GET',
           path: `${ARK_VIDEO_PATH}/{task_id}`,
           examplePath: `${ARK_VIDEO_PATH}/${taskId}`,
           auth: 'bearer',
           fields: [taskIdField],
-          response: {
-            id: taskId,
-            status: 'succeeded',
-            content: { video_url: 'https://example.com/result.mp4' },
-          },
-          responseNote: t(
-            'When status is succeeded, download the video from content.video_url.'
-          ),
+          response: arkSucceeded,
+          responseNote: [
+            t(
+              'Poll every few seconds while status is queued or running. Stop at succeeded, failed, expired, or cancelled. On failure, check error.code and error.message when present.'
+            ),
+            t(
+              'On success, download content.video_url. If requested, the last frame appears at content.last_frame_url. Original Ark download URLs expire after 24 hours.'
+            ),
+            t(
+              'With OSS delivery enabled, the gateway returns object: video. Poll while queued or in_progress. At completed, read the top-level url. Stop at failed.'
+            ),
+          ].join('\n\n'),
           relatedIds: ['ark-video-create'],
+          examples: [
+            {
+              id: 'succeeded',
+              title: completed,
+              description: t(
+                'Use content.video_url to download the generated video.'
+              ),
+            },
+            {
+              id: 'queued',
+              title: t('Queued'),
+              description: t(
+                'The task has been submitted. Poll the same URL again.'
+              ),
+              response: { id: taskId, status: 'queued' },
+            },
+            {
+              id: 'running',
+              title: inProgress,
+              description: t(
+                'The task is still running. Poll the same URL again.'
+              ),
+              response: { id: taskId, model: arkModel, status: 'running' },
+            },
+            {
+              id: 'failed',
+              title: failed,
+              description: t(
+                'Stop polling and inspect error.code and error.message.'
+              ),
+              response: {
+                id: taskId,
+                status: 'failed',
+                error: { code: 'InternalServiceError', message: 'task failed' },
+              },
+            },
+            {
+              id: 'oss-completed',
+              title: t('Completed with OSS delivery'),
+              description: t(
+                'Download the video from the top-level url. Link expiry depends on the gateway configuration.'
+              ),
+              response: {
+                ...videoTask,
+                model: arkModel,
+                status: 'completed',
+                progress: 100,
+                created_at: 1710000000,
+                completed_at: 1710000060,
+                url: 'https://storage.example.com/result.mp4',
+              },
+            },
+          ],
         },
         {
           id: 'video-status',
@@ -568,6 +903,20 @@ export function getCatalogReference(
     for (const key of Object.keys(requests) as (keyof typeof requests)[]) {
       const json = requests[key]
       if (json) {
+        const arkPayload = native ? arkVideoRequest(json) : undefined
+        if (arkPayload) {
+          const hasFrames = arkPayload.content.some(
+            (item) => item.role === 'first_frame' || item.role === 'last_frame'
+          )
+          const hasReferences = arkPayload.content.some(
+            (item) =>
+              typeof item.role === 'string' &&
+              item.role.startsWith('reference_')
+          )
+          if (!arkPayload.content.length || (hasFrames && hasReferences)) {
+            continue
+          }
+        }
         examples.push({
           id: key,
           title: titles[key],
@@ -579,51 +928,42 @@ export function getCatalogReference(
               : t(
                   'Use these fields together. Replace any example URLs or task IDs with your own.'
                 ),
-          request: { payload: { json: native ? arkVideoRequest(json) : json } },
+          request: { payload: { json: arkPayload ?? json } },
         })
       }
     }
   }
   if (native) {
-    const fields: RequestField[] = [
-      {
-        name: 'model',
-        type: 'string',
-        required: true,
-        description: model.model_name,
-      },
-      {
-        name: 'content',
-        type: 'array',
-        required: true,
-        description: t(
-          'Ordered text, image_url, video_url and audio_url entries. Put each media URL inside its matching object.'
-        ),
-      },
-    ]
-    for (const field of parameters) {
-      const name = (
-        {
-          seconds: 'duration',
-          duration: 'duration',
-          aspect_ratio: 'ratio',
-          resolution: 'resolution',
-        } as Record<string, string>
-      )[field.name]
-      if (name && !fields.some((entry) => entry.name === name)) {
-        fields.push({
-          name,
-          type: field.type,
-          required: false,
-          description:
-            field.description +
-            (name === 'duration'
-              ? ` ${t('Use -1 to let Ark choose the duration.')}`
-              : ''),
-        })
-      }
+    const catalogFields: Record<string, string[]> = {
+      'content[].image_url.url': ['images'],
+      'content[].video_url.url': ['videos'],
+      'content[].audio_url.url': ['audios'],
+      duration: ['seconds', 'duration'],
+      ratio: ['aspect_ratio'],
+      resolution: ['resolution'],
     }
-    return { ...endpoint, examples, fields }
+    const fields = endpoint.fields?.map((field) => {
+      if (field.name === 'model') {
+        return { ...field, description: model.model_name }
+      }
+      const limit = parameters.find((parameter) =>
+        catalogFields[field.name]?.includes(parameter.name)
+      )
+      if (!limit) return field
+      return {
+        ...field,
+        required: limit.unsupported ? ('unsupported' as const) : field.required,
+        description: `${field.description}\n${limit.description}`,
+      }
+    })
+    const referenceExamples = endpoint.examples?.filter(
+      ({ id }) => id !== 'text-to-video' || !examples.length
+    )
+    return {
+      ...endpoint,
+      fields,
+      examples: [...examples, ...(referenceExamples ?? [])],
+    }
   }
   return {
     ...endpoint,
