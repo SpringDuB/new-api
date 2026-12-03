@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
@@ -1780,6 +1781,149 @@ func TestUpstreamOfferPublicationDatabaseMatrix(t *testing.T) {
 			assert.Equal(t, oldID, r.Data.Next.Model)
 			clone.SaleFen = common.GetPointer(270)
 			assert.False(t, post(state.Revision, clone, "").Success)
+
+			// Two newly discovered SKUs share a public price channel and are published together.
+			const first, second, perSecond, short = "new-seedance2.5-A", "new-seedance2.5-B", "new-seedance2.5-seconds", "new-seedance2.5-short"
+			var cents atomic.Int64
+			cents.Store(450)
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+				assert.Equal(t, http.MethodGet, req.Method)
+				assert.Empty(t, req.Header.Get("Authorization"))
+				assert.Empty(t, req.Header.Get("Cookie"))
+				response := gin.H{"success": true, "data": gin.H{"usd_exchange_rate": 7.3}}
+				if req.URL.Path == "/api/pricing" {
+					rows := []gin.H{}
+					for _, name := range []string{edited.Wire, retire.Wire, first, second, perSecond, short} {
+						unit, tags, price := "video_count", "30图10音10视/720P/5-30秒/全天打", 4.5
+						switch name {
+						case first:
+							price = float64(cents.Load()) / 100
+						case perSecond:
+							unit = "seconds"
+						case short:
+							tags = "30图10音10视/720P/5-15秒/全天打"
+						}
+						rows = append(rows, gin.H{"model_name": name, "tags": tags, "enable_groups": []string{"default"}, "supported_endpoint_types": []string{"openai-video"}, "billing_expr": fmt.Sprintf(`tier("base", u("%s") * (%.2f / 7.3))`, unit, price), "billing_usage_schema": gin.H{unit: gin.H{"type": "number", "unit": "count"}}})
+					}
+					response = gin.H{"success": true, "group_ratio": gin.H{"default": 1}, "data": rows}
+				} else {
+					assert.Equal(t, "/api/status", req.URL.Path)
+				}
+				data, e := common.Marshal(response)
+				assert.NoError(t, e)
+				_, _ = w.Write(data)
+			}))
+			t.Cleanup(server.Close)
+			origin := offerCatalogOrigins[key]
+			offerCatalogOrigins[key] = server.URL
+			t.Cleanup(func() { offerCatalogOrigins[key] = origin })
+			router.GET("/offers/:key", GetTaskOffers)
+			listing := httptest.NewRecorder()
+			router.ServeHTTP(listing, httptest.NewRequest(http.MethodGet, "/offers/"+key+"?discover=true", nil))
+			var found struct {
+				Success bool
+				Data    taskOfferCatalog
+			}
+			require.NoError(t, common.Unmarshal(listing.Body.Bytes(), &found))
+			require.True(t, found.Success, listing.Body.String())
+			require.Len(t, found.Data.Candidates, 2)
+			assert.ElementsMatch(t, []string{short, perSecond}, found.Data.Unmatched)
+			imports := []taskOfferImport{}
+			for i, candidate := range found.Data.Candidates {
+				assert.Equal(t, []string{first, second}[i], candidate.Wire)
+				require.Equal(t, []string{edited.Wire}, candidate.Templates)
+				require.Equal(t, common.GetPointer(450), candidate.CostFen)
+				imports = append(imports, taskOfferImport{TaskOfferEdit: model.TaskOfferEdit{Wire: candidate.Wire, Template: edited.Wire, Resolution: "720p", Enabled: true, CostFen: candidate.CostFen}, Quote: candidate.Quote})
+			}
+			batch := func(entries []taskOfferImport, confirmation string) (bool, taskOfferBatch, string) {
+				t.Helper()
+				data, e := common.Marshal(gin.H{"revision": state.Revision, "imports": entries, "confirmation": confirmation})
+				require.NoError(t, e)
+				req := httptest.NewRequest(http.MethodPost, "/offers/"+key, bytes.NewReader(data))
+				req.Header.Set("Content-Type", "application/json")
+				res := httptest.NewRecorder()
+				router.ServeHTTP(res, req)
+				require.Equal(t, http.StatusOK, res.Code)
+				var reply struct {
+					Success bool
+					Data    taskOfferBatch
+					Message string
+				}
+				require.NoError(t, common.Unmarshal(res.Body.Bytes(), &reply))
+				return reply.Success, reply.Data, reply.Message
+			}
+			ok, _, _ = batch([]taskOfferImport{imports[0], imports[0]}, "")
+			assert.False(t, ok)
+			invalid := imports[0]
+			invalid.Template = retire.Wire
+			ok, _, _ = batch([]taskOfferImport{invalid}, "")
+			assert.False(t, ok)
+			ok, preview, msg := batch(imports, "")
+			require.True(t, ok, msg)
+			require.Len(t, preview.Offers, 2)
+			const public = "sd25-720p-per-video-5"
+			assert.Equal(t, public, preview.Offers[0].Model)
+			assert.Equal(t, public, preview.Offers[1].Model)
+			require.Equal(t, []model.OfferChannelChange{{ID: ch.Id, Name: ch.Name, Add: []string{public}}}, preview.Channels)
+			require.NoError(t, db.Model(&model.TaskPlugin{}).Count(&versions).Error)
+			cents.Store(460)
+			ok, _, msg = batch(imports, preview.Confirmation)
+			assert.False(t, ok)
+			assert.Contains(t, msg, "Refresh the catalog")
+			var count int64
+			require.NoError(t, db.Model(&model.TaskPlugin{}).Count(&count).Error)
+			assert.Equal(t, versions, count)
+			cents.Store(450)
+			ok, _, msg = batch(imports, preview.Confirmation)
+			require.True(t, ok, msg)
+			require.NoError(t, db.Model(&model.TaskPlugin{}).Count(&count).Error)
+			assert.Equal(t, versions+1, count)
+			persisted, err = model.GetChannelById(ch.Id, false)
+			require.NoError(t, err)
+			assert.Equal(t, []string{newID, public}, persisted.GetModels())
+			unaffected, err = model.GetChannelById(other.Id, false)
+			require.NoError(t, err)
+			assert.Equal(t, oldID, unaffected.Models)
+			active, ok = jsplugin.DefaultRegistry.Get(key)
+			require.True(t, ok)
+			for _, entry := range imports {
+				var built struct{ Body struct{ Model string } }
+				require.NoError(t, active.Engine.CallInto(t.Context(), &built, "buildSubmitRequest", gin.H{"baseUrl": "https://example.test", "model": public, "upstreamModel": entry.Wire, "publicTaskId": "fixture", "requestBody": gin.H{"prompt": "preview"}}))
+				assert.Equal(t, entry.Wire, built.Body.Model)
+			}
+			state, err = activeTaskOffers(t.Context(), key)
+			require.NoError(t, err)
+			updated, err := discoverTaskOffers(t.Context(), key, state)
+			require.NoError(t, err)
+			assert.Empty(t, updated.Candidates)
+
+		})
+	}
+}
+
+func TestUpstreamOfferCatalogCapabilityProfiles(t *testing.T) {
+	for _, tc := range []struct {
+		name, key, fields string
+		cost              int
+		eligible          bool
+	}{
+		{"ling flat 720p", "ling-light", `"video_pricing":{"pricing_mode":"per_resolution","min_duration_seconds":4,"max_duration_seconds":30,"default_duration_seconds":5,"discount":"1","rules":[{"resolution":"720p","price":"3.30"}]}`, 330, true},
+		{"ling per second", "ling-light", `"video_pricing":{"pricing_mode":"per_second","min_duration_seconds":4,"max_duration_seconds":30,"default_duration_seconds":5,"discount":"1","rules":[{"resolution":"720p","price":"0.2"}]}`, 0, false},
+		{"mili flat with capabilities", "miliapi", `"display_capabilities":{"kind":"video","resolutions":["720p"],"min_seconds":4,"max_seconds":30,"images":30},"billing_expr":"tier(\"base\", u(\"videos\") * (3 / 7.3))","billing_usage_schema":{"videos":{"unit":"count"}}`, 300, true},
+		{"mili missing limits", "miliapi", `"display_capabilities":{"kind":"video","resolutions":["720p"]},"billing_expr":"tier(\"base\", u(\"videos\") * (3 / 7.3))","billing_usage_schema":{"videos":{"unit":"count"}}`, 0, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var row upstreamOfferRow
+			require.NoError(t, common.UnmarshalJsonStr(`{"model_name":"new-sd25","enable_groups":["default"],"supported_endpoint_types":["openai-video"],`+tc.fields+`}`, &row))
+			profile, cost := row.offerProfile(tc.key, 7.3, 1)
+			assert.Equal(t, tc.eligible, profile.Capabilities != "")
+			if tc.eligible {
+				require.Equal(t, common.GetPointer(tc.cost), cost)
+				_, missing := row.offerProfile(tc.key, 0, 0)
+				assert.Nil(t, missing)
+			} else {
+				assert.Nil(t, cost)
+			}
 		})
 	}
 }

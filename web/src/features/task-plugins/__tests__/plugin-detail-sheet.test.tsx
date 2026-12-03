@@ -886,3 +886,96 @@ test('publishing an upstream quote uses the server preview and the same reviewed
     expect.anything()
   )
 })
+
+test('imports only selected upstream models after reviewing their shared price channel', async () => {
+  const user = userEvent.setup()
+  const client = new QueryClient({
+    defaultOptions: { queries: { retry: false, staleTime: Infinity } },
+  })
+  queryClients.push(client)
+  const template = 'ak-seedance2.5'
+  const current = {
+    wire: template,
+    resolution: '720p',
+    enabled: true,
+    canClone: true,
+    costFen: 300,
+    saleFen: null,
+    model: 'sd25-720p-per-video-3',
+    price: 3,
+  }
+  const state = { revision: 'first', offers: [current], canImport: true }
+  client.setQueryData(['task-offers', 'miliapi'], state)
+  const names = ['new-sd25-A', 'new-sd25-B', 'unselected-sd25']
+  const catalog = {
+    candidates: names.map((wire, i) => ({
+      wire,
+      details: '720p · 4–30 s',
+      templates: [template],
+      costFen: i === 1 ? null : 280,
+      quote: `${wire}-quote`,
+    })),
+    unmatched: ['sd25-per-second'],
+  }
+  const get = vi
+    .spyOn(api, 'get')
+    .mockResolvedValue({ data: { success: true, data: state } })
+    .mockResolvedValueOnce({ data: { success: true, data: catalog } })
+  const post = vi.spyOn(api, 'post').mockResolvedValue({
+    data: {
+      success: true,
+      data: {
+        version: 'example',
+        offers: names.slice(0, 2).map((wire) => ({ ...current, wire })),
+        channels: [],
+        confirmation: 'reviewed',
+      },
+    },
+  })
+  render(
+    <QueryClientProvider client={client}>
+      <PluginOffers pluginKey='miliapi' />
+    </QueryClientProvider>
+  )
+  await user.click(screen.getByRole('button', { name: 'Import from upstream' }))
+  const dialog = within(await screen.findByRole('dialog'))
+  await user.click(await dialog.findByRole('checkbox', { name: names[0] }))
+  await user.click(dialog.getByRole('checkbox', { name: names[1] }))
+  expect(get).toHaveBeenCalledWith(
+    '/api/plugin/task/miliapi/offers',
+    expect.objectContaining({ params: { discover: true } })
+  )
+  expect(dialog.queryByRole('checkbox', { name: 'sd25-per-second' })).toBeNull()
+  const preview = dialog.getByRole('button', {
+    name: 'Preview channel changes',
+  })
+  expect(preview).toBeDisabled()
+  const costs = dialog.getAllByLabelText('Upstream cost (CNY per video)')
+  expect(costs[0]).toHaveValue('2.8')
+  await user.type(costs[1], '3')
+  expect(post).not.toHaveBeenCalled()
+  await user.click(preview)
+  expect(await dialog.findAllByText(current.model)).toHaveLength(2)
+  expect(dialog.queryByText(names[2])).toBeNull()
+  const imports = names.slice(0, 2).map((wire, i) => ({
+    wire,
+    template,
+    resolution: '720p',
+    enabled: true,
+    costFen: i === 0 ? 280 : 300,
+    saleFen: null,
+    quote: `${wire}-quote`,
+  }))
+  expect(post).toHaveBeenCalledTimes(1)
+  expect(post).toHaveBeenLastCalledWith(
+    '/api/plugin/task/miliapi/offers',
+    { revision: 'first', imports, confirmation: undefined },
+    expect.anything()
+  )
+  await user.click(dialog.getByRole('button', { name: 'Publish' }))
+  expect(post).toHaveBeenLastCalledWith(
+    '/api/plugin/task/miliapi/offers',
+    { revision: 'first', imports, confirmation: 'reviewed' },
+    expect.anything()
+  )
+})

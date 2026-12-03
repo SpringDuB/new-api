@@ -1,5 +1,17 @@
 {
   "translation": {
+    "Import from upstream": "上流からインポート",
+    "Check the duration, reference inputs and cost against the selected 720p per-video template.": "選択した 720p の動画単価テンプレートと、生成時間・参照素材・原価が合っているか確認してください。",
+    "Refresh catalog": "カタログを更新",
+    "No new models match an existing template": "既存のテンプレートに一致する新しいモデルはありません",
+    "Models requiring a different or unverified profile": "機能を個別に確認する必要があるモデル",
+    "Capability template": "機能テンプレート",
+    "Select between one and 50 upstream offers": "上流の料金項目を 1～50 件選択してください",
+    "This upstream model is already configured": "この上流モデルは設定済みです",
+    "This plugin has no upstream import catalog": "このプラグインにはインポートできる上流カタログがありません",
+    "Could not read the upstream price catalog": "上流の料金カタログを読み込めませんでした",
+    "The upstream catalog contains duplicate model IDs": "上流カタログに重複するモデル ID があります",
+    "The selected upstream models or prices changed. Refresh the catalog.": "選択した上流モデルまたは料金が変更されました。カタログを更新してください。",
     "Upstream offers": "上流の料金",
     "Upstream offer": "上流モデルと解像度",
     "Public model": "公開モデル",

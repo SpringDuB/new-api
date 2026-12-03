@@ -1,5 +1,17 @@
 {
   "translation": {
+    "Import from upstream": "从上游导入",
+    "Check the duration, reference inputs and cost against the selected 720p per-video template.": "请核对上游的时长、参考素材和成本，再使用所选的 720p 按次模板。",
+    "Refresh catalog": "刷新上游目录",
+    "No new models match an existing template": "没有与现有模板匹配的新型号",
+    "Models requiring a different or unverified profile": "需要单独核对能力的型号",
+    "Capability template": "能力模板",
+    "Select between one and 50 upstream offers": "请选择 1 至 50 条上游报价",
+    "This upstream model is already configured": "该上游型号已配置",
+    "This plugin has no upstream import catalog": "该插件没有可导入的上游目录",
+    "Could not read the upstream price catalog": "无法读取上游价格目录",
+    "The upstream catalog contains duplicate model IDs": "上游目录包含重复的模型 ID",
+    "The selected upstream models or prices changed. Refresh the catalog.": "所选上游型号或报价已变动，请刷新上游目录。",
     "Upstream offers": "上游报价",
     "Upstream offer": "上游型号与分辨率",
     "Public model": "公开模型",

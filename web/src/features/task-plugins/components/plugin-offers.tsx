@@ -11,18 +11,16 @@ import { Combobox } from '@/components/ui/combobox'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Switch } from '@/components/ui/switch'
-import { toIntlLocale } from '@/i18n/languages'
 import { handleServerError } from '@/lib/handle-server-error'
 
 import { getTaskOffers, updateTaskOffer } from '../api'
+import {
+  formatOfferPrice,
+  parseFen,
+  refreshOfferQueries,
+} from '../lib/offer-prices'
 import type { TaskOfferEdit, TaskOfferPreview, TaskPriceOffer } from '../types'
-
-function parseFen(text: string) {
-  if (!text.trim()) return null
-  if (!/^\d{1,5}(\.\d{1,2})?$/.test(text.trim())) return Number.NaN
-  const [yuan, fraction = ''] = text.trim().split('.')
-  return Number(yuan) * 100 + Number(fraction.padEnd(2, '0'))
-}
+import { OfferImportDialog } from './offer-import-dialog'
 
 export function PluginOffers({ pluginKey }: { pluginKey: string }) {
   const { t } = useTranslation()
@@ -31,6 +29,7 @@ export function PluginOffers({ pluginKey }: { pluginKey: string }) {
     queryFn: () => getTaskOffers(pluginKey),
   })
   const [selected, setSelected] = useState('')
+  const [importOpen, setImportOpen] = useState(false)
   if (result.isPending) return <LoadingState />
   if (result.isError) {
     return (
@@ -47,6 +46,21 @@ export function PluginOffers({ pluginKey }: { pluginKey: string }) {
   if (!current) return null
   return (
     <div className='space-y-5'>
+      {result.data.canImport && (
+        <>
+          <Button variant='outline' onClick={() => setImportOpen(true)}>
+            {t('Import from upstream')}
+          </Button>
+          {importOpen && (
+            <OfferImportDialog
+              key={revision}
+              pluginKey={pluginKey}
+              revision={revision}
+              onClose={() => setImportOpen(false)}
+            />
+          )}
+        </>
+      )}
       <div className='space-y-2'>
         <Label htmlFor='upstream-offer'>{t('Upstream offer')}</Label>
         <Combobox
@@ -126,17 +140,7 @@ function OfferForm({
       setReview(null)
       onPublished(`${data.next.wire}\n${data.next.resolution}`)
       toast.success(t('Offer published'))
-      await Promise.all(
-        [
-          ['task-offers', pluginKey],
-          ['task-plugin', pluginKey],
-          ['task-plugin-versions', pluginKey],
-          ['task-plugins'],
-          ['pricing'],
-          ['channels'],
-          ['model-pricing-issues'],
-        ].map((queryKey) => client.invalidateQueries({ queryKey }))
-      )
+      await refreshOfferQueries(client, pluginKey)
     },
     onError: (err) => {
       setReview(null)
@@ -144,19 +148,12 @@ function OfferForm({
       void client.invalidateQueries({ queryKey: ['task-offers', pluginKey] })
     },
   })
-  // The provider contract is always quoted in CNY, independent of site display currency.
-  const price = new Intl.NumberFormat(toIntlLocale(i18n.language), {
-    style: 'currency',
-    currency: 'CNY',
-    minimumFractionDigits: 0,
-    maximumFractionDigits: 3,
-  })
   return (
     <div className='space-y-5'>
       <div className='rounded-md border p-3 text-sm'>
         <span className='text-muted-foreground'>{t('Public model')} </span>
         <code className='break-all'>{current.model}</code> ·{' '}
-        {price.format(current.price)} / {t('request')}
+        {formatOfferPrice(current.price, i18n.language)} / {t('request')}
       </div>
       {current.canClone && !current.template && (
         <label className='flex items-center gap-3'>
@@ -234,7 +231,7 @@ function OfferForm({
                   : t('Disabled')}{' '}
                 →{' '}
                 {review.preview.next.enabled
-                  ? `${review.preview.next.model} (${price.format(review.preview.next.price)})`
+                  ? `${review.preview.next.model} (${formatOfferPrice(review.preview.next.price, i18n.language)})`
                   : t('Disabled')}
               </div>
               {review.preview.channels.length ? (

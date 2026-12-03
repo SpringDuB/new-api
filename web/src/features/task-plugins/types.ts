@@ -239,7 +239,27 @@ export type TaskPriceOffer = TaskOfferEdit & {
   price: number
   canClone: boolean
 }
-export type TaskOfferState = { revision: string; offers: TaskPriceOffer[] }
+export type TaskOfferState = {
+  revision: string
+  offers: TaskPriceOffer[]
+  canImport?: boolean
+}
+export type CatalogOffer = {
+  wire: string
+  details?: string
+  templates: string[]
+  costFen: number | null
+  quote: string
+}
+export type TaskOfferCatalog = {
+  candidates: CatalogOffer[]
+  unmatched: string[]
+}
+export type TaskOfferImport = TaskOfferEdit & { quote: string }
+export type TaskOfferBatch = Pick<
+  TaskOfferPreview,
+  'channels' | 'confirmation' | 'version'
+> & { offers: TaskPriceOffer[] }
 export type TaskOfferPreview = {
   previous: TaskPriceOffer | null
   next: TaskPriceOffer

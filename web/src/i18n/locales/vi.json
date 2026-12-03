@@ -1,5 +1,17 @@
 {
   "translation": {
+    "Import from upstream": "Nhập từ nhà cung cấp",
+    "Check the duration, reference inputs and cost against the selected 720p per-video template.": "Hãy đối chiếu thời lượng, tư liệu tham chiếu và giá vốn với mẫu 720p tính phí theo video đã chọn.",
+    "Refresh catalog": "Làm mới danh mục",
+    "No new models match an existing template": "Không có mô hình mới nào khớp với mẫu hiện có",
+    "Models requiring a different or unverified profile": "Các mô hình cần đối chiếu khả năng riêng",
+    "Capability template": "Mẫu khả năng",
+    "Select between one and 50 upstream offers": "Chọn từ 1 đến 50 báo giá của nhà cung cấp",
+    "This upstream model is already configured": "Mô hình này của nhà cung cấp đã được cấu hình",
+    "This plugin has no upstream import catalog": "Plugin này không có danh mục của nhà cung cấp để nhập",
+    "Could not read the upstream price catalog": "Không đọc được danh mục giá của nhà cung cấp",
+    "The upstream catalog contains duplicate model IDs": "Danh mục của nhà cung cấp chứa ID mô hình trùng lặp",
+    "The selected upstream models or prices changed. Refresh the catalog.": "Mô hình hoặc báo giá đã chọn đã thay đổi. Hãy làm mới danh mục.",
     "Upstream offers": "Báo giá nhà cung cấp",
     "Upstream offer": "Mô hình và độ phân giải của nhà cung cấp",
     "Public model": "Mô hình công khai",

@@ -53,7 +53,8 @@ func taskOfferChannelChange(ch Channel, before, after []TaskPriceOffer, edited T
 			allSubscribed = allSubscribed && slices.Contains(models, offer.Model)
 		}
 	}
-	if priorID == "" && edited.Template != "" {
+	isNew := priorID == ""
+	if isNew && edited.Template != "" {
 		for _, offer := range before {
 			if offer.Wire == edited.Template && offer.Resolution == edited.Resolution {
 				priorID = offer.Model
@@ -66,7 +67,7 @@ func taskOfferChannelChange(ch Channel, before, after []TaskPriceOffer, edited T
 	if edited.Enabled && follow && !slices.Contains(models, edited.Model) {
 		change.Add = []string{edited.Model}
 	}
-	if priorID != "" && slices.Contains(models, priorID) && !slices.ContainsFunc(after, func(row TaskPriceOffer) bool { return row.Enabled && row.Model == priorID }) {
+	if !isNew && slices.Contains(models, priorID) && !slices.ContainsFunc(after, func(row TaskPriceOffer) bool { return row.Enabled && row.Model == priorID }) {
 		change.Remove = []string{priorID}
 	}
 	// An alias explicitly pinned to a wire may go stale even when a sibling
@@ -77,7 +78,7 @@ func taskOfferChannelChange(ch Channel, before, after []TaskPriceOffer, edited T
 			return change, fmt.Errorf("channel %d has invalid model mapping", ch.Id)
 		}
 	}
-	if !edited.Enabled || (priorID != "" && priorID != edited.Model) {
+	if !isNew && (!edited.Enabled || priorID != edited.Model) {
 		for alias, target := range mappings {
 			if slices.Contains(models, alias) && (target == edited.Wire || slices.Contains(edited.Aliases, target) || alias == priorID || target == priorID) {
 				return change, fmt.Errorf("channel %d pins %q to %q; update that model mapping before publishing", ch.Id, alias, target)
@@ -92,7 +93,7 @@ func taskOfferChannelChange(ch Channel, before, after []TaskPriceOffer, edited T
 
 // Preview and commit use exactly the same channel projection. The commit computes
 // the diff under row locks and compares it to the preview before writing anything.
-func taskOfferChannels(db *gorm.DB, key string, before, after []TaskPriceOffer, edited TaskPriceOffer, lock bool) ([]OfferChannelChange, map[int]Channel, error) {
+func taskOfferChannels(db *gorm.DB, key string, before, after, edited []TaskPriceOffer, lock bool) ([]OfferChannelChange, map[int]Channel, error) {
 	var channels []Channel
 	query := db.Select("id", "type", "name", "setting", "models", "model_mapping", "status", "group", "priority", "weight", "tag").Where("type IN ?", []int{constant.ChannelTypeTaskPlugin, constant.ChannelTypeNewAPI}).Order("id")
 	if lock {
@@ -107,9 +108,22 @@ func taskOfferChannels(db *gorm.DB, key string, before, after []TaskPriceOffer, 
 		if !ch.GetSetting().BindsTaskPlugin(key) {
 			continue
 		}
-		change, err := taskOfferChannelChange(ch, before, after, edited)
-		if err != nil {
-			return nil, nil, err
+		change := OfferChannelChange{ID: ch.Id, Name: ch.Name}
+		for _, offer := range edited {
+			part, err := taskOfferChannelChange(ch, before, after, offer)
+			if err != nil {
+				return nil, nil, err
+			}
+			for _, id := range part.Add {
+				if !slices.Contains(change.Add, id) {
+					change.Add = append(change.Add, id)
+				}
+			}
+			for _, id := range part.Remove {
+				if !slices.Contains(change.Remove, id) {
+					change.Remove = append(change.Remove, id)
+				}
+			}
 		}
 		if len(change.Add)+len(change.Remove) == 0 {
 			continue
@@ -120,12 +134,12 @@ func taskOfferChannels(db *gorm.DB, key string, before, after []TaskPriceOffer, 
 	return changes, bound, nil
 }
 
-func PreviewTaskOfferChannels(key string, before, after []TaskPriceOffer, edited TaskPriceOffer) ([]OfferChannelChange, error) {
+func PreviewTaskOfferChannels(key string, before, after, edited []TaskPriceOffer) ([]OfferChannelChange, error) {
 	changes, _, err := taskOfferChannels(DB, key, before, after, edited, false)
 	return changes, err
 }
 
-func PublishTaskOffer(plugin TaskPlugin, activeHash string, factory *TaskPlugin, before, after []TaskPriceOffer, edited TaskPriceOffer, preview []OfferChannelChange) error {
+func PublishTaskOffer(plugin TaskPlugin, activeHash string, factory *TaskPlugin, before, after, edited []TaskPriceOffer, preview []OfferChannelChange) error {
 	return DB.Transaction(func(tx *gorm.DB) error {
 		// The first edit has no override row to lock. Persist the immutable factory
 		// version under the existing unique (key,version) constraint as the baseline.

@@ -29,6 +29,9 @@ import type {
   TaskPluginUsage,
   TaskPluginDryRunRequest,
   TaskOfferEdit,
+  TaskOfferCatalog,
+  TaskOfferImport,
+  TaskOfferBatch,
   TaskOfferState,
   TaskOfferPreview,
 } from './types'
@@ -221,6 +224,28 @@ export async function updateTaskOffer(
   const response = await api.post<ApiResponse<TaskOfferPreview>>(
     `/api/plugin/task/${encodeURIComponent(key)}/offers`,
     { revision, offer, confirmation },
+    mutationConfig
+  )
+  return requireSuccess(response.data)
+}
+
+export async function discoverTaskOffers(key: string) {
+  const response = await api.get<ApiResponse<TaskOfferCatalog>>(
+    `/api/plugin/task/${encodeURIComponent(key)}/offers`,
+    { params: { discover: true }, ...mutationConfig }
+  )
+  return requireSuccess(response.data)
+}
+
+export async function importTaskOffers(
+  key: string,
+  revision: string,
+  imports: TaskOfferImport[],
+  confirmation?: string
+) {
+  const response = await api.post<ApiResponse<TaskOfferBatch>>(
+    `/api/plugin/task/${encodeURIComponent(key)}/offers`,
+    { revision, imports, confirmation },
     mutationConfig
   )
   return requireSuccess(response.data)

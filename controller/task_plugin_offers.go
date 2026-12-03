@@ -30,6 +30,8 @@ type taskOfferBook struct {
 	Changes []model.TaskOfferEdit `json:"changes"`
 }
 type taskOfferState struct {
+	defaults   map[string]jsplugin.ModelDefaults
+	CanImport  bool                   `json:"canImport,omitempty"`
 	Source     string                 `json:"-"`
 	ActiveHash string                 `json:"-"`
 	Version    string                 `json:"-"`
@@ -70,6 +72,11 @@ func activeTaskOffers(ctx context.Context, key string) (taskOfferState, error) {
 	if err = current.Engine.CallInto(ctx, &state.Offers, "listPricingOffers"); err != nil {
 		return state, err
 	}
+	_, catalogSupported := offerCatalogOrigins[key]
+	state.CanImport = catalogSupported && slices.ContainsFunc(state.Offers, func(o model.TaskPriceOffer) bool {
+		return o.Enabled && o.CanClone && o.Template == "" && o.Resolution == "720p"
+	})
+	state.defaults = current.Meta.ModelDefaults
 	state.Version = current.Meta.Version
 	state.Revision = fmt.Sprintf("%x", sha256.Sum256([]byte(state.Source)))
 	return state, nil
@@ -79,6 +86,15 @@ func GetTaskOffers(c *gin.Context) {
 	state, err := activeTaskOffers(c.Request.Context(), c.Param("key"))
 	if err != nil {
 		common.ApiError(c, err)
+		return
+	}
+	if c.Query("discover") == "true" {
+		catalog, err := discoverTaskOffers(c.Request.Context(), c.Param("key"), state)
+		if err != nil {
+			common.ApiError(c, err)
+			return
+		}
+		common.ApiSuccess(c, catalog)
 		return
 	}
 	common.ApiSuccess(c, state)
@@ -92,21 +108,24 @@ type taskOfferPreview struct {
 	Confirmation string                     `json:"confirmation"`
 }
 
-// Only the JSON between the two literal markers may change. JS evaluation and
-// price-band selection stay in the plugin. The UI never provides program source.
-func prepareTaskOffer(ctx context.Context, key string, state taskOfferState, edit model.TaskOfferEdit) (taskOfferPreview, model.TaskPlugin, []model.TaskPriceOffer, error) {
-	var preview taskOfferPreview
-	var release model.TaskPlugin
+type taskOfferBatch struct {
+	Version      string                     `json:"version"`
+	Offers       []model.TaskPriceOffer     `json:"offers"`
+	Channels     []model.OfferChannelChange `json:"channels"`
+	Confirmation string                     `json:"confirmation"`
+}
+
+func validateTaskOffer(state taskOfferState, edit model.TaskOfferEdit, additionsOnly bool) (*model.TaskPriceOffer, error) {
 	for _, value := range []*int{edit.CostFen, edit.SaleFen} {
 		if value != nil && (*value < 1 || *value > 1000000) {
-			return preview, release, nil, errors.New("Enter a positive price of at most CNY 10,000")
+			return nil, errors.New("Enter a positive price of at most CNY 10,000")
 		}
 	}
 	if edit.CostFen == nil && edit.SaleFen == nil {
-		return preview, release, nil, errors.New("Enter an upstream cost or a fixed sale price")
+		return nil, errors.New("Enter an upstream cost or a fixed sale price")
 	}
 	if edit.CostFen != nil && edit.SaleFen != nil && *edit.SaleFen < *edit.CostFen {
-		return preview, release, nil, errors.New("Sale price is below the upstream cost")
+		return nil, errors.New("Sale price is below the upstream cost")
 	}
 	validTemplate := false
 	for i := range state.Offers {
@@ -114,23 +133,32 @@ func prepareTaskOffer(ctx context.Context, key string, state taskOfferState, edi
 		if offer.Resolution != edit.Resolution {
 			continue
 		}
+		if additionsOnly && (strings.EqualFold(offer.Wire, edit.Wire) || slices.ContainsFunc(offer.Aliases, func(alias string) bool { return strings.EqualFold(alias, edit.Wire) })) {
+			return nil, errors.New("This upstream model is already configured")
+		}
 		if offer.Wire == edit.Wire {
-			preview.Previous = offer
+			if edit.Template != offer.Template || (offer.CostFen != nil && edit.CostFen == nil) {
+				return nil, errors.New("Preserve the existing cost and capability profile")
+			}
+			if reflect.DeepEqual(offer.TaskOfferEdit, edit) {
+				return nil, errors.New("No changes to preview")
+			}
+			return offer, nil
 		}
 		if offer.Wire == edit.Template && offer.Template == "" && offer.CanClone {
 			validTemplate = true
 		}
 	}
-	if previous := preview.Previous; previous != nil {
-		if edit.Template != previous.Template || (previous.CostFen != nil && edit.CostFen == nil) {
-			return preview, release, nil, errors.New("Preserve the existing cost and capability profile")
-		}
-		if reflect.DeepEqual(previous.TaskOfferEdit, edit) {
-			return preview, release, nil, errors.New("No changes to preview")
-		}
-	} else if !validTemplate || !offerWireName.MatchString(edit.Wire) || strings.TrimSpace(edit.Wire) != edit.Wire || edit.CostFen == nil || !edit.Enabled {
-		return preview, release, nil, errors.New("Choose a supported capability profile and a new upstream model ID")
+	if !validTemplate || !offerWireName.MatchString(edit.Wire) || strings.TrimSpace(edit.Wire) != edit.Wire || edit.CostFen == nil || !edit.Enabled {
+		return nil, errors.New("Choose a supported capability profile and a new upstream model ID")
 	}
+	return nil, nil
+}
+
+// A reviewed batch produces one immutable plugin version and one channel diff.
+func prepareTaskOffers(ctx context.Context, key string, state taskOfferState, edits []model.TaskOfferEdit) (taskOfferBatch, model.TaskPlugin, []model.TaskPriceOffer, error) {
+	var preview taskOfferBatch
+	var release model.TaskPlugin
 	prefix, rest, _ := strings.Cut(state.Source, offerStart)
 	literal, suffix, ok := strings.Cut(rest, offerEnd)
 	var book taskOfferBook
@@ -140,13 +168,15 @@ func prepareTaskOffer(ctx context.Context, key string, state taskOfferState, edi
 	if err := common.UnmarshalJsonStr(literal, &book); err != nil {
 		return preview, release, nil, err
 	}
-	index := slices.IndexFunc(book.Changes, func(change model.TaskOfferEdit) bool {
-		return change.Wire == edit.Wire && change.Resolution == edit.Resolution
-	})
-	if index < 0 {
-		book.Changes = append(book.Changes, edit)
-	} else {
-		book.Changes[index] = edit
+	for _, edit := range edits {
+		index := slices.IndexFunc(book.Changes, func(change model.TaskOfferEdit) bool {
+			return change.Wire == edit.Wire && change.Resolution == edit.Resolution
+		})
+		if index < 0 {
+			book.Changes = append(book.Changes, edit)
+		} else {
+			book.Changes[index] = edit
+		}
 	}
 	data, err := common.Marshal(book)
 	if err != nil {
@@ -162,7 +192,7 @@ func prepareTaskOffer(ctx context.Context, key string, state taskOfferState, edi
 	source := prefix + offerStart + string(data) + offerEnd + suffix
 	loaded, err := jsplugin.CompilePlugin(source, jsplugin.Options{Key: key, Version: book.Version})
 	if err != nil {
-		if !edit.Enabled && strings.Contains(err.Error(), "models must contain at least one model") {
+		if len(edits) == 1 && !edits[0].Enabled && strings.Contains(err.Error(), "models must contain at least one model") {
 			return preview, release, nil, errors.New("Disable the plugin to take its last offer offline")
 		}
 		return preview, release, nil, err
@@ -177,20 +207,24 @@ func prepareTaskOffer(ctx context.Context, key string, state taskOfferState, edi
 	if err = loaded.Engine.CallInto(ctx, &after, "listPricingOffers"); err != nil {
 		return preview, release, nil, err
 	}
-	i := slices.IndexFunc(after, func(o model.TaskPriceOffer) bool { return o.Wire == edit.Wire && o.Resolution == edit.Resolution })
-	if i < 0 {
-		return preview, release, nil, errors.New("The updated plugin has no matching offer")
-	}
-	preview.Next, preview.Version = after[i], loaded.Meta.Version
-	if preview.Next.Enabled {
-		id := preview.Next.Model
-		defaults, ok := loaded.Meta.DefaultsForModel(id)
-		expr, priced := billing_setting.ResolveTaskBillingExprForPlugin(loaded.Meta, id, id)
-		if !ok || !priced || expr != defaults.BillingExpr {
-			return preview, release, nil, fmt.Errorf("%s has an explicit price that differs from this offer", id)
+	preview.Version = loaded.Meta.Version
+	for _, edit := range edits {
+		i := slices.IndexFunc(after, func(o model.TaskPriceOffer) bool { return o.Wire == edit.Wire && o.Resolution == edit.Resolution })
+		if i < 0 {
+			return preview, release, nil, errors.New("The updated plugin has no matching offer")
 		}
+		next := after[i]
+		if next.Enabled {
+			id := next.Model
+			defaults, ok := loaded.Meta.DefaultsForModel(id)
+			expr, priced := billing_setting.ResolveTaskBillingExprForPlugin(loaded.Meta, id, id)
+			if !ok || !priced || expr != defaults.BillingExpr {
+				return preview, release, nil, fmt.Errorf("%s has an explicit price that differs from this offer", id)
+			}
+		}
+		preview.Offers = append(preview.Offers, next)
 	}
-	preview.Channels, err = model.PreviewTaskOfferChannels(key, state.Offers, after, preview.Next)
+	preview.Channels, err = model.PreviewTaskOfferChannels(key, state.Offers, after, preview.Offers)
 	if err != nil {
 		return preview, release, nil, err
 	}
@@ -200,15 +234,19 @@ func prepareTaskOffer(ctx context.Context, key string, state taskOfferState, edi
 		return preview, release, nil, err
 	}
 	preview.Confirmation = fmt.Sprintf("%x", sha256.Sum256(append([]byte(hash), diff...)))
-	release = model.TaskPlugin{Key: key, APIVersion: loaded.Meta.APIVersion, Version: loaded.Meta.Version, Source: model.LongText(source), SourceHash: hash, Remark: "Seedance offer · " + edit.Wire + " · " + edit.Resolution}
+	release = model.TaskPlugin{Key: key, APIVersion: loaded.Meta.APIVersion, Version: loaded.Meta.Version, Source: model.LongText(source), SourceHash: hash, Remark: "Seedance offer · " + edits[0].Wire + " · " + edits[0].Resolution}
+	if len(edits) > 1 {
+		release.Remark = fmt.Sprintf("Import %d Seedance offers", len(edits))
+	}
 	return preview, release, after, nil
 }
 
 func UpdateTaskOffer(c *gin.Context) {
 	var request struct {
-		Revision     string              `json:"revision" binding:"required"`
-		Offer        model.TaskOfferEdit `json:"offer" binding:"required"`
-		Confirmation string              `json:"confirmation"`
+		Revision     string               `json:"revision" binding:"required"`
+		Offer        *model.TaskOfferEdit `json:"offer"`
+		Imports      []taskOfferImport    `json:"imports"`
+		Confirmation string               `json:"confirmation"`
 	}
 	if err := c.ShouldBindJSON(&request); err != nil {
 		common.ApiError(c, err)
@@ -224,7 +262,23 @@ func UpdateTaskOffer(c *gin.Context) {
 		common.ApiErrorT(c, "Offers changed since this page was opened. Reload and preview again.")
 		return
 	}
-	preview, release, after, err := prepareTaskOffer(c.Request.Context(), key, state, request.Offer)
+	var edits []model.TaskOfferEdit
+	var previous *model.TaskPriceOffer
+	switch {
+	case request.Offer != nil && len(request.Imports) == 0:
+		previous, err = validateTaskOffer(state, *request.Offer, false)
+		edits = []model.TaskOfferEdit{*request.Offer}
+	case request.Offer == nil && len(request.Imports) >= 1 && len(request.Imports) <= 50:
+		edits, err = validateCatalogImports(c.Request.Context(), key, state, request.Imports)
+	default:
+		common.ApiErrorT(c, "Select between one and 50 upstream offers")
+		return
+	}
+	if err != nil {
+		common.ApiError(c, err)
+		return
+	}
+	preview, release, after, err := prepareTaskOffers(c.Request.Context(), key, state, edits)
 	if err != nil {
 		common.ApiError(c, err)
 		return
@@ -238,7 +292,7 @@ func UpdateTaskOffer(c *gin.Context) {
 		if state.ActiveHash == "" {
 			factory = &model.TaskPlugin{Key: key, APIVersion: 1, Version: state.Version, Source: model.LongText(state.Source), SourceHash: state.Revision, Active: true, Enabled: true}
 		}
-		if err = model.PublishTaskOffer(release, state.ActiveHash, factory, state.Offers, after, preview.Next, preview.Channels); err != nil {
+		if err = model.PublishTaskOffer(release, state.ActiveHash, factory, state.Offers, after, preview.Offers, preview.Channels); err != nil {
 			common.ApiError(c, err)
 			return
 		}
@@ -247,7 +301,20 @@ func UpdateTaskOffer(c *gin.Context) {
 			return
 		}
 		model.InitChannelCache()
-		recordManageAudit(c, "task_plugin.offer.publish", map[string]any{"plugin": key, "version": release.Version, "wire": preview.Next.Wire, "model": preview.Next.Model, "enabled": preview.Next.Enabled})
+		if request.Offer != nil {
+			next := preview.Offers[0]
+			recordManageAudit(c, "task_plugin.offer.publish", map[string]any{"plugin": key, "version": release.Version, "wire": next.Wire, "model": next.Model, "enabled": next.Enabled})
+		} else {
+			wires := make([]string, 0, len(edits))
+			for _, e := range edits {
+				wires = append(wires, e.Wire)
+			}
+			recordManageAudit(c, "task_plugin.offer.publish", map[string]any{"plugin": key, "version": release.Version, "models": wires})
+		}
+	}
+	if request.Offer != nil {
+		common.ApiSuccess(c, taskOfferPreview{Version: preview.Version, Previous: previous, Next: preview.Offers[0], Channels: preview.Channels, Confirmation: preview.Confirmation})
+		return
 	}
 	common.ApiSuccess(c, preview)
 }

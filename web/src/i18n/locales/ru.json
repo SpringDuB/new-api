@@ -1,5 +1,17 @@
 {
   "translation": {
+    "Import from upstream": "Импортировать у поставщика",
+    "Check the duration, reference inputs and cost against the selected 720p per-video template.": "Сверьте длительность, референсы и себестоимость с выбранным шаблоном 720p с оплатой за видео.",
+    "Refresh catalog": "Обновить каталог",
+    "No new models match an existing template": "Новые модели, соответствующие имеющимся шаблонам, отсутствуют",
+    "Models requiring a different or unverified profile": "Модели, возможности которых нужно проверить отдельно",
+    "Capability template": "Шаблон возможностей",
+    "Select between one and 50 upstream offers": "Выберите от 1 до 50 предложений поставщика",
+    "This upstream model is already configured": "Эта модель поставщика уже настроена",
+    "This plugin has no upstream import catalog": "У этого плагина нет каталога для импорта",
+    "Could not read the upstream price catalog": "Не удалось прочитать каталог цен поставщика",
+    "The upstream catalog contains duplicate model IDs": "В каталоге поставщика повторяются идентификаторы моделей",
+    "The selected upstream models or prices changed. Refresh the catalog.": "Выбранные модели или цены изменились. Обновите каталог.",
     "Upstream offers": "Предложения поставщиков",
     "Upstream offer": "Модель и разрешение поставщика",
     "Public model": "Публичная модель",

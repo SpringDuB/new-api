@@ -1,5 +1,17 @@
 {
   "translation": {
+    "Import from upstream": "Importer depuis le fournisseur",
+    "Check the duration, reference inputs and cost against the selected 720p per-video template.": "Vérifiez la durée, les médias de référence et le coût avec le modèle 720p facturé par vidéo.",
+    "Refresh catalog": "Actualiser le catalogue",
+    "No new models match an existing template": "Aucun nouveau modèle ne correspond à un modèle de configuration existant",
+    "Models requiring a different or unverified profile": "Modèles dont les capacités doivent être vérifiées séparément",
+    "Capability template": "Profil de capacités",
+    "Select between one and 50 upstream offers": "Sélectionnez entre 1 et 50 offres du fournisseur",
+    "This upstream model is already configured": "Ce modèle du fournisseur est déjà configuré",
+    "This plugin has no upstream import catalog": "Ce plugin ne dispose pas de catalogue fournisseur à importer",
+    "Could not read the upstream price catalog": "Impossible de lire le catalogue de prix du fournisseur",
+    "The upstream catalog contains duplicate model IDs": "Le catalogue du fournisseur contient des identifiants de modèle en double",
+    "The selected upstream models or prices changed. Refresh the catalog.": "Les modèles ou les prix sélectionnés ont changé. Actualisez le catalogue.",
     "Upstream offers": "Offres des fournisseurs",
     "Upstream offer": "Modèle et résolution du fournisseur",
     "Public model": "Modèle public",

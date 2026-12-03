@@ -1,5 +1,17 @@
 {
   "translation": {
+    "Import from upstream": "Import from upstream",
+    "Check the duration, reference inputs and cost against the selected 720p per-video template.": "Check the duration, reference inputs and cost against the selected 720p per-video template.",
+    "Refresh catalog": "Refresh catalog",
+    "No new models match an existing template": "No new models match an existing template",
+    "Models requiring a different or unverified profile": "Models requiring a different or unverified profile",
+    "Capability template": "Capability template",
+    "Select between one and 50 upstream offers": "Select between one and 50 upstream offers",
+    "This upstream model is already configured": "This upstream model is already configured",
+    "This plugin has no upstream import catalog": "This plugin has no upstream import catalog",
+    "Could not read the upstream price catalog": "Could not read the upstream price catalog",
+    "The upstream catalog contains duplicate model IDs": "The upstream catalog contains duplicate model IDs",
+    "The selected upstream models or prices changed. Refresh the catalog.": "The selected upstream models or prices changed. Refresh the catalog.",
     "Upstream offers": "Upstream offers",
     "Upstream offer": "Upstream offer",
     "Public model": "Public model",
