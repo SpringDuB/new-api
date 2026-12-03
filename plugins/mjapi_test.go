@@ -1,11 +1,14 @@
 package plugins_test
 
 import (
+	"bytes"
 	"context"
 	"io"
 	"maps"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"net/textproto"
 	"os"
 	"slices"
 	"strconv"
@@ -14,11 +17,14 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/pkg/billingexpr"
 	"github.com/QuantumNous/new-api/pkg/jsplugin"
 	taskplugin "github.com/QuantumNous/new-api/relay/channel/task/jsplugin"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	"github.com/QuantumNous/new-api/service"
+	"github.com/QuantumNous/new-api/setting/system_setting"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -435,8 +441,9 @@ func TestMJAPIImageEditReferences(t *testing.T) {
 		quantity     int
 		upstreamSize string
 		wantError    string
+		operation    string
 	}{
-		{name: "canvas URL references", body: gin.H{"images": refs[:10], "size": "2k"}, quantity: 10, upstreamSize: "2048x2048"},
+		{name: "canvas URL references", body: gin.H{"images": refs[:10], "size": "2k"}, quantity: 10, upstreamSize: "2048x2048", operation: "generate"},
 		{name: "multipart reference files", body: gin.H{"resolution": "4k"}, files: files[:10], quantity: 10, upstreamSize: "3072x3072"},
 		{name: "existing pixel size and URL", body: gin.H{"image": "https://cdn.example/0.png", "size": "3840x2160"}, quantity: 1, upstreamSize: "3840x2160"},
 		{name: "too many URLs", body: gin.H{"images": refs}, wantError: "At most 10 reference images"},
@@ -459,7 +466,11 @@ func TestMJAPIImageEditReferences(t *testing.T) {
 				Action      string
 				RequestBody gin.H
 			}
-			decodeErr := p.Engine.CallPathInto(t.Context(), &intent, "protocols", []string{"openai_image", "decodeRequest"}, gin.H{"model": modelName, "body": protocolBody, "operation": "edit"})
+			operation := tc.operation
+			if operation == "" {
+				operation = "edit"
+			}
+			decodeErr := p.Engine.CallPathInto(t.Context(), &intent, "protocols", []string{"openai_image", "decodeRequest"}, gin.H{"model": modelName, "body": protocolBody, "operation": operation})
 			driver := gin.H{"model": modelName, "requestBody": body, "action": "edit", "files": tc.files, "publicTaskId": "task_public", "baseUrl": "https://channel.example"}
 			var facts map[string]any
 			if tc.wantError != "" {
@@ -473,18 +484,148 @@ func TestMJAPIImageEditReferences(t *testing.T) {
 			require.NoError(t, p.Engine.CallInto(t.Context(), &facts, "extractUsage", driver))
 			assert.Equal(t, map[string]any{"image_count": float64(1)}, facts)
 			var submit struct {
-				Body struct {
-					Size   string
-					Images []any
-				}
+				URL, BodyType string
+				Parts         []map[string]any
 			}
 			require.NoError(t, p.Engine.CallInto(t.Context(), &submit, "buildSubmitRequest", driver))
-			assert.Equal(t, tc.upstreamSize, submit.Body.Size)
-			require.Len(t, submit.Body.Images, tc.quantity)
-			if tc.files == nil {
-				assert.Equal(t, "https://cdn.example/0.png", submit.Body.Images[0])
+			assert.Equal(t, "https://channel.example/v1/images/edits", submit.URL)
+			assert.Equal(t, "multipart", submit.BodyType)
+			assert.Contains(t, submit.Parts, map[string]any{"name": "size", "value": tc.upstreamSize})
+			field := "image"
+			if tc.quantity > 1 {
+				field = "image[]"
+			}
+			var submitted []map[string]any
+			for _, part := range submit.Parts {
+				if part["name"] == field {
+					submitted = append(submitted, part)
+				}
+			}
+			require.Len(t, submitted, tc.quantity)
+			for i, part := range submitted {
+				if tc.files == nil {
+					assert.Equal(t, map[string]any{"name": field, "imageURL": "https://cdn.example/" + strconv.Itoa(i) + ".png"}, part)
+				} else {
+					assert.Equal(t, map[string]any{"name": field, "fileRef": strconv.Itoa(i)}, part)
+				}
+			}
+		})
+	}
+}
+
+func TestMJAPIImageEditSendsReferenceFiles(t *testing.T) {
+	service.InitHttpClient()
+	fetchSetting := system_setting.GetFetchSetting()
+	previousFetch := *fetchSetting
+	*fetchSetting = system_setting.FetchSetting{
+		EnableSSRFProtection: true,
+		AllowPrivateIp:       true,
+		AllowedPorts:         []string{"1-65535"},
+	}
+	t.Cleanup(func() { *fetchSetting = previousFetch })
+
+	const image = "\x89PNG\r\n\x1a\nreference fixture"
+	const modelName = "gpt-image-2.5"
+	const path = "/v1/images/edits"
+	asset := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Empty(t, r.Header.Get("Authorization"))
+		assert.Empty(t, r.Header.Get("Cookie"))
+		assert.Equal(t, "fixture+value", r.URL.Query().Get("Signature"))
+		switch r.URL.Path {
+		case "/reference.png":
+			_, _ = io.WriteString(w, image)
+		case "/bad.png":
+			_, _ = io.WriteString(w, "not an image")
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(asset.Close)
+	for _, tc := range []struct {
+		name, imagePath, wantError string
+	}{
+		{name: "reference URL", imagePath: "/reference.png"},
+		{name: "uploaded file"},
+		{name: "invalid image URL response", imagePath: "/bad.png", wantError: "Reference image must be PNG, JPEG, or WebP"},
+		{name: "blocked reference URL", imagePath: "/reference.png", wantError: "Could not download the reference image"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fetchSetting.AllowPrivateIp = tc.name != "blocked reference URL"
+			var body io.Reader
+			contentType := "application/json"
+			if tc.imagePath == "" {
+				var buffer bytes.Buffer
+				writer := multipart.NewWriter(&buffer)
+				require.NoError(t, writer.WriteField("model", modelName))
+				require.NoError(t, writer.WriteField("prompt", "make the reference monochrome"))
+				require.NoError(t, writer.WriteField("resolution", "4K"))
+				file, err := writer.CreatePart(textproto.MIMEHeader{
+					"Content-Disposition": {`form-data; name="image[]"; filename="fixture.png"`},
+					"Content-Type":        {"image/png"},
+				})
+				require.NoError(t, err)
+				_, err = io.WriteString(file, image)
+				require.NoError(t, err)
+				require.NoError(t, writer.Close())
+				body, contentType = &buffer, writer.FormDataContentType()
 			} else {
-				assert.Equal(t, map[string]any{"__fileRef": "0", "encoding": "dataUrl", "mimeType": "image/png"}, submit.Body.Images[0])
+				payload, err := common.Marshal(gin.H{"model": modelName, "prompt": "make the reference monochrome", "resolution": "4K", "aspect_ratio": "1:1", "images": []string{asset.URL + tc.imagePath + "?Signature=fixture%2Bvalue"}})
+				require.NoError(t, err)
+				body = bytes.NewReader(payload)
+			}
+			router := gin.New()
+			router.POST(path, middleware.PinTaskPluginEndpoint(), middleware.PrepareTaskPluginEndpoint(), func(c *gin.Context) {
+				pin := c.MustGet(jsplugin.ContextKeyPinnedEndpoint).(jsplugin.PinnedEndpoint)
+				info := &relaycommon.RelayInfo{
+					OriginModelName: modelName,
+					ChannelMeta:     &relaycommon.ChannelMeta{ChannelBaseUrl: "https://channel.example", UpstreamModelName: modelName, ApiKey: "vendor-key"},
+					TaskRelayInfo:   &relaycommon.TaskRelayInfo{PublicTaskID: "task_fixture"},
+				}
+				adaptor := taskplugin.New(pin.Plugin)
+				adaptor.Init(info)
+				taskErr := adaptor.ValidateRequestAndSetAction(c, info)
+				if tc.wantError != "" {
+					require.NotNil(t, taskErr)
+					require.ErrorContains(t, taskErr.Error, tc.wantError)
+					assert.Equal(t, http.StatusBadRequest, taskErr.StatusCode)
+					c.Status(taskErr.StatusCode)
+					return
+				}
+				require.Nil(t, taskErr)
+				facts, err := adaptor.ExtractUsageFactsValidated(c, info)
+				require.NoError(t, err)
+				assert.EqualValues(t, 1, facts["image_count"])
+				built, err := adaptor.BuildRequestBody(c, info)
+				require.NoError(t, err)
+				address, err := adaptor.BuildRequestURL(info)
+				require.NoError(t, err)
+				assert.Equal(t, "https://channel.example"+path, address)
+				upstream, err := http.NewRequestWithContext(t.Context(), http.MethodPost, address, built)
+				require.NoError(t, err)
+				require.NoError(t, adaptor.BuildRequestHeader(c, upstream, info))
+				assert.Equal(t, "Bearer vendor-key", upstream.Header.Get("Authorization"))
+				require.NoError(t, upstream.ParseMultipartForm(1<<20))
+				t.Cleanup(func() { require.NoError(t, upstream.MultipartForm.RemoveAll()) })
+				assert.Equal(t, "3072x3072", upstream.FormValue("size"))
+				file, header, err := upstream.FormFile("image")
+				require.NoError(t, err)
+				t.Cleanup(func() { require.NoError(t, file.Close()) })
+				sent, err := io.ReadAll(file)
+				require.NoError(t, err)
+				assert.Equal(t, "image/png", header.Header.Get("Content-Type"))
+				assert.Equal(t, image, string(sent))
+				c.Status(http.StatusNoContent)
+			})
+			request := httptest.NewRequest(http.MethodPost, path, body)
+			request.Header.Set("Content-Type", contentType)
+			request.Header.Set("Authorization", "Bearer client-key")
+			request.Header.Set("Cookie", "session=client-session")
+			recorder := httptest.NewRecorder()
+			router.ServeHTTP(recorder, request)
+			if tc.wantError != "" {
+				assert.Equal(t, http.StatusBadRequest, recorder.Code, recorder.Body.String())
+			} else {
+				assert.Equal(t, http.StatusNoContent, recorder.Code, recorder.Body.String())
 			}
 		})
 	}

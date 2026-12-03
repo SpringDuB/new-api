@@ -3,7 +3,7 @@
 const ratios = ["16:9", "9:16", "1:1", "4:3", "3:4", "21:9"];
 // A versioned, data-only override for flat Seedance video offers. The admin editor
 // replaces only this JSON literal. Keep technical capability profiles in the driver.
-const offerBook = /*@offer-book*/{"version":"1.3.0","changes":[]}/*@end-offer-book*/;
+const offerBook = /*@offer-book*/{"version":"1.4.0","changes":[]}/*@end-offer-book*/;
 const offerRows = [];
 const offerOverrides = new Map(offerBook.changes.map(change => [change.wire + "\n" + change.resolution, change]));
 
@@ -93,7 +93,7 @@ usageProfiles.push({ models: images, schema: { image_count: { type: "number", un
 export const meta = {
   apiVersion: 1, key: "mjapi", name: "MJAPI", baseUrl: "https://mjapi.top", website: "https://mjapi.top", version: offerBook.version, author: { name: "QuantumNous" },
   description: { en: "Video and image generation", zh: "视频与图像生成" }, fetchMode: "per_task", upstreams: ["vendor"],
-  requiredCapabilities: ["submit-no-retry@1", "json-file-upload@1"],
+  requiredCapabilities: ["submit-no-retry@1", "multipart-image-url@1"],
   protocols: [{ name: "openai_video", models: Object.keys(videos) }, { name: "openai_image", models: images }], models: Object.keys(modelDefaults), modelDefaults, usageProfiles,
 };
 
@@ -240,15 +240,14 @@ function imageOrder(ctx, model) {
   const files = ctx.files || [];
   if (urls.length + files.length > maxImageReferences) throw new Error(`At most ${maxImageReferences} reference images are supported`);
   if (urls.length && files.length) throw new Error("Use reference URLs or image files separately");
-  const inputs = urls.map(item => mediaURL(item?.image_url ?? item));
+  const inputs = urls.map(item => ({ imageURL: mediaURL(item?.image_url ?? item) }));
   for (const file of files) {
     if (!["image", "images"].includes(file.field.replace(/\[\]$/, "")) || !file.ref || !["image/png", "image/jpeg", "image/webp"].includes(file.mimeType)) throw new Error("Unsupported image upload");
-    inputs.push({ __fileRef: file.ref, encoding: "dataUrl", mimeType: file.mimeType });
+    inputs.push({ fileRef: file.ref });
   }
   if ((ctx.action === "edit" || ctx.operation === "edit") && !inputs.length) throw new Error("Image editing requires a reference image");
   const body = { model: imageModels[model], prompt: req.prompt, size, quality, n, response_format: "url" };
-  if (inputs.length) body.images = inputs;
-  return { body, action: inputs.length ? "edit" : "generate" };
+  return { body, inputs, action: inputs.length ? "edit" : "generate" };
 }
 
 function decodeOrder(ctx, image) {
@@ -320,9 +319,9 @@ export const protocols = {
   },
 };
 
-function endpoint(ctx, model) {
+function endpoint(ctx, model, action) {
   const base = ctx.baseUrl.replace(/\/+$/, "").replace(/\/v1$/, "");
-  if (images.includes(model)) return base + "/v1/images/generations";
+  if (images.includes(model)) return base + (action === "edit" ? "/v1/images/edits" : "/v1/images/generations");
   return base + "/v1/videos";
 }
 
@@ -330,8 +329,17 @@ export function buildSubmitRequest(ctx) {
   const model = selectedModel(ctx);
   if (!ctx.publicTaskId) throw new Error("Missing public task ID");
   const order = images.includes(model) ? imageOrder(ctx, model) : videoOrder(ctx, model);
-  return { method: "POST", url: endpoint(ctx, model), body: order.body,
-    headers: { Authorization: "Bearer " + ctx.apiKey, "Idempotency-Key": ctx.publicTaskId, "Content-Type": "application/json" } };
+  const url = endpoint(ctx, model, order.action);
+  const headers = { Authorization: "Bearer " + ctx.apiKey, "Idempotency-Key": ctx.publicTaskId };
+  if (order.action === "edit") {
+    // MJAPI's generations endpoint can return an unrelated image even when it receives references.
+    const parts = Object.entries(order.body).map(([name, value]) => ({ name, value }));
+    const field = order.inputs.length === 1 ? "image" : "image[]";
+    for (const input of order.inputs) parts.push({ name: field, ...input });
+    return { method: "POST", url, headers, bodyType: "multipart", parts };
+  }
+  headers["Content-Type"] = "application/json";
+  return { method: "POST", url, body: order.body, headers };
 }
 
 export function extractUsage(ctx) {

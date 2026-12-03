@@ -1,6 +1,7 @@
 package jsplugin
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -93,6 +94,7 @@ type requestPart struct {
 	Value    any    `json:"value"`
 	FileRef  string `json:"fileRef"`
 	Filename string `json:"filename"`
+	ImageURL string `json:"imageURL"`
 }
 
 type submitResponse struct {
@@ -151,6 +153,10 @@ type TaskAdaptor struct {
 	routeRequest   *pluginruntime.RouteRequestContext
 	requestHeaders map[string]string
 	files          []map[string]any
+
+	submitContentType string
+	submitBody        *bytes.Reader
+
 	// hookRequestBody is hookRequestSource as hooks receive it.
 	hookRequestSource map[string]any
 	hookRequestBody   any
@@ -362,17 +368,16 @@ func (a *TaskAdaptor) BuildRequestURL(info *relaycommon.RelayInfo) (string, erro
 	return a.submit.URL, pluginruntime.ValidateRequestURL(a.submit.URL, info.ChannelBaseUrl, a.plugin.Meta.AllowedHosts)
 }
 
-func (a *TaskAdaptor) BuildRequestHeader(c *gin.Context, req *http.Request, _ *relaycommon.RelayInfo) error {
+func (a *TaskAdaptor) BuildRequestHeader(_ *gin.Context, req *http.Request, _ *relaycommon.RelayInfo) error {
 	if a.submit == nil {
 		return fmt.Errorf("plugin submit request was not built")
 	}
 	for name, value := range a.submit.Headers {
 		req.Header.Set(name, value)
 	}
-	// BuildRequestBody rebuilt the multipart body with a new boundary and put its
-	// Content-Type on the client request; a plugin's own Content-Type cannot match it.
+	// Only the host knows the boundary of the rebuilt multipart body.
 	if a.submit.BodyType == "multipart" {
-		req.Header.Set("Content-Type", c.Request.Header.Get("Content-Type"))
+		req.Header.Set("Content-Type", a.submitContentType)
 	}
 	return nil
 }
@@ -383,65 +388,11 @@ func (a *TaskAdaptor) BuildRequestBody(c *gin.Context, info *relaycommon.RelayIn
 		return nil, err
 	}
 	if descriptor.BodyType == "multipart" {
-		form, parseErr := common.ParseMultipartFormReusable(c)
-		if parseErr != nil {
-			return nil, parseErr
+		if a.submitBody != nil {
+			body := *a.submitBody
+			return &body, nil
 		}
-		defer form.RemoveAll()
-		var body bytes.Buffer
-		writer := multipart.NewWriter(&body)
-		for _, part := range descriptor.Parts {
-			if part.FileRef == "" {
-				header := make(textproto.MIMEHeader)
-				disposition := mime.FormatMediaType("form-data", map[string]string{"name": part.Name})
-				if disposition == "" {
-					return nil, fmt.Errorf("invalid multipart name")
-				}
-				header.Set("Content-Disposition", disposition)
-				destination, createErr := writer.CreatePart(header)
-				if createErr != nil {
-					return nil, createErr
-				}
-				if _, err = io.WriteString(destination, fmt.Sprint(part.Value)); err != nil {
-					return nil, err
-				}
-				continue
-			}
-			field, index, validRef := pluginruntime.ParseFileReference(part.FileRef)
-			files := form.File[field]
-			if !validRef || index >= len(files) {
-				return nil, fmt.Errorf("unknown file reference %q", part.FileRef)
-			}
-			file, openErr := files[index].Open()
-			if openErr != nil {
-				return nil, openErr
-			}
-			filename := part.Filename
-			if filename == "" {
-				filename = files[index].Filename
-			}
-			header := make(textproto.MIMEHeader)
-			disposition := mime.FormatMediaType("form-data", map[string]string{"name": part.Name, "filename": filename})
-			if disposition == "" {
-				file.Close()
-				return nil, fmt.Errorf("invalid multipart name or filename")
-			}
-			header.Set("Content-Disposition", disposition)
-			header.Set("Content-Type", files[index].Header.Get("Content-Type"))
-			destination, copyErr := writer.CreatePart(header)
-			if copyErr == nil {
-				_, copyErr = io.Copy(destination, file)
-			}
-			file.Close()
-			if copyErr != nil {
-				return nil, copyErr
-			}
-		}
-		if err = writer.Close(); err != nil {
-			return nil, err
-		}
-		c.Request.Header.Set("Content-Type", writer.FormDataContentType())
-		return bytes.NewReader(body.Bytes()), nil
+		return a.buildMultipartBody(c, descriptor.Parts)
 	}
 	if descriptor.Body == nil {
 		return nil, nil
@@ -469,6 +420,157 @@ func (a *TaskAdaptor) BuildRequestBody(c *gin.Context, info *relaycommon.RelayIn
 		return nil, err
 	}
 	return bytes.NewReader(body), nil
+}
+
+func (a *TaskAdaptor) buildMultipartBody(c *gin.Context, parts []requestPart) (*bytes.Reader, error) {
+	var form *multipart.Form
+	if slices.ContainsFunc(parts, func(part requestPart) bool { return part.FileRef != "" }) {
+		var err error
+		form, err = common.ParseMultipartFormReusable(c)
+		if err != nil {
+			return nil, err
+		}
+		defer form.RemoveAll()
+	}
+	var body bytes.Buffer
+	writer := multipart.NewWriter(&body)
+	ctx, cancel := context.WithTimeout(c.Request.Context(), 30*time.Second)
+	defer cancel()
+	remainingImageBytes := maxInlineFileBytes()
+	limitImageFiles := slices.Contains(a.plugin.Meta.RequiredCapabilities, pluginruntime.CapabilityMultipartImageURL)
+	for _, part := range parts {
+		if part.ImageURL != "" {
+			if err := writeMultipartImage(ctx, writer, part, &remainingImageBytes); err != nil {
+				return nil, err
+			}
+			continue
+		}
+		if part.FileRef == "" {
+			header := make(textproto.MIMEHeader)
+			disposition := mime.FormatMediaType("form-data", map[string]string{"name": part.Name})
+			if disposition == "" {
+				return nil, fmt.Errorf("invalid multipart name")
+			}
+			header.Set("Content-Disposition", disposition)
+			destination, createErr := writer.CreatePart(header)
+			if createErr != nil {
+				return nil, createErr
+			}
+			if _, err := io.WriteString(destination, fmt.Sprint(part.Value)); err != nil {
+				return nil, err
+			}
+			continue
+		}
+		field, index, validRef := pluginruntime.ParseFileReference(part.FileRef)
+		files := form.File[field]
+		if !validRef || index >= len(files) {
+			return nil, fmt.Errorf("unknown file reference %q", part.FileRef)
+		}
+		if limitImageFiles {
+			remainingImageBytes -= files[index].Size
+			if remainingImageBytes < 0 {
+				return nil, errors.New("Reference images exceed the download limit")
+			}
+		}
+		file, openErr := files[index].Open()
+		if openErr != nil {
+			return nil, openErr
+		}
+		filename := part.Filename
+		if filename == "" {
+			filename = files[index].Filename
+		}
+		header := make(textproto.MIMEHeader)
+		disposition := mime.FormatMediaType("form-data", map[string]string{"name": part.Name, "filename": filename})
+		if disposition == "" {
+			file.Close()
+			return nil, fmt.Errorf("invalid multipart name or filename")
+		}
+		header.Set("Content-Disposition", disposition)
+		header.Set("Content-Type", files[index].Header.Get("Content-Type"))
+		destination, copyErr := writer.CreatePart(header)
+		if copyErr == nil {
+			_, copyErr = io.Copy(destination, file)
+		}
+		file.Close()
+		if copyErr != nil {
+			return nil, copyErr
+		}
+	}
+	if err := writer.Close(); err != nil {
+		return nil, err
+	}
+	a.submitContentType = writer.FormDataContentType()
+	return bytes.NewReader(body.Bytes()), nil
+}
+
+func writeMultipartImage(ctx context.Context, writer *multipart.Writer, part requestPart, remaining *int64) error {
+	if part.FileRef != "" || part.Value != nil {
+		return errors.New("Invalid multipart reference image")
+	}
+	if *remaining <= 0 {
+		return errors.New("Reference images exceed the download limit")
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, part.ImageURL, nil)
+	if err != nil || req.URL.Hostname() == "" || req.URL.User != nil || (req.URL.Scheme != "https" && req.URL.Scheme != "http") {
+		return errors.New("Invalid reference image URL")
+	}
+	client := *service.GetSSRFProtectedHTTPClient()
+	client.Jar = nil
+	client.CheckRedirect = func(next *http.Request, via []*http.Request) error {
+		if len(via) >= 10 || next.URL.User != nil || (next.URL.Scheme != "https" && next.URL.Scheme != "http") ||
+			(via[len(via)-1].URL.Scheme == "https" && next.URL.Scheme != "https") {
+			return errors.New("Reference image redirect blocked")
+		}
+		next.Header.Del("Referer")
+		return service.ValidateSSRFProtectedFetchURL(next.URL.String())
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return errors.New("Could not download the reference image")
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("Reference image download returned HTTP %d", resp.StatusCode)
+	}
+	if resp.ContentLength > *remaining {
+		return errors.New("Reference images exceed the download limit")
+	}
+	source := bufio.NewReader(io.LimitReader(resp.Body, *remaining+1))
+	sample, err := source.Peek(512)
+	if err != nil && err != io.EOF {
+		return errors.New("Could not read the reference image")
+	}
+	mimeType := http.DetectContentType(sample)
+	var extension string
+	switch mimeType {
+	case "image/png":
+		extension = "png"
+	case "image/jpeg":
+		extension = "jpg"
+	case "image/webp":
+		extension = "webp"
+	default:
+		return errors.New("Reference image must be PNG, JPEG, or WebP")
+	}
+	disposition := mime.FormatMediaType("form-data", map[string]string{"name": part.Name, "filename": "reference." + extension})
+	if disposition == "" {
+		return errors.New("Invalid multipart reference image field")
+	}
+	header := textproto.MIMEHeader{"Content-Disposition": {disposition}, "Content-Type": {mimeType}}
+	destination, err := writer.CreatePart(header)
+	if err != nil {
+		return errors.New("Could not attach the reference image")
+	}
+	n, err := io.Copy(destination, source)
+	if err != nil {
+		return errors.New("Could not read the reference image")
+	}
+	*remaining -= n
+	if *remaining < 0 {
+		return errors.New("Reference images exceed the download limit")
+	}
+	return nil
 }
 
 func maxInlineFileBytes() int64 {
@@ -1945,6 +2047,14 @@ func (a *TaskAdaptor) buildSubmit(c *gin.Context, info *relaycommon.RelayInfo) (
 	}
 	if descriptor.RewriteModel != "" {
 		info.UpstreamModelName = descriptor.RewriteModel
+	}
+	if descriptor.BodyType == "multipart" && slices.Contains(a.plugin.Meta.RequiredCapabilities, pluginruntime.CapabilityMultipartImageURL) {
+		a.submitBody, err = a.buildMultipartBody(c, descriptor.Parts)
+		if err != nil {
+			return nil, err
+		}
+	} else if slices.ContainsFunc(descriptor.Parts, func(part requestPart) bool { return part.ImageURL != "" }) {
+		return nil, errors.New("Image URLs require a multipart submission and the multipart-image-url capability")
 	}
 	a.submit = &descriptor
 	method := strings.ToUpper(strings.TrimSpace(descriptor.Method))
