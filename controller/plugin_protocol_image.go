@@ -11,6 +11,7 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/dto"
+	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/model"
 	pluginruntime "github.com/QuantumNous/new-api/pkg/jsplugin"
@@ -112,7 +113,11 @@ func serveTaskPluginImageProtocol(c *gin.Context, pinned pluginruntime.PinnedEnd
 		}
 	}
 	if task.Status == model.TaskStatusFailure {
-		respondPluginProtocolError(c, http.StatusBadRequest, "image_generation_failed", "Image generation failed")
+		code, message := "image_generation_failed", "Image generation failed"
+		if policyCode := service.TaskMediaPolicyFailureCode(task); policyCode != "" {
+			code, message = policyCode, i18n.MediaPolicyMessage(c, policyCode)
+		}
+		respondPluginProtocolError(c, http.StatusBadRequest, code, message)
 		return
 	}
 	view, err := service.BuildTaskPluginView(task)
@@ -227,8 +232,10 @@ func respondTaskPluginImageError(c *gin.Context, taskErr *dto.TaskError) {
 	code := taskErr.Code
 	message := taskErr.Message
 	if !taskErr.LocalError {
-		code = "image_generation_failed"
-		message = "Image generation failed"
+		code, message = "image_generation_failed", "Image generation failed"
+		if policyCode := taskSubmissionMediaPolicyCode(taskErr); policyCode != "" {
+			code, message = policyCode, i18n.MediaPolicyMessage(c, policyCode)
+		}
 	}
 	errorType := "new_api_error"
 	if status < http.StatusInternalServerError {

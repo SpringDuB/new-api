@@ -295,7 +295,15 @@ export function parseTaskResult(ctx, body) {
     case "processing": return { status: "IN_PROGRESS" };
     case "completed": return { status: "SUCCESS", progress: "100%" };
     case "failed":
-    case "cancelled": return { status: "FAILURE", reason: "Video generation " + body.status };
+      if (body.error_code === "VIDEO_GENERATION_EXECUTION_FAILED" && typeof body.error_message === "string" &&
+          body.error_message.trim().startsWith("审核被卡，请调整提示词、参考素材后重新提交")) {
+        return {
+          status: "FAILURE", errorCode: "content_policy_violation",
+          reason: "Content was rejected by the upstream safety check. Change the prompt or reference media and try again.",
+        };
+      }
+      return { status: "FAILURE", reason: "Video generation failed" };
+    case "cancelled": return { status: "FAILURE", reason: "Video generation cancelled" };
     default: return { status: "UNKNOWN", reason: "Unrecognized video task status" };
   }
 }

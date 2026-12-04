@@ -14,10 +14,12 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/pkg/billingexpr"
 	"github.com/QuantumNous/new-api/pkg/jsplugin"
 	taskplugin "github.com/QuantumNous/new-api/relay/channel/task/jsplugin"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	"github.com/QuantumNous/new-api/service"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -299,16 +301,42 @@ func TestG7ZYVideoLifecycle(t *testing.T) {
 		"data": map[string]any{"content_url": "https://download.example/private", "seconds": 4, "actual_cost": 0.5},
 	}))
 	assert.Equal(t, map[string]any{"content_url": "/v1/videos/task_public/content", "seconds": float64(4)}, public)
+	const policyReason = "Content was rejected by the upstream safety check. Change the prompt or reference media and try again."
+	const policyResponse = `{"id":"vid_123","status":"failed","error_code":"VIDEO_GENERATION_EXECUTION_FAILED","error_message":"审核被卡，请调整提示词、参考素材后重新提交。"}`
+	task := &model.Task{TaskID: "task_public", Platform: constant.TaskPlatformVideoSpecials, Status: model.TaskStatusInProgress}
+	task.PrivateData.UpstreamTaskID = "vid_123"
+	adaptor := taskplugin.New(plugin)
+	moderation, err := adaptor.ParseTaskResult(task, &http.Response{StatusCode: http.StatusOK}, []byte(policyResponse))
+	require.NoError(t, err)
+	assert.Equal(t, "FAILURE", moderation.Status)
+	assert.Equal(t, "content_policy_violation", moderation.UpstreamErrorCode)
+	assert.Equal(t, policyReason, moderation.Reason)
+
+	// A previously persisted terminal result still presents a safe reason.
+	task.Status = model.TaskStatusFailure
+	task.FailReason = "Video generation failed"
+	task.Data = []byte(policyResponse)
+	query, err := service.BuildPublicVideoTask(t.Context(), task)
+	require.NoError(t, err)
+	require.NotNil(t, query.Error)
+	assert.Equal(t, "content_policy_violation", query.Error.Code)
+	assert.Equal(t, policyReason, query.Error.Message)
+	upstreamMode, err := common.Marshal(service.PublicUpstreamVideoTask(task, false))
+	require.NoError(t, err)
+	assert.Contains(t, string(upstreamMode), `"code":"content_policy_violation"`)
+	assert.NotContains(t, string(upstreamMode), "error_message")
+	assert.NotContains(t, string(upstreamMode), "VIDEO_GENERATION_EXECUTION_FAILED")
 	for _, tc := range []struct{ id, status, want string }{
 		{"vid_123", "processing", "IN_PROGRESS"}, {"vid_123", "completed", "SUCCESS"}, {"vid_123", "failed", "FAILURE"},
 		{"vid_123", "cancelled", "FAILURE"}, {"vid_unknown", "completed", "UNKNOWN"}, {"vid_123", "unexpected", "UNKNOWN"},
 	} {
 		var result map[string]any
-		body := map[string]any{"id": tc.id, "status": tc.status, "error_message": "input rejected"}
+		body := map[string]any{"id": tc.id, "status": tc.status, "error_code": "VIDEO_GENERATION_EXECUTION_FAILED", "error_message": "generation worker failed"}
 		require.NoError(t, plugin.Engine.CallInto(t.Context(), &result, "parseTaskResult", ctx, body))
 		assert.Equal(t, tc.want, result["status"])
 		if tc.want == "FAILURE" {
 			assert.Equal(t, "Video generation "+tc.status, result["reason"])
+			assert.NotContains(t, result, "errorCode")
 		}
 		var submitted struct {
 			TaskID    string

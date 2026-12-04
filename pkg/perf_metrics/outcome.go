@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 
+	"github.com/QuantumNous/new-api/common"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relaykit/types"
 )
@@ -92,7 +93,7 @@ func rootAPIError(apiErr *types.NewAPIError) *types.NewAPIError {
 	}
 }
 
-// IsTaskBusinessRejection classifies structured provider errors from task submissions.
+// IsTaskBusinessRejection classifies structured provider errors from tasks.
 func IsTaskBusinessRejection(code, errorType string) bool {
 	return classifyFailure(false, code, errorType, 0) == OutcomeIgnored
 }
@@ -110,6 +111,9 @@ func classifyFailure(local bool, code, errorType string, status int) Outcome {
 			return OutcomeIgnored
 		}
 		return OutcomeFailure
+	}
+	if common.MediaPolicyFailureCode(code, "") != "" {
+		return OutcomeIgnored
 	}
 	// Specific codes take precedence over broad protocol types, because
 	// providers also report invalid credentials as invalid_request_error.

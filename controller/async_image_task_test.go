@@ -396,6 +396,53 @@ func TestAsyncImageTaskWorkerPersistsSynchronousImageResult(t *testing.T) {
 	assert.Empty(t, stored.Data)
 }
 
+func TestAsyncImageTaskPreservesSafeFailure(t *testing.T) {
+	require.NoError(t, i18n.Init())
+	db, dialect := openTaskDialectDatabase(t, &model.Task{}, &model.Token{})
+	oldDB, oldDialect := model.DB, common.MainDatabaseType()
+	model.DB = db
+	common.SetDatabaseTypes(dialect, common.LogDatabaseType())
+	t.Cleanup(func() {
+		model.DB = oldDB
+		common.SetDatabaseTypes(oldDialect, common.LogDatabaseType())
+	})
+	const modelName = "gpt-image-2.6"
+	token := &model.Token{UserId: 7, Key: "async-image-failure-test", Status: common.TokenStatusEnabled, ExpiredTime: -1}
+	require.NoError(t, db.Create(token).Error)
+	for _, tc := range []struct{ name, code, message, wantCode, wantMessage string }{
+		{"content similarity", "invalid_request", "400 非常抱歉，生成的图片可能违反了关于与第三方内容相似性的防护限制。如果你认为此判断有误，请重试或修改提示语。", "content_similarity_blocked", "The generated image was blocked because it may resemble third-party content. Change the prompt and try again."},
+		{"internal failure", "server_error", "route-canary purchase_cost=19.27", "image_generation_failed", "Image generation failed"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			task := &model.Task{TaskID: model.GenerateTaskID(), UserId: token.UserId, Platform: constant.TaskPlatformAsyncImage, Action: asyncImageAction, Status: model.TaskStatusInProgress, Properties: model.Properties{OriginModelName: modelName}}
+			task.PrivateData.TokenId = token.Id
+			task.SetData(map[string]any{"model": modelName, "prompt": "a cat"})
+			require.NoError(t, db.Create(task).Error)
+			body, err := common.Marshal(map[string]any{"error": map[string]string{"code": tc.code, "message": tc.message}})
+			require.NoError(t, err)
+			processAsyncImageTaskWithHandler(t.Context(), task, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(http.StatusBadRequest)
+				_, _ = w.Write(body)
+			}))
+
+			recorder := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(recorder)
+			c.Request = httptest.NewRequest(http.MethodGet, "/v1/images/tasks/"+task.TaskID, nil)
+			c.Request.Header.Set("Accept-Language", "en")
+			c.Params = gin.Params{{Key: "task_id", Value: task.TaskID}}
+			c.Set("id", token.UserId)
+			GetAsyncImageTask(c)
+			require.Equal(t, http.StatusOK, recorder.Code)
+			var response asyncImageTaskResponse
+			require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &response))
+			assert.Equal(t, "failed", response.Status)
+			require.NotNil(t, response.Error)
+			assert.Equal(t, tc.wantCode, response.Error.Code)
+			assert.Equal(t, tc.wantMessage, response.Error.Message)
+		})
+	}
+}
+
 func TestPersistAsyncImageBillingReservation(t *testing.T) {
 	task := setupGenericTaskTest(t)
 	task.Platform = constant.TaskPlatformAsyncImage
@@ -542,7 +589,7 @@ func TestAsyncImageTaskFailureRefundsPersistedReservation(t *testing.T) {
 	task.PrivateData.BillingSource = service.BillingSourceWallet
 	require.NoError(t, model.DB.Save(task).Error)
 
-	failAsyncImageTask(task, model.TaskStatusInProgress)
+	failAsyncImageTask(task, model.TaskStatusInProgress, "")
 
 	stored, exists, err := model.GetByTaskId(task.UserId, task.TaskID)
 	require.NoError(t, err)
@@ -586,7 +633,9 @@ func TestAsyncImageQueueExecution(t *testing.T) {
 			t.Setenv("TASK_ARTIFACT_STORE_MODE", "upstream")
 			require.NoError(t, model.InitLogDB())
 			require.NoError(t, model.DB.AutoMigrate(&model.Token{}, &model.Ability{}, &model.Log{}))
-			t.Cleanup(func() { require.NoError(t, model.DB.Migrator().DropTable(&model.Token{}, &model.Ability{}, &model.Log{})) })
+			t.Cleanup(func() {
+				require.NoError(t, model.DB.Migrator().DropTable(&model.Token{}, &model.Ability{}, &model.Log{}))
+			})
 			service.InitHttpClient()
 			withTieredBillingConfig(t, map[string]string{modelName: "tiered_expr"}, map[string]string{modelName: `tier("image", fixed(0.01))`})
 			require.NoError(t, model.DB.Model(&model.User{}).Where("id = ?", owner.UserId).Updates(map[string]any{

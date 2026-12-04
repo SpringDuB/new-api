@@ -927,6 +927,7 @@ func (a *TaskAdaptor) ParseResponse(c *gin.Context, resp *http.Response, info *r
 		Reason: parsed.Immediate.Reason, Url: parsed.Immediate.URL, RemoteUrl: parsed.Immediate.RemoteURL,
 		CompletionTokens: positiveInt(parsed.Immediate.CompletionTokens), TotalTokens: positiveInt(parsed.Immediate.TotalTokens),
 	}
+	normalizeTaskPolicyFailure(immediate)
 	response.Immediate = immediate
 	routeFailure := immediate.Status == model.TaskStatusFailure && !perfmetrics.IsTaskBusinessRejection(immediate.UpstreamErrorCode, immediate.UpstreamErrorType)
 	if a.lecapiTracked {
@@ -1292,6 +1293,18 @@ func (a *TaskAdaptor) doFetchDescriptor(baseURL, key, proxy string, descriptor r
 	return resp, nil
 }
 
+// normalizeTaskPolicyFailure keeps provider diagnostics out of the stored
+// reason for recognized policy rejections and carries the code to sampling.
+func normalizeTaskPolicyFailure(result *relaycommon.TaskInfo) {
+	if result.Status != model.TaskStatusFailure {
+		return
+	}
+	if code := common.MediaPolicyFailureCode(result.UpstreamErrorCode, result.Reason); code != "" {
+		result.UpstreamErrorCode = code
+		result.Reason = common.MediaPolicyFailureMessage(code)
+	}
+}
+
 func (a *TaskAdaptor) ParseBatchResult(tasks []*model.Task, resp *http.Response, body []byte) (map[string]*service.BatchTaskResult, error) {
 	started := time.Now()
 	input := any(string(body))
@@ -1318,6 +1331,8 @@ func (a *TaskAdaptor) ParseBatchResult(tasks []*model.Task, resp *http.Response,
 		Status     string `json:"status"`
 		Progress   string `json:"progress"`
 		Reason     string `json:"reason"`
+		ErrorCode  string `json:"errorCode"`
+		ErrorType  string `json:"errorType"`
 		URL        string `json:"url"`
 		SubmitTime int64  `json:"submitTime"`
 		StartTime  int64  `json:"startTime"`
@@ -1340,7 +1355,11 @@ func (a *TaskAdaptor) ParseBatchResult(tasks []*model.Task, resp *http.Response,
 		if strings.TrimSpace(item.TaskID) == "" {
 			continue
 		}
-		info := relaycommon.TaskInfo{TaskID: item.TaskID, Status: item.Status, Progress: item.Progress, Reason: item.Reason, Url: item.URL}
+		info := relaycommon.TaskInfo{
+			TaskID: item.TaskID, Status: item.Status, Progress: item.Progress, Reason: item.Reason, Url: item.URL,
+			UpstreamErrorCode: item.ErrorCode, UpstreamErrorType: item.ErrorType,
+		}
+		normalizeTaskPolicyFailure(&info)
 		if item.State != nil {
 			pluginState, marshalErr := common.Marshal(item.State)
 			if marshalErr != nil || len(pluginState) > maxTaskPluginPersistedJSONBytes {
@@ -1408,16 +1427,19 @@ func (a *TaskAdaptor) ParseTaskResult(task *model.Task, resp *http.Response, bod
 		return nil, err
 	}
 	result := &relaycommon.TaskInfo{
-		Code:             parsed.Code,
-		TaskID:           parsed.TaskID,
-		Status:           parsed.Status,
-		Progress:         parsed.Progress,
-		Reason:           parsed.Reason,
-		Url:              parsed.URL,
-		RemoteUrl:        parsed.RemoteURL,
-		CompletionTokens: positiveInt(parsed.CompletionTokens),
-		TotalTokens:      positiveInt(parsed.TotalTokens),
+		Code:              parsed.Code,
+		TaskID:            parsed.TaskID,
+		Status:            parsed.Status,
+		Progress:          parsed.Progress,
+		Reason:            parsed.Reason,
+		UpstreamErrorCode: parsed.ErrorCode,
+		UpstreamErrorType: parsed.ErrorType,
+		Url:               parsed.URL,
+		RemoteUrl:         parsed.RemoteURL,
+		CompletionTokens:  positiveInt(parsed.CompletionTokens),
+		TotalTokens:       positiveInt(parsed.TotalTokens),
 	}
+	normalizeTaskPolicyFailure(result)
 	if pluginState, present := encodeReturnedPluginState(value); present {
 		if len(pluginState) > maxTaskPluginPersistedJSONBytes {
 			logger.LogWarn(context.Background(), common.LogText("task plugin %s rejected oversized poll state (%d bytes)", a.plugin.Meta.Key, len(pluginState)))
@@ -1503,6 +1525,9 @@ func (a *TaskAdaptor) ConvertToOpenAIVideo(task *model.Task) ([]byte, error) {
 	// Keep provider extensions intact while the host owns the public task's
 	// identity and lifecycle, including completion timestamps after settlement.
 	host := task.ToOpenAIVideo()
+	if task.Status == model.TaskStatusFailure && service.TaskMediaPolicyFailureCode(task) != "" {
+		rendered["error"] = service.PublicVideoTaskError(task)
+	}
 	rendered["id"] = host.ID
 	rendered["object"] = host.Object
 	delete(rendered, "task_id")

@@ -135,7 +135,7 @@ type PublicVideoTask struct {
 func BuildPublicVideoTask(ctx context.Context, task *model.Task) (PublicVideoTask, error) {
 	response := PublicVideoTask{OpenAIVideo: task.ToOpenAIVideo()}
 	if task.Status == model.TaskStatusFailure {
-		response.Error = &relaydto.OpenAIVideoError{Code: "video_generation_failed", Message: "Video generation failed"}
+		response.Error = PublicVideoTaskError(task)
 	}
 	if task.Status != model.TaskStatusSuccess {
 		return response, nil

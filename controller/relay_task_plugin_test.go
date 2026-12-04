@@ -291,7 +291,7 @@ func TestTaskSubmissionMarketplaceSummary(t *testing.T) {
 	const policy = `{"success":false,"error":{"code":"content_policy_violation","message":"Content was filtered"}}`
 	perfmetrics.RecordTaskSubmissionFailure(context.Background(), &relaycommon.RelayInfo{OriginModelName: name, UsingGroup: "default"}, &dto.TaskError{UpstreamSubmit: true, Code: "fail_to_fetch_task", StatusCode: 422, Message: policy})
 	for _, tc := range []struct{ model, body, reason string }{
-		{name, policy, "Content was filtered"},
+		{name, policy, "Content was rejected by the upstream safety check. Change the prompt or reference media and try again."},
 		{name, `{"object":"lecapi.task","output":{"error":{"type":"invalid_request_error","message":"bad parameter"}}}`, "bad parameter"},
 		{failed, `{"success":false,"error":{"code":"server_error","type":"invalid_request_error","message":"Content was filtered"}}`, "Content was filtered"},
 	} {

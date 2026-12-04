@@ -761,7 +761,10 @@ func finishOrRetryVideoTask(ctx context.Context, adaptor TaskPollingAdaptor, tas
 				return updateErr
 			}
 			if won {
-				finalizeTerminalTask(ctx, adaptor, task, relaycommon.FailTaskInfo(failureReason))
+				failure := relaycommon.FailTaskInfo(failureReason)
+				failure.UpstreamErrorCode = taskResult.UpstreamErrorCode
+				failure.UpstreamErrorType = taskResult.UpstreamErrorType
+				finalizeTerminalTask(ctx, adaptor, task, failure)
 			}
 			return nil
 		}

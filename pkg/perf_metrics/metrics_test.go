@@ -138,6 +138,13 @@ func TestRecordTaskResultSamplesTerminalTasks(t *testing.T) {
 		FinishTime: now,
 		Properties: model.Properties{OriginModelName: "video-model"},
 	}, relaycommon.FailTaskInfo("boom"))
+	RecordTaskResult(&model.Task{
+		Status:     model.TaskStatusFailure,
+		Group:      "a",
+		SubmitTime: now - 60,
+		FinishTime: now,
+		Properties: model.Properties{OriginModelName: "video-model"},
+	}, &relaycommon.TaskInfo{UpstreamErrorCode: "content_policy_violation"})
 	RecordTaskResult(&model.Task{Status: model.TaskStatusSuccess, FinishTime: now}, nil)
 
 	assert.Equal(t, map[bucketKey]counters{
@@ -249,6 +256,9 @@ func TestPerformanceAggregationAndFlush(t *testing.T) {
 					},
 				}
 				RecordTaskResult(task, nil)
+				rejectedTask := *task
+				rejectedTask.Status = model.TaskStatusFailure
+				RecordTaskResult(&rejectedTask, &relaycommon.TaskInfo{UpstreamErrorCode: "content_policy_violation"})
 				require.NoError(t, model.RecordLecAPIRouteOutcome(4, route, true))
 				stats, err := model.LecAPIRouteStats(3, []string{route})
 				require.NoError(t, err)
@@ -426,6 +436,11 @@ func TestPerformanceAggregationAndFlush(t *testing.T) {
 					SubmitTime: finishedAt - 600, FinishTime: finishedAt,
 					Properties: model.Properties{OriginModelName: name, UpstreamModelName: "seedance_v2.5"},
 				}, nil)
+				RecordTaskResult(&model.Task{
+					Platform: "g7zy", Status: model.TaskStatusFailure, Group: "a",
+					SubmitTime: finishedAt - 300, FinishTime: finishedAt,
+					Properties: model.Properties{OriginModelName: name},
+				}, &relaycommon.TaskInfo{UpstreamErrorCode: "content_policy_violation"})
 				// The task poller and the marketplace can run in different processes.
 				hotBuckets.Clear()
 				summary, err := QuerySummaryAll(24, groups, name)

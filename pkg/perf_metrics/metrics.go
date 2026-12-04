@@ -81,9 +81,11 @@ func RecordRelayResult(ctx context.Context, info *relaycommon.RelayInfo, apiErr 
 // throughput is only present when the provider reports tokens. Persist the
 // sample so a restart or a reader on a different node can still see it.
 func RecordTaskResult(task *model.Task, result *relaycommon.TaskInfo) {
-	if task == nil {
+	if task == nil || task.Status != model.TaskStatusSuccess && task.Status != model.TaskStatusFailure {
 		return
 	}
+	businessRejection := task.Status == model.TaskStatusFailure && result != nil &&
+		IsTaskBusinessRejection(result.UpstreamErrorCode, result.UpstreamErrorType)
 	if execution := task.PrivateData.Execution; execution != nil && execution.TaskPlugin != nil && execution.TaskPlugin.Key == "lecapi" {
 		var state struct {
 			Route string `json:"lecapiSubmitRoute"`
@@ -98,13 +100,21 @@ func RecordTaskResult(task *model.Task, result *relaycommon.TaskInfo) {
 					if completed == 0 {
 						completed = ojson.GetBytesNoCopy(task.Data, "data.completed_at").Int()
 					}
+				} else if businessRejection {
+					// Close the route's occupancy lease without adding a health sample.
+					outcome = "unknown"
 				}
 				lecapirouting.Observe(task.ChannelId, task.TaskID, state.Route, outcome, completed)
 			}
-			if err := model.RecordLecAPIRouteOutcome(task.ChannelId, state.Route, task.Status == model.TaskStatusSuccess); err != nil {
-				common.SysError(common.LogText("could not record LecAPI route outcome: %s", err.Error()))
+			if !businessRejection {
+				if err := model.RecordLecAPIRouteOutcome(task.ChannelId, state.Route, task.Status == model.TaskStatusSuccess); err != nil {
+					common.SysError(common.LogText("could not record LecAPI route outcome: %s", err.Error()))
+				}
 			}
 		}
+	}
+	if businessRejection {
+		return
 	}
 	modelName := task.Properties.OriginModelName
 	if bc := task.PrivateData.BillingContext; bc != nil && bc.OriginModelName != "" {
@@ -144,6 +154,9 @@ func RecordTaskSubmissionFailure(ctx context.Context, info *relaycommon.RelayInf
 		// Task HTTP errors carry the vendor body, not a typed relay error. Keep a
 		// specific provider code (e.g. content_filter) ahead of its HTTP status.
 		if failure.Code == "fail_to_fetch_task" {
+			if failure.StatusCode >= 400 && failure.StatusCode < 500 && common.MediaPolicyFailureFromResponse([]byte(failure.Message)) != "" {
+				return
+			}
 			var body dto.GeneralErrorResponse
 			if common.UnmarshalJsonStr(failure.Message, &body) == nil {
 				if upstream := body.TryToOpenAIError(); upstream != nil {

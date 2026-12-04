@@ -92,6 +92,23 @@ func T(c *gin.Context, key string, args ...map[string]any) string {
 	return Translate(StatedLang(c), key, args...)
 }
 
+// MediaPolicyMessage localizes a known, gateway-owned media error.
+func MediaPolicyMessage(c *gin.Context, code string) string {
+	var key string
+	switch code {
+	case common.MediaContentPolicyViolation:
+		key = MsgMediaContentPolicyViolation
+	case common.MediaContentSimilarityBlocked:
+		key = MsgMediaContentSimilarityBlocked
+	default:
+		return ""
+	}
+	if message := T(c, key); message != key {
+		return message
+	}
+	return common.MediaPolicyFailureMessage(code)
+}
+
 // Translate translates a message key for the specified language. An empty
 // language means the reader stated none and gets common.DefaultLanguage.
 func Translate(lang, key string, args ...map[string]any) string {

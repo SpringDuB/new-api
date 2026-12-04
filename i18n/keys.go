@@ -6,6 +6,9 @@ package i18n
 
 // Errors returned to AI clients
 const (
+	MsgMediaContentPolicyViolation   = "media.content_policy_violation"
+	MsgMediaContentSimilarityBlocked = "media.content_similarity_blocked"
+
 	MsgDatabaseError          = "common.database_error"
 	MsgAuthUserBanned         = "auth.user_banned"
 	MsgTokenGetInfoFailed     = "token.get_info_failed"

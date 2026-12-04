@@ -12,6 +12,7 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/dto"
+	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
@@ -57,6 +58,9 @@ func GetTask(c *gin.Context) {
 		failReason = ""
 		if task.Status == model.TaskStatusFailure {
 			failReason = "Media generation failed"
+			if code := service.TaskMediaPolicyFailureCode(task); code != "" {
+				failReason = i18n.MediaPolicyMessage(c, code)
+			}
 		}
 	}
 	if task.Status == model.TaskStatusSuccess && taskFailReasonIsLegacyResultURL(task.FailReason) {
@@ -678,7 +682,8 @@ func tasksToDto(tasks []*model.Task, fillUser bool, viewerRole int) []*dto.TaskD
 				item.FailReason = ""
 			}
 		}
-		if viewerRole < common.RoleAdminUser && service.IsGeneratedMediaTask(task.Action) {
+		mediaTask := service.IsGeneratedMediaTask(task.Action)
+		if viewerRole < common.RoleAdminUser && mediaTask {
 			item.Platform = "media"
 			properties := task.Properties
 			properties.UpstreamModelName = ""
@@ -688,6 +693,11 @@ func tasksToDto(tasks []*model.Task, fillUser bool, viewerRole int) []*dto.TaskD
 			item.FailReason = ""
 			if task.Status == model.TaskStatusFailure {
 				item.FailReason = "Media generation failed"
+			}
+		}
+		if mediaTask {
+			if code := service.TaskMediaPolicyFailureCode(task); code != "" {
+				item.FailReason = common.MediaPolicyFailureMessage(code)
 			}
 		}
 		if viewerRole >= common.RoleAdminUser {

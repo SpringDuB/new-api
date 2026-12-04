@@ -94,3 +94,7 @@ channel.upstream_update_added_models: "新增模型範例（顯示 {{.Shown}}/{{
 channel.upstream_update_removed_models: "刪除模型範例（顯示 {{.Shown}}/{{.Total}}）：{{.Models}}"
 channel.upstream_update_failed_channels: "失敗管道 ID（顯示 {{.Shown}}/{{.Total}}）：{{.Ids}}"
 channel.upstream_update_more_omitted: "（其餘 {{.Count}} 個已省略）"
+
+# Media policy errors
+media.content_policy_violation: "內容未通過上游審查，請修改提示詞或參考素材後再試。"
+media.content_similarity_blocked: "產生的圖片可能與第三方內容過於相似，已遭攔截。請修改提示詞後再試。"

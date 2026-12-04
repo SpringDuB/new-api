@@ -1130,7 +1130,7 @@ type TaskInfo struct {
 	UsageFacts       map[string]any  `json:"usage_facts,omitempty"`
 	PluginState      json.RawMessage `json:"plugin_state,omitempty"`
 
-	// Structured upstream identifiers for immediate failure metrics only. Never expose or persist them.
+	// Structured upstream identifiers for classifying task failures. Keep them internal.
 	UpstreamErrorCode string `json:"-"`
 	UpstreamErrorType string `json:"-"`
 }

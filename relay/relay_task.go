@@ -23,6 +23,7 @@ import (
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	relayconstant "github.com/QuantumNous/new-api/relay/constant"
 	"github.com/QuantumNous/new-api/relay/helper"
+	relaydto "github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting/billing_setting"
 	"github.com/QuantumNous/new-api/types"
@@ -526,6 +527,11 @@ func videoFetchByIDRespBodyBuilder(c *gin.Context) (respBody []byte, taskResp *d
 		// Keep the vendor's result fields and URLs while making the platform own
 		// the public identity and status, including after an upstream replacement.
 		value := service.PublicUpstreamVideoTask(originTask, !isOpenAIVideoAPI)
+		if failure, ok := value["error"].(*relaydto.OpenAIVideoError); ok {
+			if localized := i18n.MediaPolicyMessage(c, failure.Code); localized != "" {
+				failure.Message = localized
+			}
+		}
 		respBody, err = common.Marshal(value)
 		if err != nil {
 			return nil, service.TaskErrorWrapperLocal(err, "marshal_response_failed", http.StatusInternalServerError)
@@ -541,6 +547,11 @@ func videoFetchByIDRespBodyBuilder(c *gin.Context) (respBody []byte, taskResp *d
 			// Keep the task terminal state visible. The content endpoint performs
 			// the guarded upstream proxy fallback if archival cannot serve the video.
 			logger.LogTaskArtifactFailure(c.Request.Context(), originTask.TaskID, "delivery_proxy_fallback", 0)
+		}
+		if response.Error != nil {
+			if localized := i18n.MediaPolicyMessage(c, response.Error.Code); localized != "" {
+				response.Error.Message = localized
+			}
 		}
 		c.Header("Cache-Control", "private, no-store")
 		if isOpenAIVideoAPI {

@@ -14,6 +14,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
@@ -204,6 +205,9 @@ func GetAsyncImageTask(c *gin.Context) {
 	}
 	if responseTask.Status == model.TaskStatusFailure {
 		response.Error = &asyncImageTaskError{Code: "image_generation_failed", Message: "Image generation failed"}
+		if code := common.StoredMediaPolicyFailureCode(responseTask.FailReason); code != "" {
+			response.Error = &asyncImageTaskError{Code: code, Message: i18n.MediaPolicyMessage(c, code)}
+		}
 	}
 	if responseTask.Status == model.TaskStatusSuccess {
 		artifacts := hostImageTaskArtifacts(responseTask)
@@ -285,7 +289,7 @@ func ProcessPendingAsyncImageTasks(ctx context.Context) {
 			defer func() {
 				if recovered := recover(); recovered != nil {
 					logger.LogError(ctx, common.LogText("async image task worker panic task_id=%s", candidate.TaskID))
-					failAsyncImageTask(candidate, model.TaskStatusInProgress)
+					failAsyncImageTask(candidate, model.TaskStatusInProgress, "")
 				}
 			}()
 			processAsyncImageTask(ctx, candidate)
@@ -301,7 +305,7 @@ func processAsyncImageTask(ctx context.Context, task *model.Task) {
 func processAsyncImageTaskWithHandler(ctx context.Context, task *model.Task, handler http.Handler) {
 	token, err := model.GetTokenById(task.PrivateData.TokenId)
 	if err != nil || token.UserId != task.UserId || token.Key == "" {
-		failAsyncImageTask(task, model.TaskStatusInProgress)
+		failAsyncImageTask(task, model.TaskStatusInProgress, "")
 		return
 	}
 	result := &asyncImageRunResult{}
@@ -324,7 +328,12 @@ func processAsyncImageTaskWithHandler(ctx context.Context, task *model.Task, han
 	}
 	if recorder.Code < http.StatusOK || recorder.Code >= http.StatusMultipleChoices {
 		logger.LogWarn(ctx, common.LogText("async image task relay failed task_id=%s status=%d", task.TaskID, recorder.Code))
-		failAsyncImageTask(task, model.TaskStatusInProgress)
+		var reason string
+		if recorder.Code >= http.StatusBadRequest && recorder.Code < http.StatusInternalServerError {
+			code := common.MediaPolicyFailureFromResponse(recorder.Body.Bytes())
+			reason = common.MediaPolicyFailureMessage(code)
+		}
+		failAsyncImageTask(task, model.TaskStatusInProgress, reason)
 		return
 	}
 	current, exists, loadErr := model.GetByTaskId(task.UserId, task.TaskID)
@@ -336,12 +345,12 @@ func processAsyncImageTaskWithHandler(ctx context.Context, task *model.Task, han
 	if !archived {
 		artifacts = service.ExtractImageResponseArtifacts(recorder.Body.Bytes(), true)
 		if len(artifacts) == 0 {
-			failAsyncImageTask(task, model.TaskStatusInProgress)
+			failAsyncImageTask(task, model.TaskStatusInProgress, "")
 			return
 		}
 		if err := archiveAsyncImageArtifacts(ctx, task, artifacts); err != nil {
 			logger.LogWarn(ctx, common.LogText("async image task artifact persistence failed task_id=%s: %v", task.TaskID, err))
-			failAsyncImageTask(task, model.TaskStatusInProgress)
+			failAsyncImageTask(task, model.TaskStatusInProgress, "")
 			return
 		}
 		task.PrivateData.ImageArtifacts = artifacts
@@ -428,13 +437,16 @@ func archiveAsyncImageArtifacts(ctx context.Context, task *model.Task, artifacts
 	return nil
 }
 
-func failAsyncImageTask(task *model.Task, fromStatus model.TaskStatus) {
+func failAsyncImageTask(task *model.Task, fromStatus model.TaskStatus, reason string) {
 	task.Data = nil
 	task.Status = model.TaskStatusFailure
 	task.Progress = "100%"
 	task.FinishTime = time.Now().Unix()
 	task.UpdatedAt = task.FinishTime
-	task.FailReason = "Image generation failed"
+	if reason == "" {
+		reason = "Image generation failed"
+	}
+	task.FailReason = reason
 	updated, err := task.UpdateWithStatus(fromStatus)
 	if err != nil || !updated {
 		logger.LogWarn(context.Background(), common.LogText("async image task failure update failed task_id=%s", task.TaskID))
