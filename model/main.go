@@ -399,6 +399,9 @@ func migrateDB() error {
 			return err
 		}
 	}
+	if err := migrateTaskVideoOfferChannels(DB); err != nil {
+		return fmt.Errorf("migrate task video offer channels: %w", err)
+	}
 	return nil
 }
 

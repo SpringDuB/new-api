@@ -186,7 +186,7 @@ func TestYuanxiangLegacyRequestIDsRemainSeparateFromLecAPIRetailTiers(t *testing
 	generation := registry.Generation()
 	yuanxiang, ok := generation.Get("yuanxiang")
 	require.True(t, ok)
-	assert.ElementsMatch(t, []string{sd20, sd25}, yuanxiang.Meta.Models)
+	assert.ElementsMatch(t, []string{sd20, sd25, "sd2-720p-per-video-2.9"}, yuanxiang.Meta.Models)
 	assert.Empty(t, generation.LookupEndpointCandidates("POST", "/v1/images/generations", "GT Image 2.5-YX"))
 	for _, model := range []string{sd20, sd25} {
 		bindings := generation.LookupEndpointCandidates("POST", modelPath, model)
@@ -199,6 +199,7 @@ func TestYuanxiangLegacyRequestIDsRemainSeparateFromLecAPIRetailTiers(t *testing
 		price                              float64
 	}{
 		{sd20, "Sd 2.0 · 特价按次 · 漫剧短剧专线", "", "4:3", "", 10, 2.9},
+		{"sd2-720p-per-video-2.9", "Sd 2.0 · 特价按次 · 漫剧短剧专线", "", "4:3", "", 10, 2.9},
 		{sd20, "SD 2.0 · 特价按次 · 电商专线", "", "9:16", "真人模特", 15, 2.9},
 		{sd20, "SD2.0 · 即梦满血版", "", "16:9", "", 12, 2.9},
 		{sd25, "SD 2.5 · 特价按次", "line:stable-longsupply-item", "1:1", "", 30, 5.5},
@@ -240,10 +241,11 @@ func TestYuanxiangLegacyRequestIDsRemainSeparateFromLecAPIRetailTiers(t *testing
 		yuanxiangOK, lecapiOK bool
 	}{
 		{sd25, "sd25-480p-per-video-4", map[string]any{"resolution": "480p"}, false, true},
-		{sd20, "sd2-720p-per-video-3.5", map[string]any{"quality": "真人模特", "duration": 10}, true, false},
-		{sd20, "sd2-720p-per-video-3.5", map[string]any{"videos": []string{"https://media.example/ref.mp4"}, "images": []string{"https://media.example/ref.png"}, "duration": 5}, false, true},
-		{sd25, "sd25-720p-per-video-3", map[string]any{"channel": "arbitrary"}, false, false},
-		{sd20, "sd2-720p-per-video-3.5", map[string]any{"options": map[string]any{"quality": "满血9图"}}, false, false},
+		{sd20, "sd2-720p-per-video-2.9", map[string]any{"quality": "真人模特", "duration": 10}, true, false},
+		{sd20, "sd2-720p-per-video-2.9", map[string]any{"videos": []string{"https://media.example/ref.mp4"}, "images": []string{"https://media.example/ref.png"}, "duration": 5}, false, false},
+		{sd20, "sd2-720p-per-video-3.8", map[string]any{"videos": []string{"https://media.example/ref.mp4"}, "images": []string{"https://media.example/ref.png"}, "duration": 5}, false, true},
+		{sd25, "sd25-720p-per-video-4", map[string]any{"channel": "arbitrary"}, false, false},
+		{sd20, "sd2-720p-per-video-2.9", map[string]any{"options": map[string]any{"quality": "满血9图"}}, false, false},
 	} {
 		for _, c := range []struct {
 			id     string

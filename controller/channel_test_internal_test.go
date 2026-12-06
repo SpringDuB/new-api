@@ -61,7 +61,7 @@ func TestSearchChannelsIncludesSeedanceAliases(t *testing.T) {
 			db := modelManagementDB(t, dialect.kind, dsn)
 			tag := "video"
 			require.NoError(t, db.Create(&[]model.Channel{
-				{Id: 101, Name: "Mixed", Models: "seedance-2-5-full,sd25-720p-per-video-4.5", Group: "default", Tag: &tag},
+				{Id: 101, Name: "Mixed", Models: "seedance-2-5-full,sd25-720p-per-video-4", Group: "default", Tag: &tag},
 				{Id: 102, Name: "Aliases only", Models: "gpt-test, SD25-720p-per-video-3,sd25-all-resolutions-per-second", Group: "default", Tag: &tag},
 				{Id: 103, Name: "Unrelated", Models: "xsd25-720p-per-video-3,sd250-720p-per-video-3", Group: "default", Tag: &tag},
 			}).Error)

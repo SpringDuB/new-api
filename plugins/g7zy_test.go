@@ -37,8 +37,8 @@ func TestG7ZYVideoSubmission(t *testing.T) {
 		min, max, defaultSeconds int
 		price                    float64
 	}{
-		{"fh-magi2", 4, 30, 5, 3}, {"vm-magi2", 4, 12, 5, 1.5}, {"seedance_v2.0_fast", 4, 15, 15, 0.8},
-		{"sd25-720p-per-video-4.5", 5, 30, 5, 4.5},
+		{"sd25-flash-1080p-per-video-4", 4, 30, 5, 4}, {"sd2-fast-720p-per-video-0.8", 4, 15, 15, 0.8},
+		{"sd25-720p-per-video-4", 5, 30, 5, 4},
 	} {
 		t.Run(tc.model, func(t *testing.T) {
 			bindings := generation.LookupEndpointCandidates(http.MethodPost, "/v1/videos", tc.model)
@@ -56,8 +56,22 @@ func TestG7ZYVideoSubmission(t *testing.T) {
 			assert.Equal(t, "task_public_0", req.Headers["Idempotency-Key"])
 			wantBody := map[string]any{"model": tc.model, "prompt": "a boat", "face_privacy": false,
 				"billing_mode": "per_video", "seconds": float64(tc.defaultSeconds), "files": []any{map[string]any{"url": "https://cdn.example/ref.png"}}}
-			if tc.model == "sd25-720p-per-video-4.5" {
+			if tc.model == "sd25-720p-per-video-4" {
 				wantBody["model"], wantBody["ratio"] = "seedance_v2.5", "16:9"
+			}
+			if tc.model == "sd2-fast-720p-per-video-0.8" {
+				wantBody["model"], wantBody["ratio"] = "seedance_v2.0_fast", "16:9"
+			}
+			if tc.model == "sd25-flash-1080p-per-video-4" {
+				wantBody["model"], wantBody["ratio"] = "jw-seedance2.5-flash", "16:9"
+				wantBody["resolution"] = "1080p"
+				defaults := plugin.Meta.ModelDefaults[tc.model]
+				assert.Equal(t, "Seedance 2.5 Flash · 1080p · 特惠低价", defaults.DisplayName)
+				specs := defaults.VideoSpecs
+				require.Len(t, specs, 1)
+				require.NotEmpty(t, specs[0].Combinations)
+				assert.Equal(t, "1080p", specs[0].Resolution)
+				assert.Equal(t, 20, specs[0].Combinations[0].Total)
 			}
 			assert.Equal(t, wantBody, req.Body)
 			for _, seconds := range []int{tc.min, tc.max} {
@@ -91,7 +105,7 @@ func TestG7ZYVideoSubmission(t *testing.T) {
 		{"files", []any{map[string]any{"url": "https://cdn.example/ref.png", "data": "abc"}}, "each reference"},
 	} {
 		t.Run(tc.field, func(t *testing.T) {
-			ctx := map[string]any{"model": "vm-magi2", "body": map[string]any{"kind": "json", "value": map[string]any{"prompt": "boat", tc.field: tc.value}}}
+			ctx := map[string]any{"model": "sd25-flash-1080p-per-video-4", "body": map[string]any{"kind": "json", "value": map[string]any{"prompt": "boat", tc.field: tc.value}}}
 			_, err := plugin.Engine.CallPath(t.Context(), "protocols", []string{"openai_video", "decodeRequest"}, ctx)
 			require.ErrorContains(t, err, tc.errorText)
 		})
@@ -103,7 +117,7 @@ func TestG7ZYPooledRoutesAndReferenceLimits(t *testing.T) {
 	plugin, ok := gen.Get("g7zy")
 	require.True(t, ok)
 	assert.NotContains(t, plugin.Meta.Models, "seedance_v2.5_full")
-	const pool = "sd25-720p-per-video-4.5"
+	const pool = "sd25-720p-per-video-4"
 	const base = "seedance_v2.5"
 	assert.NotContains(t, plugin.Meta.Models, base)
 	for _, tc := range []struct {
@@ -114,7 +128,7 @@ func TestG7ZYPooledRoutesAndReferenceLimits(t *testing.T) {
 	}{
 		{"task_a", 5, nil, base + "_full"}, {"task_b", 5, nil, base},
 		{"task_b", 5, map[string]any{"files": []string{"https://cdn.example/clip.mp4"}}, base + "_full"},
-		{"task_b", 5, map[string]any{"audios": []string{"https://cdn.example/audio"}}, base + "_full"},
+		{"task_b", 5, map[string]any{"images": []string{"https://cdn.example/ref.png"}, "audios": []string{"https://cdn.example/audio"}}, base + "_full"},
 	} {
 		req := map[string]any{"prompt": "sea", "resolution": "720p", "seconds": tc.seconds}
 		for k, v := range tc.media {
@@ -140,9 +154,10 @@ func TestG7ZYPooledRoutesAndReferenceLimits(t *testing.T) {
 		fields map[string]any
 		want   string
 	}{
-		{"vm-magi2", map[string]any{"audios": []string{"https://cdn.example/clip.wav"}}, "require an image or video"},
-		{"fh-magi2", map[string]any{"images": slices.Repeat([]string{"https://cdn.example/image.png"}, 10)}, "counts"},
-		{"seedance_v2.0_fast", map[string]any{"videos": []string{"https://cdn.example/video"}}, "types"},
+		{"sd25-flash-1080p-per-video-4", map[string]any{"audios": []string{"https://cdn.example/clip.wav"}}, "require an image or video"},
+		{"sd25-flash-1080p-per-video-4", map[string]any{"resolution": "720p"}, "outputs 1080p"},
+		{"sd25-flash-1080p-per-video-4", map[string]any{"size": "1280x720"}, "1080p video model"},
+		{"sd2-fast-720p-per-video-0.8", map[string]any{"videos": []string{"https://cdn.example/video"}}, "types"},
 		{pool, map[string]any{"documents": slices.Repeat([]string{"https://cdn.example/text.md"}, 5)}, "counts"},
 		{pool, map[string]any{"resolution": "1080p"}, "outputs 720p"},
 	} {
@@ -155,11 +170,11 @@ func TestG7ZYPooledRoutesAndReferenceLimits(t *testing.T) {
 func TestG7ZYSeedance25CombinedReferenceLimits(t *testing.T) {
 	plugin, found := jsplugin.DefaultRegistry.Generation().Get("g7zy")
 	require.True(t, found)
-	const model = "sd25-720p-per-video-4.5"
+	const model = "sd25-720p-per-video-4"
 	specs := plugin.Meta.ModelDefaults[model].VideoSpecs
 	require.NotEmpty(t, specs)
 	require.NotEmpty(t, specs[0].Combinations)
-	assert.Equal(t, 30, specs[0].Combinations[0].Total)
+	assert.Equal(t, 20, specs[0].Combinations[0].Total)
 
 	const cdn = "https://cdn.example/"
 	for _, tc := range []struct {
@@ -167,10 +182,11 @@ func TestG7ZYSeedance25CombinedReferenceLimits(t *testing.T) {
 		images, videos, audios, opaque int
 		wantError                      string
 	}{
-		{"at both limits with documents", 20, 6, 4, 0, ""},
+		{"at all limits with documents", 10, 5, 5, 0, ""},
 		{"audio and video over limit", 0, 6, 5, 0, "Reference audio and video files are limited to 10 in total"},
-		{"total media over limit", 21, 6, 4, 0, "Reference media files are limited to 30 in total"},
-		{"opaque reference counts toward total", 30, 0, 0, 1, "Reference media files are limited to 30 in total"},
+		{"single reference type over limit", 1, 6, 0, 0, "counts"},
+		{"opaque reference counts toward total", 10, 5, 5, 1, "Reference media files are limited to 20 in total"},
+		{"audio needs a visual reference", 0, 0, 1, 0, "require an image or video"},
 	} {
 		urls := slices.Concat(
 			slices.Repeat([]string{cdn + "image.png"}, tc.images),
@@ -227,7 +243,7 @@ func TestG7ZYSeedance25CombinedReferenceLimits(t *testing.T) {
 func TestG7ZYMultipartThroughAdaptor(t *testing.T) {
 	plugin, found := jsplugin.DefaultRegistry.Generation().Get("g7zy")
 	require.True(t, found)
-	const model = "sd25-720p-per-video-4.5"
+	const model = "sd25-720p-per-video-4"
 	var input bytes.Buffer
 	writer := multipart.NewWriter(&input)
 	fields := map[string][]string{"model": {model}, "prompt": {"harbor"}, "seconds": {"6"}, "face_privacy": {"false"}, "size": {"1280x720"}}

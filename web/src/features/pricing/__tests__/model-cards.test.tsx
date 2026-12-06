@@ -91,6 +91,58 @@ afterEach(() => {
 })
 
 describe('model cards', () => {
+  it('renders a separate card and details action for each same-title Seedance offer', async () => {
+    const user = userEvent.setup()
+    const onClick = vi.fn()
+    const title = 'Seedance 2.5 · 720p'
+    const first = pricingModel({
+      model_name: 'sd25-720p-per-video-3',
+      display_name: title,
+      quota_type: 1,
+      model_price: 3,
+    })
+    const second = pricingModel({
+      ...first,
+      id: 2,
+      model_name: 'sd25-720p-per-video-4',
+      model_price: 4,
+    })
+    const request = vi.spyOn(api, 'get').mockResolvedValue({
+      data: { success: true, data: { models: [] } },
+    })
+    try {
+      render(
+        <QueryClientProvider client={queryClient}>
+          <ModelCardGrid
+            models={[first, second]}
+            presentation='directory'
+            onModelClick={onClick}
+          />
+        </QueryClientProvider>
+      )
+      const cards = screen.getAllByRole('article', { name: title })
+      expect(cards).toHaveLength(2)
+      const [firstCard, secondCard] = cards.map((card) => within(card))
+      expect(firstCard.getByText(first.model_name)).toBeVisible()
+      expect(secondCard.getByText(second.model_name)).toBeVisible()
+      expect(
+        firstCard.getByRole('group', { name: 'Pricing' })
+      ).toHaveTextContent('$3')
+      expect(
+        secondCard.getByRole('group', { name: 'Pricing' })
+      ).toHaveTextContent('$4')
+      expect(screen.queryByRole('button', { name: 'Pricing' })).toBeNull()
+      await user.click(firstCard.getByRole('button', { name: 'Details' }))
+      await user.click(secondCard.getByRole('button', { name: 'Details' }))
+      expect(onClick.mock.calls).toEqual([
+        [first.model_name],
+        [second.model_name],
+      ])
+    } finally {
+      request.mockRestore()
+    }
+  })
+
   it('quotes the selected image tier, with the lowest first and no invented reference cap', async () => {
     const onClick = vi.fn()
     const user = userEvent.setup()
@@ -121,7 +173,7 @@ describe('model cards', () => {
     expect(screen.getByText('Reference images ≤9')).toBeVisible()
     expect(onClick).not.toHaveBeenCalled()
   })
-  it('switches resolution, its quote and its actual input combinations without opening Details', async () => {
+  it('starts with the preferred video resolution and updates the quote and inputs on selection', async () => {
     const user = userEvent.setup()
     const onClick = vi.fn()
     useSystemConfigStore.getState().setConfig({
@@ -141,7 +193,6 @@ describe('model cards', () => {
       video_specs: [
         {
           resolution: '1080p',
-          preferred: true,
           combinations: [
             { minima: [0, 0, 0], maxima: [30, 0, 0], total: 30 },
             { minima: [0, 1, 0], maxima: [0, 1, 0], total: 1 },
@@ -151,6 +202,7 @@ describe('model cards', () => {
         },
         {
           resolution: '720p',
+          preferred: true,
           combinations: [{ ...combo, nativeFace: false }, combo],
           without_reference: [{ unit: 'second', amount: 0.39 }],
           with_reference: [
@@ -158,12 +210,21 @@ describe('model cards', () => {
             { unit: 'reference_second', amount: 0.31 },
           ],
         },
+        {
+          resolution: '480p',
+          combinations: [{ ...combo, nativeFace: false }],
+          without_reference: [{ unit: 'second', amount: 0.22 }],
+        },
       ],
     })
     const { rerender } = render(
       <ModelCard presentation='directory' model={model} onClick={onClick} />
     )
     const prices = () => screen.getByRole('group', { name: 'Pricing' })
+    expect(screen.getByRole('button', { name: '720p' })).toHaveAttribute(
+      'aria-pressed',
+      'true'
+    )
     expect(prices()).toHaveTextContent('¥0.39')
     expect(prices()).toHaveTextContent('¥0.31')
     expect(screen.getByText('Native face support')).toBeVisible()

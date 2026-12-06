@@ -2,11 +2,13 @@
 // Defaults are sent explicitly so upstream defaults cannot change the facts.
 const SD20_PER_REQUEST = "seedance-2-0-per-request";
 const SD25_PER_REQUEST = "seedance-2-5-per-request";
+const SD20_VALUE = "sd2-720p-per-video-2.9";
 const SD20_MANJU = "Sd 2.0 · 特价按次 · 漫剧短剧专线";
 const SD20_ECOMMERCE = "SD 2.0 · 特价按次 · 电商专线";
 const SD20_FULL = "SD2.0 · 即梦满血版";
 const SD25_SPECIAL = "SD 2.5 · 特价按次";
 const SHARED_MODELS = {
+  [SD20_VALUE]: SD20_MANJU,
   [SD20_PER_REQUEST]: SD20_MANJU,
   [SD25_PER_REQUEST]: SD25_SPECIAL,
 };
@@ -54,7 +56,7 @@ export const meta = {
   name: "Yuanxiang AI",
   icon: "text:YX",
   description: { en: "Yuanxiang Seedance 2.0 and 2.5 video generation with per-request pricing", zh: "元象 Seedance 2.0 和 2.5 视频生成，按次计费" },
-  version: "1.2.1",
+  version: "1.3.1",
   author: { name: "QuantumNous" },
   website: "https://yuanxiangai.cc/api-docs",
   baseUrl: "https://yuanxiangai.cc",
@@ -64,6 +66,11 @@ export const meta = {
   models: VIDEO_NAMES,
   // Customer prices are in CNY for the site's 1:1 billing setup.
   modelDefaults: {
+    [SD20_VALUE]: {
+      displayName: "Seedance 2.0 · 720p · 特惠低价",
+      videoSpecs: [{ resolution: "720p", combinations: [{ minima: [0, 0, 0], maxima: [9, 0, 3], total: 12 }] }],
+      billingExpr: 'tier("720p", u("requests") * 2.9)',
+    },
     [SD20_PER_REQUEST]: {
       displayName: "Seedance 2.0 · 按次",
       videoSpecs: [{ resolution: "720p", combinations: [{ minima: [0, 0, 0], maxima: [9, 0, 3], total: 12 }] }],
@@ -125,6 +132,7 @@ function conditionValue(value, field) {
 // conflicting aliases, and forward only the documented vendor body members.
 function submission(ctx) {
   const model = ctx.upstreamModel || ctx.model;
+  if (ctx.model === SD20_VALUE && model !== SD20_VALUE) throw new Error("Model mapping is outside this video price tier");
   if (!Object.hasOwn(SHARED_MODELS, model)) throw new Error("unsupported Yuanxiang model for new tasks");
   const input = ctx.requestBody;
   if (!input || typeof input !== "object" || Array.isArray(input)) throw new Error("request body must be an object");

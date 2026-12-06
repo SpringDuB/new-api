@@ -3,6 +3,13 @@
 const offerBook = /*@offer-book*/{"version":"__PLUGIN_VERSION__","changes":[]}/*@end-offer-book*/;
 const offerRows = [];
 const offerOverrides = new Map(offerBook.changes.map(change => [change.wire + "\n" + change.resolution, change]));
+// Separate launch prices for each Seedance 2.0 variant, in CNY fen.
+const seedance20Prices = {
+  sd2: { "720p": [290, 380] },
+  "sd2-fast": { "720p": [80, 150] },
+  "sd2-mini": { "480p": [170], "720p": [100, 270] },
+};
+const seedance25Prices = [400, 550];
 
 function seedanceOffer(wire, resolution, series, costFen, saleFen = null, canClone = false) {
   const change = offerOverrides.get(wire + "\n" + resolution);
@@ -12,15 +19,28 @@ function seedanceOffer(wire, resolution, series, costFen, saleFen = null, canClo
   }
   if (costFen === null && saleFen === null) throw new Error("Supply a cost or a fixed sale price");
   if (saleFen !== null && costFen !== null && saleFen < costFen) throw new Error("Sale price is below the upstream cost");
-  let price;
-  if (saleFen !== null) price = saleFen / 100;
-  else if (series === "sd25" && resolution === "720p" && (costFen === 280 || costFen === 300)) price = 3;
-  else if (costFen >= 300) price = (Math.floor(costFen / 50) + 1) / 2;
-  else price = (costFen * 10 + Math.min(costFen * 2, 500)) / 1000;
-  const row = { wire, resolution, costFen, saleFen, price, enabled: change?.enabled ?? true,
-    model: `${series}-${resolution}-per-video-${price}`, canClone, aliases: [wire], template: change?.template || "" };
+  const prices = seedance20Prices[series]?.[resolution];
+  let retailFen = saleFen;
+  if (retailFen === null && prices) {
+    retailFen = prices.find(price => costFen < price) ?? null;
+  } else if (retailFen === null && !Object.hasOwn(seedance20Prices, series)) {
+    const [value, premium] = seedance25Prices;
+    if (costFen < value) retailFen = value;
+    else if (costFen <= premium) retailFen = premium;
+  }
+  const price = retailFen === null ? 0 : retailFen / 100;
+  const tierIndex = (prices ?? seedance25Prices).indexOf(retailFen);
+  const label = ["特惠低价", "高级稳定版"][tierIndex] ?? "";
+  const row = { wire, resolution, costFen, saleFen, price, label,
+    enabled: retailFen !== null && (change?.enabled ?? true),
+    model: retailFen === null ? "" : `${series}-${resolution}-per-video-${price}`,
+    canClone, aliases: [wire], template: change?.template || "" };
   offerRows.push(row);
   return row;
+}
+
+function seedanceTierName(title, resolution, label) {
+  return label ? `${title} · ${resolution} · ${label}` : `${title} · ${resolution}`;
 }
 
 export function listPricingOffers() { return offerRows; }

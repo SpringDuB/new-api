@@ -882,7 +882,7 @@ func TestVideoSpecialsUpstreamErrorPrivacy(t *testing.T) {
 	common.SetDatabaseTypes(dialect, dialect)
 	configureMediaDeliveryTestOSS(t, "video/mp4")
 	service.InitHttpClient()
-	const publicModel = "seedance_v2.0_fast"
+	const publicModel = "sd2-fast-720p-per-video-0.8"
 	const rejection = `{"error":"route=route-canary purchase_cost=19.27"}`
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		assert.Equal(t, "/v1/videos", r.URL.Path)
@@ -895,7 +895,7 @@ func TestVideoSpecialsUpstreamErrorPrivacy(t *testing.T) {
 	require.NoError(t, db.Create(&user).Error)
 	rec := httptest.NewRecorder()
 	c, _ := gin.CreateTestContext(rec)
-	c.Request = httptest.NewRequest(http.MethodPost, "/v1/videos", strings.NewReader(`{"model":"seedance_v2.0_fast","prompt":"test"}`))
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/videos", strings.NewReader(`{"model":"sd2-fast-720p-per-video-0.8","prompt":"test"}`))
 	c.Request.Header.Set("Content-Type", "application/json")
 	pin := pluginruntime.DefaultRegistry.Generation()
 	plugin, ok := pin.Get(constant.TaskPlatformVideoSpecials)

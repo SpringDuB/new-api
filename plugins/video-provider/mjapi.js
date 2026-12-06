@@ -8,7 +8,7 @@ const otherVideos = {
 };
 // The gateway already prices the public gpt-image-2 by tokens. Keep the per-image offer on its own route.
 const imageModels = { "gpt-image-2-per-image-0.02": "gpt-image-2", "gpt-image-2.5": "gpt-image-2.5", "gpt-image-2.6": "gpt-image-2.6" };
-const seedanceOffers = [seedanceOffer(seedanceTemplate, "720p", "sd25", null, 400, true)];
+const seedanceOffers = [seedanceOffer(seedanceTemplate, "720p", "sd25", 360, null, true)];
 const knownWires = new Set([seedanceTemplate, ...Object.keys(imageModels), ...Object.values(imageModels),
   ...Object.keys(otherVideos), ...Object.values(otherVideos).map(spec => spec.wire).filter(Boolean)].map(name => name.toLowerCase()));
 for (const { wire, resolution, template } of offerBook.changes) {
@@ -21,7 +21,7 @@ for (const { wire, resolution, template } of offerBook.changes) {
 const videos = {};
 for (const offer of seedanceOffers) {
   if (!offer.enabled) continue;
-  const spec = videos[offer.model] ??= { title: `Seedance 2.5 · 720p · ${offer.price}元渠道`, wires: [],
+  const spec = videos[offer.model] ??= { title: seedanceTierName("Seedance 2.5", "720p", offer.label), wires: [],
     min: 5, max: 30, media: [30, 10, 10], total: 30, resolution: "720p", perVideo: offer.price };
   spec.wires.push(offer.wire);
 }

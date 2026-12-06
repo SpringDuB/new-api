@@ -1,11 +1,20 @@
-// The video catalog returned by GET /v1/models for the integration key.
+// Video capabilities from the authenticated /v1/models catalog on 2026-12-06.
+// Use resolutions and prices for the integration key when the public catalog
+// lists multiple tiers for the same wire model.
 // Per-video default prices use the same 1:1 CNY setup as the LecAPI catalog.
 // @begin price-book.js
 // A versioned, data-only override for flat Seedance video offers. The admin editor
 // replaces only this JSON literal. Keep technical capability profiles in the driver.
-const offerBook = /*@offer-book*/{"version":"1.5.1","changes":[]}/*@end-offer-book*/;
+const offerBook = /*@offer-book*/{"version":"1.7.2","changes":[]}/*@end-offer-book*/;
 const offerRows = [];
 const offerOverrides = new Map(offerBook.changes.map(change => [change.wire + "\n" + change.resolution, change]));
+// Separate launch prices for each Seedance 2.0 variant, in CNY fen.
+const seedance20Prices = {
+  sd2: { "720p": [290, 380] },
+  "sd2-fast": { "720p": [80, 150] },
+  "sd2-mini": { "480p": [170], "720p": [100, 270] },
+};
+const seedance25Prices = [400, 550];
 
 function seedanceOffer(wire, resolution, series, costFen, saleFen = null, canClone = false) {
   const change = offerOverrides.get(wire + "\n" + resolution);
@@ -15,27 +24,41 @@ function seedanceOffer(wire, resolution, series, costFen, saleFen = null, canClo
   }
   if (costFen === null && saleFen === null) throw new Error("Supply a cost or a fixed sale price");
   if (saleFen !== null && costFen !== null && saleFen < costFen) throw new Error("Sale price is below the upstream cost");
-  let price;
-  if (saleFen !== null) price = saleFen / 100;
-  else if (series === "sd25" && resolution === "720p" && (costFen === 280 || costFen === 300)) price = 3;
-  else if (costFen >= 300) price = (Math.floor(costFen / 50) + 1) / 2;
-  else price = (costFen * 10 + Math.min(costFen * 2, 500)) / 1000;
-  const row = { wire, resolution, costFen, saleFen, price, enabled: change?.enabled ?? true,
-    model: `${series}-${resolution}-per-video-${price}`, canClone, aliases: [wire], template: change?.template || "" };
+  const prices = seedance20Prices[series]?.[resolution];
+  let retailFen = saleFen;
+  if (retailFen === null && prices) {
+    retailFen = prices.find(price => costFen < price) ?? null;
+  } else if (retailFen === null && !Object.hasOwn(seedance20Prices, series)) {
+    const [value, premium] = seedance25Prices;
+    if (costFen < value) retailFen = value;
+    else if (costFen <= premium) retailFen = premium;
+  }
+  const price = retailFen === null ? 0 : retailFen / 100;
+  const tierIndex = (prices ?? seedance25Prices).indexOf(retailFen);
+  const label = ["特惠低价", "高级稳定版"][tierIndex] ?? "";
+  const row = { wire, resolution, costFen, saleFen, price, label,
+    enabled: retailFen !== null && (change?.enabled ?? true),
+    model: retailFen === null ? "" : `${series}-${resolution}-per-video-${price}`,
+    canClone, aliases: [wire], template: change?.template || "" };
   offerRows.push(row);
   return row;
+}
+
+function seedanceTierName(title, resolution, label) {
+  return label ? `${title} · ${resolution} · ${label}` : `${title} · ${resolution}`;
 }
 
 export function listPricingOffers() { return offerRows; }
 // @end price-book.js
 const seedanceTemplates = ["seedance_v2.5", "seedance_v2.5_full"];
-const otherModels = {
-  "fh-magi2": { name: "Magi-2 · FH", price: 3, min: 4, max: 30, seconds: 5, resolution: "1080p", media: [9, 3, 3], videoSeconds: 30 },
-  "vm-magi2": { name: "Magi-2 · VM", price: 1.5, min: 4, max: 12, seconds: 5, resolution: "1080p", media: [10, 3, 3], videoSeconds: 90 },
-  "seedance_v2.0_fast": { name: "Seedance 2.0 Fast · 特价", price: 0.8, min: 4, max: 15, seconds: 15, resolution: "720p", media: [9, 0, 0], videoSeconds: 0 },
-};
-const specialOffers = seedanceTemplates.map(wire => seedanceOffer(wire, "720p", "sd25", null, 450, true));
-const knownWires = new Set([...seedanceTemplates, ...Object.keys(otherModels), "seedance-2-5-special"]);
+const flashWire = "jw-seedance2.5-flash";
+const fastWire = "seedance_v2.0_fast";
+const specialOffers = [
+  ...seedanceTemplates.map(wire => seedanceOffer(wire, "720p", "sd25", 190, null, true)),
+  seedanceOffer(flashWire, "1080p", "sd25-flash", 270),
+  seedanceOffer(fastWire, "720p", "sd2-fast", 50),
+];
+const knownWires = new Set([...seedanceTemplates, flashWire, fastWire, "seedance-2-5-special"]);
 for (const { wire, resolution, template } of offerBook.changes) {
   if (!template) continue;
   if (!seedanceTemplates.includes(template) || resolution !== "720p" || knownWires.has(wire.toLowerCase()))
@@ -49,36 +72,46 @@ for (const offer of specialOffers) {
   if (!specialRoutes.has(offer.model)) specialRoutes.set(offer.model, []);
   specialRoutes.get(offer.model).push(offer);
 }
-const MODELS = {
-  ...otherModels,
-  ...Object.fromEntries(Array.from(specialRoutes, ([id, members]) => [id, { name: "Seedance 2.5", price: members[0].price, audioOnly: true, min: 5, max: 30, seconds: 5, resolution: "720p", media: [30, 10, 10], maxAudioVideo: 10, maxMedia: 30, videoSeconds: 30 }])),
-};
+const MODELS = {};
+for (const [id, [offer]] of specialRoutes) {
+  if (offer.wire === fastWire) {
+    MODELS[id] = { name: "Seedance 2.0 Fast", price: offer.price, min: 4, max: 15, seconds: 15, resolution: offer.resolution, media: [9, 0, 0], videoSeconds: 0 };
+    continue;
+  }
+  const flash = offer.wire === flashWire;
+  MODELS[id] = {
+    name: flash ? "Seedance 2.5 Flash" : "Seedance 2.5",
+    price: offer.price, min: flash ? 4 : 5, max: 30, seconds: 5, resolution: offer.resolution,
+    media: [10, 5, 5], maxAudioVideo: 10, maxMedia: 20, videoSeconds: 30,
+  };
+}
 
-const RATIOS = ["auto", "1:1", "3:4", "4:3", "9:16", "16:9", "21:9"];
+const SEEDANCE_RATIOS = ["16:9", "9:16", "1:1", "4:3", "3:4", "21:9"];
+const RATIOS = ["auto", ...SEEDANCE_RATIOS];
 const modelDefaults = {};
 for (const [id, spec] of Object.entries(MODELS)) {
   const [images, videos, audios] = spec.media;
   const limits = { maxima: spec.media, total: spec.maxMedia ?? (images + videos + audios), videoTotalSeconds: spec.videoSeconds };
-  // Magi accepts audio only alongside an image or video.
-  const magi = id.endsWith("magi2");
-  const combinations = magi ? [
+  const combinations = audios ? [
     { ...limits, minima: [0, 0, 0], maxima: [images, videos, 0] },
     { ...limits, minima: [1, 0, 1] },
     { ...limits, minima: [0, 1, 1] },
   ] : [{ ...limits, minima: [0, 0, 0] }];
-  const en = [spec.name.split(" · ")[0] + " video generation."];
-  const zh = ["生成 " + spec.name.split(" · ")[0] + " 视频。"];
+  const ratios = specialRoutes.has(id) ? SEEDANCE_RATIOS : RATIOS;
+  const defaultRatio = specialRoutes.has(id) ? "16:9" : "auto";
+  const en = [spec.name.split(" · ")[0] + " video generation"];
+  const zh = ["生成 " + spec.name.split(" · ")[0] + " 视频"];
   en.push("duration: " + spec.min + "–" + spec.max + " seconds, default " + spec.seconds);
   zh.push("duration：支持 " + spec.min + "–" + spec.max + " 秒，默认 " + spec.seconds + " 秒");
-  en.push("resolution: options: " + spec.resolution + ", default " + spec.resolution, "aspect_ratio: options: " + RATIOS.join(" / ") + ", default auto");
-  zh.push("resolution：可选 " + spec.resolution + "，默认 " + spec.resolution, "aspect_ratio：可选 " + RATIOS.join(" / ") + "，默认 auto");
+  en.push("resolution: options: " + spec.resolution + ", default " + spec.resolution, "aspect_ratio: options: " + ratios.join(" / ") + ", default " + defaultRatio);
+  zh.push("resolution：可选 " + spec.resolution + "，默认 " + spec.resolution, "aspect_ratio：可选 " + ratios.join(" / ") + "，默认 " + defaultRatio);
   en.push("images: up to " + images + " images");
   zh.push("images：最多 " + images + " 张参考图");
   if (videos) {
     en.push("videos: up to " + videos + " clips, " + spec.videoSeconds + " seconds combined");
     zh.push("videos：最多 " + videos + " 段参考视频，合计最长 " + spec.videoSeconds + " 秒");
-    en.push("audios: up to " + audios + " clips, " + spec.videoSeconds + " seconds combined" + (magi ? ", requires an image or video" : ""));
-    zh.push("audios：最多 " + audios + " 段参考音频，合计最长 " + spec.videoSeconds + " 秒" + (magi ? "，须搭配图片或视频" : ""));
+    en.push("audios: up to " + audios + " clips, " + spec.videoSeconds + " seconds combined, requires an image or video");
+    zh.push("audios：最多 " + audios + " 段参考音频，合计最长 " + spec.videoSeconds + " 秒，须搭配图片或视频");
   }
   if (spec.maxAudioVideo !== undefined) {
     en.push("reference video and audio clips: up to " + spec.maxAudioVideo + " combined");
@@ -91,23 +124,12 @@ for (const [id, spec] of Object.entries(MODELS)) {
   en.push("documents: up to 4 TXT or MD files, 16 KiB each");
   zh.push("documents：最多 4 份 TXT 或 MD 文本，每份最多 16 KiB");
   modelDefaults[id] = {
-    displayName: specialRoutes.has(id) ? `${spec.name} · ${spec.resolution} · ${spec.price}元渠道` : spec.name,
-    vendor: magi ? "Sand AI" : "ByteDance", icon: magi ? "Magi-2" : "Doubao.Color",
+    displayName: seedanceTierName(spec.name, spec.resolution, specialRoutes.get(id)[0].label),
+    vendor: "ByteDance", icon: "Doubao.Color",
     description: { en: en.join("; "), zh: zh.join("；") },
     tags: ["video", "image", ...(videos ? ["audio"] : []), "per_request", spec.resolution],
     billingExpr: 'tier("' + spec.resolution + '", u("requests") * ' + spec.price + ')',
     videoSpecs: [{ resolution: spec.resolution, preferred: true, combinations }],
-  };
-}
-
-for (const publicId of specialRoutes.keys()) {
-  const special = MODELS[publicId];
-  modelDefaults[publicId].videoSpecs[0].controls = {
-    aspectRatios: ["16:9", "9:16", "1:1", "4:3", "3:4", "21:9"], defaultAspectRatio: "16:9",
-    minSeconds: special.min, maxSeconds: special.max, defaultSeconds: special.seconds, maxAudioVideo: special.maxAudioVideo,
-  };
-  modelDefaults[publicId].description = {
-    en: "720p video generation, 5–30 seconds, default 5 seconds and 16:9", zh: "720p 视频生成，支持 5–30 秒，默认 5 秒和 16:9 画幅",
   };
 }
 
@@ -118,7 +140,7 @@ export const meta = {
   icon: "text:Video",
   version: offerBook.version,
   author: { name: "QuantumNous" },
-  description: { en: "Seedance and Magi video generation", zh: "生成 Seedance 和 Magi 视频" },
+  description: { en: "Seedance video generation", zh: "生成 Seedance 视频" },
   baseUrl: "https://transefr.api.g7zy.com",
   models: Object.keys(MODELS),
   modelDefaults,
@@ -166,7 +188,7 @@ function vendorReferences(req, spec, uploads) {
       if (ref.name !== undefined && (typeof ref.name !== "string" || !ref.name.trim() || /[/\\]/.test(ref.name))) throw new Error("invalid reference filename");
       const url = typeof ref.url === "string" ? ref.url : "";
       let kind = referenceKind(ref.name || url);
-      if (kind === "unknown" && spec.maxAudioVideo !== undefined && ref.name && url) kind = referenceKind(url);
+      if (kind === "unknown" && ref.name && url) kind = referenceKind(url);
       const expected = fieldKinds[name];
       if (expected && kind !== "unknown" && expected !== kind) throw new Error("unexpected reference type in " + name);
       // Legacy images[] accepts mixed vendor files. Do not guess the type of an
@@ -188,7 +210,7 @@ function vendorReferences(req, spec, uploads) {
   for (const file of uploads) {
     if (!UPLOAD_FIELDS.includes(file.field)) throw new Error("unexpected upload field: " + file.field);
     let kind = referenceKind(file.filename);
-    if (kind === "unknown" && spec.maxAudioVideo !== undefined) {
+    if (kind === "unknown") {
       const mimeType = (file.mimeType || "").trim().toLowerCase();
       if (mimeType.startsWith("video/")) kind = "video";
       else if (mimeType.startsWith("audio/")) kind = "audio";
@@ -206,19 +228,20 @@ function vendorReferences(req, spec, uploads) {
   if (counts.image > images || counts.video > videos || counts.audio > audios || counts.document > 4 ||
       references.length + uploads.length > images + videos + audios + 4)
     throw new Error("reference files exceed the model's supported types or counts");
-  if (!spec.audioOnly && counts.audio && !counts.image && !counts.video && !counts.unknown)
-    throw new Error("Magi-2 audio references require an image or video");
+  if (counts.audio && !counts.image && !counts.video && !counts.unknown)
+    throw new Error("Audio references require an image or video");
   return { references, preferFull: audioVideoCount > 0 };
 }
 
 function vendorBody(ctx) {
   const selected = ctx.upstreamModel || ctx.model;
   const model = specialRoutes.has(ctx.model) ? ctx.model : selected;
-  if (ctx.model?.startsWith("sd25-") && model !== ctx.model) throw new Error("Model mapping is outside this video price tier");
+  if (/^sd2(?:5)?-.*-per-video-/.test(ctx.model || "") && model !== ctx.model) throw new Error("Model mapping is outside this video price tier");
   const offers = specialRoutes.get(model);
   const members = offers?.map(offer => offer.wire);
   const shared = Boolean(members);
-  if (shared && selected !== model && selected !== "seedance-2-5-special" && !members.includes(selected)) throw new Error("Model mapping is outside this video price tier");
+  const legacyAlias = selected === "seedance-2-5-special" && members?.some(wire => seedanceTemplates.includes(wire));
+  if (shared && selected !== model && !legacyAlias && !members.includes(selected)) throw new Error("Model mapping is outside this video price tier");
   if (!Object.hasOwn(MODELS, model)) throw new Error("unsupported video model");
   const spec = MODELS[model];
   const req = ctx.requestBody;
@@ -236,6 +259,8 @@ function vendorBody(ctx) {
   // The public tier also serves channels mapped to the full-reference route, which starts at five seconds.
   if (!Number.isInteger(seconds) || seconds < spec.min || seconds > spec.max) throw new Error("seconds must be an integer between " + spec.min + " and " + spec.max);
   const body = { model: shared ? members[0] : model, prompt: req.prompt, seconds, billing_mode: "per_video" };
+  // The Flash entry's legacy default says 720p, but this key only lists 1080p.
+  if (spec.resolution === "1080p") body.resolution = spec.resolution;
   const ratioFields = ["ratio", "aspect_ratio", "size"].filter((name) => req[name] !== undefined);
   if (shared && !ratioFields.length) body.ratio = "16:9";
   if (ratioFields.length > 1) throw new Error("use only one aspect ratio or size field");
@@ -248,9 +273,9 @@ function vendorBody(ctx) {
         const [w, h] = item.split(":").map(Number);
         return width * h === height * w;
       });
-      if (Math.min(width, height) !== 720 || !ratio) throw new Error("Unsupported size for this 720p video model");
+      if (Math.min(width, height) !== parseInt(spec.resolution, 10) || !ratio) throw new Error("Unsupported size for this " + spec.resolution + " video model");
       body.ratio = ratio;
-    } else if ((shared ? modelDefaults[model].videoSpecs[0].controls.aspectRatios : RATIOS).includes(value)) body.ratio = value;
+    } else if ((shared ? SEEDANCE_RATIOS : RATIOS).includes(value)) body.ratio = value;
     else if (!shared && field === "size" && typeof value === "string" && /^[1-9]\d*x[1-9]\d*$/.test(value)) body.size = value;
     else throw new Error("invalid aspect ratio or video size");
   }

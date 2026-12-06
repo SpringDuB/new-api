@@ -189,8 +189,12 @@ export function VideoSpecPanel({
   const resolutions = [...new Set(specs.map((s) => s.resolution))].sort(
     (a, b) => resolutionHeight(a) - resolutionHeight(b)
   )
+  const defaultResolution =
+    specs.find((spec) => spec.preferred)?.resolution ?? resolutions[0]
   const activeResolution =
-    resolution && resolutions.includes(resolution) ? resolution : resolutions[0]
+    resolution && resolutions.includes(resolution)
+      ? resolution
+      : defaultResolution
   const rows = specs.filter((s) => s.resolution === activeResolution)
   const durations = new Map<string, string>()
   for (const row of rows) {

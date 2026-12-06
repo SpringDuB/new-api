@@ -32,9 +32,16 @@ function addProviderMedia(body, req, spec, ctx, uploadFiles) {
 
 // A versioned, data-only override for flat Seedance video offers. The admin editor
 // replaces only this JSON literal. Keep technical capability profiles in the driver.
-const offerBook = /*@offer-book*/{"version":"1.4.0","changes":[]}/*@end-offer-book*/;
+const offerBook = /*@offer-book*/{"version":"1.5.2","changes":[]}/*@end-offer-book*/;
 const offerRows = [];
 const offerOverrides = new Map(offerBook.changes.map(change => [change.wire + "\n" + change.resolution, change]));
+// Separate launch prices for each Seedance 2.0 variant, in CNY fen.
+const seedance20Prices = {
+  sd2: { "720p": [290, 380] },
+  "sd2-fast": { "720p": [80, 150] },
+  "sd2-mini": { "480p": [170], "720p": [100, 270] },
+};
+const seedance25Prices = [400, 550];
 
 function seedanceOffer(wire, resolution, series, costFen, saleFen = null, canClone = false) {
   const change = offerOverrides.get(wire + "\n" + resolution);
@@ -44,21 +51,33 @@ function seedanceOffer(wire, resolution, series, costFen, saleFen = null, canClo
   }
   if (costFen === null && saleFen === null) throw new Error("Supply a cost or a fixed sale price");
   if (saleFen !== null && costFen !== null && saleFen < costFen) throw new Error("Sale price is below the upstream cost");
-  let price;
-  if (saleFen !== null) price = saleFen / 100;
-  else if (series === "sd25" && resolution === "720p" && (costFen === 280 || costFen === 300)) price = 3;
-  else if (costFen >= 300) price = (Math.floor(costFen / 50) + 1) / 2;
-  else price = (costFen * 10 + Math.min(costFen * 2, 500)) / 1000;
-  const row = { wire, resolution, costFen, saleFen, price, enabled: change?.enabled ?? true,
-    model: `${series}-${resolution}-per-video-${price}`, canClone, aliases: [wire], template: change?.template || "" };
+  const prices = seedance20Prices[series]?.[resolution];
+  let retailFen = saleFen;
+  if (retailFen === null && prices) {
+    retailFen = prices.find(price => costFen < price) ?? null;
+  } else if (retailFen === null && !Object.hasOwn(seedance20Prices, series)) {
+    const [value, premium] = seedance25Prices;
+    if (costFen < value) retailFen = value;
+    else if (costFen <= premium) retailFen = premium;
+  }
+  const price = retailFen === null ? 0 : retailFen / 100;
+  const tierIndex = (prices ?? seedance25Prices).indexOf(retailFen);
+  const label = ["特惠低价", "高级稳定版"][tierIndex] ?? "";
+  const row = { wire, resolution, costFen, saleFen, price, label,
+    enabled: retailFen !== null && (change?.enabled ?? true),
+    model: retailFen === null ? "" : `${series}-${resolution}-per-video-${price}`,
+    canClone, aliases: [wire], template: change?.template || "" };
   offerRows.push(row);
   return row;
+}
+
+function seedanceTierName(title, resolution, label) {
+  return label ? `${title} · ${resolution} · ${label}` : `${title} · ${resolution}`;
 }
 
 export function listPricingOffers() { return offerRows; }
 
 // Catalog costs are in fen. Like G7ZY, these retail expressions use this site's 1:1 CNY credit unit.
-// Keep the strict upper edge: a 350-fen Seedance video sells for 400, a 399-fen one also for 400.
 function retailPrice(resolution, spec) {
   if (spec.offer) return spec.offer.price;
   const fen = spec.costs[resolution];
@@ -70,11 +89,8 @@ function retailPrice(resolution, spec) {
 const unitPrice = { en: "Video generation unit price", zh: "视频生成单价" };
 const resolutionLabel = { en: "Output video resolution", zh: "输出视频分辨率" };
 // Publish and validate the common limits of each shared public model.
-const standard720p = { min: 5, total: 30, ratios: ["16:9", "9:16", "1:1", "4:3", "3:4", "21:9"] };
 const poolTerms = {
-  "sd25-720p-per-video-3": standard720p,
-  "sd25-720p-per-video-4": standard720p,
-  "sd25-720p-per-video-4.5": { min: 5, total: 30, maxAudioVideo: 10 },
+  "sd25-720p-per-video-4": { min: 5, total: 30, maxAudioVideo: 10, ratios: ["16:9", "9:16", "1:1", "4:3", "3:4", "21:9"] },
 };
 const routes = new Map();
 const wireAliases = new Map();
@@ -91,8 +107,9 @@ for (const { wire, resolution, template } of offerBook.changes) {
 for (const [wire, spec] of Object.entries(catalog)) {
   const resolutions = Object.keys(spec.costs);
   const preferred = spec.defaultResolution || resolutions[0];
-  if (spec.family === "sd25" && !spec.perSecond && resolutions.length === 1) {
-    const offer = seedanceOffer(wire, preferred, spec.family, spec.costs[preferred], null, true);
+  let offer;
+  if ((spec.family === "sd25" || spec.family === "sd2") && !spec.perSecond && resolutions.length === 1) {
+    offer = seedanceOffer(wire, preferred, spec.series || spec.family, spec.costs[preferred], null, spec.family === "sd25");
     if (spec.legacy) offer.aliases.push(spec.legacy);
     if (!offer.enabled) continue;
     catalog[wire] = { ...spec, offer };
@@ -102,10 +119,12 @@ for (const [wire, spec] of Object.entries(catalog)) {
   let name = wire;
   let displayName = `${title} · ${spec.perSecond ? "按秒" : "按次"}`;
   if (spec.legacy) wireAliases.set(spec.legacy, wire);
-  if ((spec.family === "sd25" || spec.family === "sd2") && resolutions.length === 1) {
+  if (offer) {
+    name = offer.model;
+    displayName = seedanceTierName(title, preferred, offer.label);
+  } else if ((spec.family === "sd25" || spec.family === "sd2") && resolutions.length === 1) {
     const rate = retailPrice(preferred, catalog[wire]);
-    if (!spec.perSecond) displayName = `${title} · ${preferred} · ${rate}元渠道`;
-    name = `${spec.series || spec.family}-${preferred}-per-${spec.perSecond ? "second" : "video"}-${rate}`;
+    name = `${spec.series || spec.family}-${preferred}-per-second-${rate}`;
   }
   // Only the public ID is advertised. Additional vendor spellings are channel mapping targets.
   const members = routes.get(name);

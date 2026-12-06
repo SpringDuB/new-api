@@ -1691,7 +1691,7 @@ func TestUploadTaskPluginStoresSidecarIconAndServesIt(t *testing.T) {
 }
 
 func TestUpstreamOfferPublicationDatabaseMatrix(t *testing.T) {
-	const key, oldID, newID = "zenveo", "sd25-720p-per-video-3", "sd25-720p-per-video-4"
+	const key, oldID, newID = "zenveo", "sd25-720p-per-video-4", "sd25-720p-per-video-4.6"
 	for _, dialect := range []struct{ kind, env string }{{"sqlite", ""}, {"mysql", "TEST_MYSQL_DSN"}, {"postgres", "TEST_POSTGRES_DSN"}} {
 		t.Run(dialect.kind, func(t *testing.T) {
 			if dialect.env != "" && os.Getenv(dialect.env) == "" {
@@ -1727,7 +1727,7 @@ func TestUpstreamOfferPublicationDatabaseMatrix(t *testing.T) {
 			other := model.Channel{Name: "Other provider", Key: "fixture", BaseURL: common.GetPointer("https://other.example"), UsedQuota: 42, Type: constant.ChannelTypeTaskPlugin, Models: oldID, Setting: common.GetPointer(`{"task_plugin_key":"miliapi"}`)}
 			require.NoError(t, other.Insert())
 			edited := state.Offers[0].TaskOfferEdit
-			edited.CostFen = common.GetPointer(350)
+			edited.SaleFen = common.GetPointer(460)
 			r := post(state.Revision, edited, "")
 			require.True(t, r.Success, r.Message)
 			require.Equal(t, newID, r.Data.Next.Model)
@@ -1773,7 +1773,7 @@ func TestUpstreamOfferPublicationDatabaseMatrix(t *testing.T) {
 			require.True(t, r.Success, r.Message)
 			active, ok := jsplugin.DefaultRegistry.Get(key)
 			require.True(t, ok)
-			assert.Equal(t, `tier("720p", u("requests") * 4)`, active.Meta.ModelDefaults[newID].BillingExpr)
+			assert.Equal(t, `tier("720p", u("requests") * 4.6)`, active.Meta.ModelDefaults[newID].BillingExpr)
 			for _, pair := range [][2]string{{oldID, state.Offers[1].Wire}, {newID, edited.Wire}} {
 				var built struct{ Body struct{ Model string } }
 				ctx := map[string]any{"baseUrl": "https://example.test", "model": pair[0], "requestBody": map[string]any{"prompt": "preview"}, "publicTaskId": "fixture"}
@@ -1891,7 +1891,7 @@ func TestUpstreamOfferPublicationDatabaseMatrix(t *testing.T) {
 			ok, preview, msg := batch(imports, "")
 			require.True(t, ok, msg)
 			require.Len(t, preview.Offers, 2)
-			const public = "sd25-720p-per-video-5"
+			const public = "sd25-720p-per-video-5.5"
 			assert.Equal(t, public, preview.Offers[0].Model)
 			assert.Equal(t, public, preview.Offers[1].Model)
 			require.Equal(t, []model.OfferChannelChange{{ID: ch.Id, Name: ch.Name, Add: []string{public}}}, preview.Channels)
@@ -1950,7 +1950,7 @@ func TestTaskOfferClonesKeepProviderRequestProfile(t *testing.T) {
 			require.NotEqual(t, -1, index)
 			original := state.Offers[index]
 			require.True(t, original.CanClone)
-			edit := model.TaskOfferEdit{Wire: wire, Resolution: original.Resolution, Template: original.Wire, CostFen: common.GetPointer(610), Enabled: true}
+			edit := model.TaskOfferEdit{Wire: wire, Resolution: original.Resolution, Template: original.Wire, CostFen: common.GetPointer(610), SaleFen: common.GetPointer(650), Enabled: true}
 			_, err = validateTaskOffer(state, edit, false)
 			require.NoError(t, err)
 			originalEdit := original.TaskOfferEdit

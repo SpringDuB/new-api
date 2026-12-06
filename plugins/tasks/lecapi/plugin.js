@@ -3383,9 +3383,16 @@ const SEEDANCE_REQUEST_SERIES = {
 // @begin price-book.js
 // A versioned, data-only override for flat Seedance video offers. The admin editor
 // replaces only this JSON literal. Keep technical capability profiles in the driver.
-const offerBook = /*@offer-book*/{"version":"1.29.3","changes":[]}/*@end-offer-book*/;
+const offerBook = /*@offer-book*/{"version":"1.30.3","changes":[]}/*@end-offer-book*/;
 const offerRows = [];
 const offerOverrides = new Map(offerBook.changes.map(change => [change.wire + "\n" + change.resolution, change]));
+// Separate launch prices for each Seedance 2.0 variant, in CNY fen.
+const seedance20Prices = {
+  sd2: { "720p": [290, 380] },
+  "sd2-fast": { "720p": [80, 150] },
+  "sd2-mini": { "480p": [170], "720p": [100, 270] },
+};
+const seedance25Prices = [400, 550];
 
 function seedanceOffer(wire, resolution, series, costFen, saleFen = null, canClone = false) {
   const change = offerOverrides.get(wire + "\n" + resolution);
@@ -3395,15 +3402,28 @@ function seedanceOffer(wire, resolution, series, costFen, saleFen = null, canClo
   }
   if (costFen === null && saleFen === null) throw new Error("Supply a cost or a fixed sale price");
   if (saleFen !== null && costFen !== null && saleFen < costFen) throw new Error("Sale price is below the upstream cost");
-  let price;
-  if (saleFen !== null) price = saleFen / 100;
-  else if (series === "sd25" && resolution === "720p" && (costFen === 280 || costFen === 300)) price = 3;
-  else if (costFen >= 300) price = (Math.floor(costFen / 50) + 1) / 2;
-  else price = (costFen * 10 + Math.min(costFen * 2, 500)) / 1000;
-  const row = { wire, resolution, costFen, saleFen, price, enabled: change?.enabled ?? true,
-    model: `${series}-${resolution}-per-video-${price}`, canClone, aliases: [wire], template: change?.template || "" };
+  const prices = seedance20Prices[series]?.[resolution];
+  let retailFen = saleFen;
+  if (retailFen === null && prices) {
+    retailFen = prices.find(price => costFen < price) ?? null;
+  } else if (retailFen === null && !Object.hasOwn(seedance20Prices, series)) {
+    const [value, premium] = seedance25Prices;
+    if (costFen < value) retailFen = value;
+    else if (costFen <= premium) retailFen = premium;
+  }
+  const price = retailFen === null ? 0 : retailFen / 100;
+  const tierIndex = (prices ?? seedance25Prices).indexOf(retailFen);
+  const label = ["特惠低价", "高级稳定版"][tierIndex] ?? "";
+  const row = { wire, resolution, costFen, saleFen, price, label,
+    enabled: retailFen !== null && (change?.enabled ?? true),
+    model: retailFen === null ? "" : `${series}-${resolution}-per-video-${price}`,
+    canClone, aliases: [wire], template: change?.template || "" };
   offerRows.push(row);
   return row;
+}
+
+function seedanceTierName(title, resolution, label) {
+  return label ? `${title} · ${resolution} · ${label}` : `${title} · ${resolution}`;
 }
 
 export function listPricingOffers() { return offerRows; }
@@ -3712,7 +3732,7 @@ for (const [model, candidates] of Object.entries({ ...SEEDANCE_POOLS, ...WAN_POO
           route.billing = { ...route.billing, resolution_prices: Object.fromEntries(videoRouteResolutions(wire).map(res =>
             [res, res === resolution ? offer.costFen / 100 : videoOutputRate(route.billing, res)])) };
         }
-        const tier = SEEDANCE_REQUEST_TIERS[id] ??= { title, resolution, price, routes: [] };
+        const tier = SEEDANCE_REQUEST_TIERS[id] ??= { title, resolution, price, label: offer.label, routes: [] };
         tier.routes.push(wire);
       }
     }
@@ -3775,12 +3795,12 @@ for (const [model, candidates] of Object.entries({ ...SEEDANCE_POOLS, ...WAN_POO
 
 // Each wire may belong to a different retail pool at each output resolution.
 for (const [id, tier] of Object.entries(SEEDANCE_REQUEST_TIERS)) {
-  const { title, resolution, price, routes } = tier;
+  const { title, resolution, price, label, routes } = tier;
   const profile = videoPoolProfile([...routes], [resolution], { billing_unit: "request", resolution_prices: { [resolution]: price } });
   profile.retailTier = tier;
   profile.uniformVideoPool = true;
   profile.routeResolutions = Object.fromEntries(routes.map(wire => [wire, [resolution]]));
-  profile.displayName = `${title} · ${resolution} · ${price}元渠道`;
+  profile.displayName = seedanceTierName(title, resolution, label);
   const ratios = new Set(), seconds = new Set();
   for (const wire of routes) {
     const { aspect_ratio, duration } = MODELS[wire].parameters;
@@ -3789,17 +3809,16 @@ for (const [id, tier] of Object.entries(SEEDANCE_REQUEST_TIERS)) {
     const allowed = fixed ? [fixed] : duration.values ?? Array.from({ length: duration.max - duration.min + 1 }, (_, i) => i + duration.min);
     for (const n of allowed) seconds.add(n);
   }
-  const standard720p = id === "sd25-720p-per-video-3" || id === "sd25-720p-per-video-4";
-  const sharedFourHalf = id === "sd25-720p-per-video-4.5";
-  const durations = Array.from(seconds).filter(n => !(standard720p || sharedFourHalf) || n >= 5).sort((a, b) => a - b);
+  const sharedValueTier = id === "sd25-720p-per-video-4";
+  const durations = Array.from(seconds).filter(n => !sharedValueTier || n >= 5).sort((a, b) => a - b);
   const min = durations[0], max = durations[durations.length - 1];
   profile.parameters.duration = { type: "integer", min, max, default: durations.includes(5) ? 5 : min,
     ...(max - min + 1 === durations.length ? {} : { values: durations }) };
-  if (standard720p) ratios.delete("auto");
+  if (sharedValueTier) ratios.delete("auto");
   profile.parameters.aspect_ratio = { type: "enum", default: ratios.has("16:9") ? "16:9" : Array.from(ratios)[0], values: Array.from(ratios) };
-  if (standard720p || sharedFourHalf) profile.max_reference_total = 30;
+  if (sharedValueTier) profile.max_reference_total = 30;
   else delete profile.max_reference_total; // Other tiers use each route's own material limits.
-  if (sharedFourHalf) profile.maxAudioVideo = 10;
+  if (sharedValueTier) profile.maxAudioVideo = 10;
   MODELS[id] = profile;
 }
 
@@ -3867,6 +3886,7 @@ for (const [wire, route] of clonedSeedanceRoutes) {
 const MODEL_MAPPING = {};
 const PUBLIC_MODEL_NAMES = {};
 const MODEL_LOOKUP = {};
+const SEEDANCE_RETAIL_ID = /^sd(?:25(?:-flash)?|2(?:-fast|-mini)?)-\d+p-per-video-[0-9]+(?:\.[0-9]+)?$/;
 for (const vendorModel of Object.keys(MODELS)) {
   // The public Magi ID survives the original MG route. Keep its retired wire ID queryable.
   if (vendorModel === "lec-mg-magi-2") {
@@ -4521,7 +4541,7 @@ const PUBLIC_DISPLAY_NAMES = {
   "tinysnow-image-2": "Image 2 · 批量出图",
   "tinysnow-image-2-5-flare": "Image 2.5 Flare · 批量出图",
   "tinysnow-image-2-5-sunburst": "Image 2.5 Sunburst · 批量出图",
-  "wan-3-0-per-request": "Wan 3.0 · 按次",
+  "wan-3-0-per-request": "Wan 3.0 · 特惠低价",
   "wan-3-0-per-second": "Wan 3.0 · 按秒",
   "wan-3-0-prime-per-second": "Wan 3.0 Prime · 按秒",
   "mw-seedance-2-5-slow": "Seedance 2.5 Slow · MW",
@@ -4533,7 +4553,7 @@ const PUBLIC_DISPLAY_NAMES = {
   "hn-minimax-h3-max": "MiniMax H3 Max（HN）",
   "mg-seedance-2-5-3": "Seedance 2.5 三号（MG）",
   "qs-magi-2-1080p": "MAGI-2（QS）",
-  "ty-wan-3-0-w-1055": "Wan 3.0 W 1055（TY）",
+  "ty-wan-3-0-w-1055": "Wan 3.0 · 高级稳定版",
   "vp-magi-2": "MAGI-2（VP）",
   "zv-magi-2": "MAGI-2（ZV）",
   "zy-magi-2": "MAGI-2（ZY）",
@@ -4680,7 +4700,11 @@ export const meta = {
 };
 
 function modelProfile(ctx) {
-  const vendorModel = vendorModelName(ctx.upstreamModel || ctx.model);
+  const name = ctx.upstreamModel || ctx.model;
+  const vendorModel = vendorModelName(name);
+  // Removed public prices can still have tasks polling with a frozen reservation.
+  if (!vendorModel && typeof name === "string" && SEEDANCE_RETAIL_ID.test(name.toLowerCase()))
+    return { kind: "video", vendorModel: name, poolUnavailable: true, retailTier: true, billing: { billing_unit: "request" } };
   if (!vendorModel) throw new Error("unsupported LecAPI model");
   return { ...MODELS[vendorModel], vendorModel: vendorModel, publicModel: PUBLIC_MODEL_NAMES[vendorModel] };
 }
@@ -5149,7 +5173,7 @@ export function filterLecAPIRetryRoutes(routes, model) {
   const name = typeof model === "string" ? model.toLowerCase() : "";
   const tier = SEEDANCE_REQUEST_TIERS[name];
   // A frozen retry must still be eligible for the task's original retail tier after a catalog update.
-  if (SEEDANCE_REQUEST_SERIES[name] || (!tier && /^sd(?:25|2(?:-fast|-mini)?)-[^/]+-per-video-/.test(name))) return [];
+  if (SEEDANCE_REQUEST_SERIES[name] || (!tier && SEEDANCE_RETAIL_ID.test(name))) return [];
   return routes.filter(route => Object.hasOwn(MODELS, route) && MODELS[route].kind === "video" &&
     !MODELS[route].retired && (!tier || tier.routes.includes(route)));
 }
@@ -5198,8 +5222,8 @@ function imagePoolSubmission(ctx, profile, includeAlternatives) {
 
 function resolveSubmission(ctx, includeAlternatives = false) {
   const profile = modelProfile(ctx);
-  const requested = vendorModelName(ctx.model);
-  if (SEEDANCE_REQUEST_TIERS[requested] && requested !== profile.vendorModel)
+  const requested = typeof ctx.model === "string" ? ctx.model.toLowerCase() : "";
+  if (SEEDANCE_RETAIL_ID.test(requested) && requested !== profile.vendorModel)
     throw new Error("Model mapping is outside this Seedance price tier");
   if (INTERNAL_IMAGE_MODELS.has(profile.vendorModel) || INTERNAL_IMAGE_MODELS.has(vendorModelName(ctx.model)))
     throw new Error("Use a public LecAPI image model instead of a private route");

@@ -1,7 +1,6 @@
 // @include price-book.js
 
 // Catalog costs are in fen. Like G7ZY, these retail expressions use this site's 1:1 CNY credit unit.
-// Keep the strict upper edge: a 350-fen Seedance video sells for 400, a 399-fen one also for 400.
 function retailPrice(resolution, spec) {
   if (spec.offer) return spec.offer.price;
   const fen = spec.costs[resolution];
@@ -13,11 +12,8 @@ function retailPrice(resolution, spec) {
 const unitPrice = { en: "Video generation unit price", zh: "视频生成单价" };
 const resolutionLabel = { en: "Output video resolution", zh: "输出视频分辨率" };
 // Publish and validate the common limits of each shared public model.
-const standard720p = { min: 5, total: 30, ratios: ["16:9", "9:16", "1:1", "4:3", "3:4", "21:9"] };
 const poolTerms = {
-  "sd25-720p-per-video-3": standard720p,
-  "sd25-720p-per-video-4": standard720p,
-  "sd25-720p-per-video-4.5": { min: 5, total: 30, maxAudioVideo: 10 },
+  "sd25-720p-per-video-4": { min: 5, total: 30, maxAudioVideo: 10, ratios: ["16:9", "9:16", "1:1", "4:3", "3:4", "21:9"] },
 };
 const routes = new Map();
 const wireAliases = new Map();
@@ -34,8 +30,9 @@ for (const { wire, resolution, template } of offerBook.changes) {
 for (const [wire, spec] of Object.entries(catalog)) {
   const resolutions = Object.keys(spec.costs);
   const preferred = spec.defaultResolution || resolutions[0];
-  if (spec.family === "sd25" && !spec.perSecond && resolutions.length === 1) {
-    const offer = seedanceOffer(wire, preferred, spec.family, spec.costs[preferred], null, true);
+  let offer;
+  if ((spec.family === "sd25" || spec.family === "sd2") && !spec.perSecond && resolutions.length === 1) {
+    offer = seedanceOffer(wire, preferred, spec.series || spec.family, spec.costs[preferred], null, spec.family === "sd25");
     if (spec.legacy) offer.aliases.push(spec.legacy);
     if (!offer.enabled) continue;
     catalog[wire] = { ...spec, offer };
@@ -45,10 +42,12 @@ for (const [wire, spec] of Object.entries(catalog)) {
   let name = wire;
   let displayName = `${title} · ${spec.perSecond ? "按秒" : "按次"}`;
   if (spec.legacy) wireAliases.set(spec.legacy, wire);
-  if ((spec.family === "sd25" || spec.family === "sd2") && resolutions.length === 1) {
+  if (offer) {
+    name = offer.model;
+    displayName = seedanceTierName(title, preferred, offer.label);
+  } else if ((spec.family === "sd25" || spec.family === "sd2") && resolutions.length === 1) {
     const rate = retailPrice(preferred, catalog[wire]);
-    if (!spec.perSecond) displayName = `${title} · ${preferred} · ${rate}元渠道`;
-    name = `${spec.series || spec.family}-${preferred}-per-${spec.perSecond ? "second" : "video"}-${rate}`;
+    name = `${spec.series || spec.family}-${preferred}-per-second-${rate}`;
   }
   // Only the public ID is advertised. Additional vendor spellings are channel mapping targets.
   const members = routes.get(name);

@@ -4,7 +4,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 const driver = await readFile(new URL('driver.js', import.meta.url), 'utf8');
 const references = (await readFile(new URL('video-references.js', import.meta.url), 'utf8')).trimEnd();
 const priceBook = (await readFile(new URL('price-book.js', import.meta.url), 'utf8')).trimEnd();
-const versions = { miliapi: '1.4.0', 'ling-light': '1.6.0', zenveo: '1.4.0', mjapi: '1.4.1' };
+const versions = { miliapi: '1.5.2', 'ling-light': '1.7.2', zenveo: '1.5.2', mjapi: '1.5.2' };
 for (const [key, version] of Object.entries(versions)) {
   const provider = (await readFile(new URL(`${key}.js`, import.meta.url), 'utf8')).trimEnd();
   const sources = key === 'mjapi' ? provider : `${provider}\n\n${driver.trimEnd()}`;
@@ -26,7 +26,7 @@ for (const [key, version] of Object.entries(versions)) {
 }
 
 // These two standalone drivers also contain hand-maintained protocol code. Regenerate only the shared offer book.
-for (const [key, version] of Object.entries({ lecapi: '1.29.3', g7zy: '1.5.1' })) {
+for (const [key, version] of Object.entries({ lecapi: '1.30.3', g7zy: '1.7.2' })) {
   const target = new URL(`../tasks/${key}/plugin.js`, import.meta.url);
   const existing = (await readFile(target, 'utf8')).replaceAll('\r\n', '\n');
   const section = /(?<=^\/\/ @begin price-book.js\n)[\s\S]*?(?=^\/\/ @end price-book.js$)/gm;
