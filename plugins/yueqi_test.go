@@ -7,6 +7,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
@@ -24,7 +25,7 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-const yueqiPublicModel = "seedance-2.5-超低价"
+const yueqiPublicModel = "sd25-720p-per-video-5.5"
 
 func loadYueqiPlugin(t *testing.T) *jsplugin.LoadedPlugin {
 	t.Helper()
@@ -58,22 +59,22 @@ func TestYueqiPublicModelAndDefaultBilling(t *testing.T) {
 	assert.Equal(t, []string{yueqiPublicModel}, plugin.Meta.Models)
 	defaults, found := plugin.Meta.DefaultsForModel(yueqiPublicModel)
 	require.True(t, found)
-	assert.Equal(t, yueqiPublicModel, defaults.DisplayName)
+	assert.Equal(t, "Seedance 2.5 · 720p · 高级稳定版", defaults.DisplayName)
 	assert.Contains(t, defaults.Description["zh"], "文生视频")
 	assert.NotEmpty(t, defaults.Description["en"])
 
 	generation := jsplugin.DefaultRegistry.Generation()
 	bindings := generation.LookupEndpointCandidates(http.MethodPost, "/v1/videos", yueqiPublicModel)
-	require.Len(t, bindings, 1)
-	assert.Equal(t, "yueqi", bindings[0].Plugin.Meta.Key)
-	assert.Equal(t, "openai_video", bindings[0].Protocol)
+	assert.True(t, slices.ContainsFunc(bindings, func(binding jsplugin.ProtocolBinding) bool {
+		return binding.Plugin.Meta.Key == "yueqi" && binding.Protocol == "openai_video"
+	}))
 	assert.Empty(t, generation.LookupEndpointCandidates(http.MethodPost, "/v1/videos", "kk-sd25"))
 	assert.Empty(t, generation.LookupEndpointCandidates(http.MethodPost, "/v1/videos", "BD Seedance2.5"))
 
 	adaptor := taskplugin.New(plugin)
 	info := &relaycommon.RelayInfo{
 		OriginModelName: yueqiPublicModel, TaskRelayInfo: &relaycommon.TaskRelayInfo{},
-		ChannelMeta: &relaycommon.ChannelMeta{UpstreamModelName: "kk-sd25"},
+		ChannelMeta: &relaycommon.ChannelMeta{UpstreamModelName: "高价seedance2.5"},
 	}
 	adaptor.Init(info)
 	assert.True(t, adaptor.DisableSubmitRetry())
@@ -89,14 +90,14 @@ func TestYueqiPublicModelAndDefaultBilling(t *testing.T) {
 		assert.Equal(t, map[string]any{"requests": float64(1)}, facts)
 		cost, _, err := billingexpr.RunExprWithRequest(expr, billingexpr.TokenParams{}, billingexpr.RequestInput{Usage: facts})
 		require.NoError(t, err)
-		assert.Equal(t, float64(3), cost)
+		assert.Equal(t, float64(5.5), cost)
 		completion := yueqiHook(t, plugin, "extractUsageOnComplete", map[string]any{"model": yueqiPublicModel, "upstreamModel": "kk-sd25"},
 			map[string]any{"status": "SUCCESS"}, map[string]any{"duration": 12, "resolution": "720p"})
 		settled, _, err := service.EvaluateTaskCompletionUsage(&billingexpr.BillingSnapshot{
 			ExprString: expr, TaskUsageBilling: true, UsageFacts: facts, GroupRatio: 1, QuotaPerUnit: common.QuotaPerUnit,
 		}, completion)
 		require.NoError(t, err)
-		assert.Equal(t, common.QuotaRound(3*common.QuotaPerUnit), settled.ActualQuotaAfterGroup)
+		assert.Equal(t, common.QuotaRound(5.5*common.QuotaPerUnit), settled.ActualQuotaAfterGroup)
 	}
 }
 
@@ -107,11 +108,11 @@ func TestYueqiTextToVideoSubmission(t *testing.T) {
 		request         map[string]any
 		upstream        map[string]any
 	}{
-		{"vendor JSON", "kk-sd25", map[string]any{"kind": "json", "value": map[string]any{
+		{"vendor JSON", "高价seedance2.5", map[string]any{"kind": "json", "value": map[string]any{
 			"model": yueqiPublicModel, "prompt": "A paper boat", "seconds": "6",
 			"metadata": map[string]any{"duration": 6, "resolution_name": "720P", "size": "16:9"},
 		}}, nil},
-		{"vendor multipart", "kk-sd25", map[string]any{"kind": "multipart", "fields": map[string][]string{
+		{"vendor multipart", "高价seedance2.5", map[string]any{"kind": "multipart", "fields": map[string][]string{
 			"model": {yueqiPublicModel}, "prompt": {"A paper boat"}, "seconds": {"6"},
 			"parameters": {`{"aspect_ratio":"16:9"}`},
 		}}, nil},

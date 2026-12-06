@@ -2,7 +2,6 @@ package plugins_test
 
 import (
 	"context"
-	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -37,22 +36,16 @@ func TestMediaVideoRetailRouting(t *testing.T) {
 		seconds                               int
 		amount                                float64
 	}{
-		{"miliapi", "sd25-720p-per-video-4", "ak-seedance2.5", "ak-seedance2.5", "720p", 5, 4},
-		{"miliapi", "sd25-720p-per-video-4", "", "ak-seedance2.5", "720p", 30, 4},
-		{"miliapi", "sd25-720p-per-video-5.5", "BD Seedance2.5", "bd-seedance2.5", "720p", 5, 5.5},
+		{"miliapi", "sd25-720p-per-video-5.5", "bd-seedance2.5", "BD Seedance2.5", "720p", 30, 5.5},
 		{"miliapi", "nv-kling4.0", "", "nv-kling4.0", "720p", 5, 1.5},
 		{"miliapi", "nv-kling4.0", "", "nv-kling4.0", "1080p", 5, 2},
 		{"miliapi", "nv-kling4.0-flash", "", "nv-kling4.0-flash", "720p", 5, 1.02},
-		{"ling-light", "sd25-720p-per-video-4", "seedance2.5-LL", "seedance2.5-LL", "720p", 30, 4},
-		{"ling-light", "sd25-720p-per-video-4", "seedance2.5-LL-XS", "seedance2.5-LL-XS", "720p", 5, 4},
-		{"ling-light", "sd25-720p-per-video-4", "", "seedance2.5-LL-XS", "720p", 5, 4},
-		{"ling-light", "sd25-720p-per-video-5.5", "seedance2.5-LL-EC", "seedance2.5-LL-EC", "720p", 15, 5.5},
-		{"g7zy", "sd25-720p-per-video-4", "", "seedance_v2.5", "720p", 15, 4},
-		{"g7zy", "sd25-720p-per-video-4", "seedance-2-5-special", "seedance_v2.5", "720p", 5, 4},
-		{"g7zy", "sd25-720p-per-video-4", "seedance_v2.5_full", "seedance_v2.5_full", "720p", 5, 4},
-		{"zenveo", "sd25-720p-per-video-4", "", "活动seedanco2.5-720", "720p", 15, 4},
-		{"zenveo", "sd25-720p-per-video-4", "活动seedanco2.5-720", "活动seedanco2.5-720", "720p", 5, 4},
-		{"zenveo", "sd25-720p-per-video-4", "活动2seadanco2.5-720", "活动2seadanco2.5-720", "720p", 15, 4},
+		{"ling-light", "sd25-720p-per-video-5.5", "", "seedance2.5-LL-PM", "720p", 15, 5.5},
+		{"g7zy", "sd25-flash-720p-per-video-2.3", "", "seedance_v2.5", "720p", 20, 2.3},
+		{"g7zy", "sd25-flash-720p-per-video-2.3", "seedance-2-5-special", "seedance_v2.5", "720p", 5, 2.3},
+		{"g7zy", "sd25-flash-720p-per-video-2.3", "seedance_v2.5_full", "seedance_v2.5_full", "720p", 5, 2.3},
+		{"zenveo", "sd25-720p-per-video-5.5", "", "私按条seadanco2.5-720", "720p", 20, 5.5},
+		{"zenveo", "sd25-720p-per-video-5.5", "稳定seadanco2.5-720", "稳定seadanco2.5-720", "720p", 5, 5.5},
 	} {
 		t.Run(tc.key+"/"+tc.public+"/"+tc.resolution, func(t *testing.T) {
 			p, ok := gen.Get(tc.key)
@@ -83,7 +76,7 @@ func TestMediaVideoRetailRouting(t *testing.T) {
 				driver["publicTaskId"] = "task_public_a"
 				want := tc.mapped
 				if want == "" {
-					want = "活动2seadanco2.5-720"
+					want = "稳定seadanco2.5-720"
 				}
 				for range 2 {
 					require.NoError(t, p.Engine.CallInto(t.Context(), &submit, "buildSubmitRequest", driver))
@@ -107,22 +100,24 @@ func TestMediaVideoRetailRouting(t *testing.T) {
 	}
 	// These are the IDs a new plugin channel offers in the model picker, not wire aliases.
 	for key, public := range map[string][]string{
-		"zenveo":     {"sd25-720p-per-video-4"},
-		"miliapi":    {"sd25-720p-per-video-4", "sd25-720p-per-video-5.5", "nv-kling4.0", "nv-kling4.0-flash"},
-		"ling-light": {"sd25-720p-per-video-4", "sd25-720p-per-video-5.5"},
-		"g7zy":       {"sd25-flash-1080p-per-video-4", "sd2-fast-720p-per-video-0.8", "sd25-720p-per-video-4"},
+		"zenveo":     {"sd25-720p-per-video-5.5"},
+		"miliapi":    {"sd25-720p-per-video-5.5", "nv-kling4.0", "nv-kling4.0-flash"},
+		"ling-light": {"sd25-720p-per-video-5.5"},
+		"g7zy":       {"sd25-flash-1080p-per-video-4", "sd2-fast-720p-per-video-0.8", "sd25-flash-720p-per-video-2.3"},
 	} {
 		p, ok := gen.Get(key)
 		require.True(t, ok)
 		assert.ElementsMatch(t, public, p.Meta.Models, key)
 	}
 	for public, providers := range map[string][]string{
-		"sd2-720p-per-video-2.9":      {"lecapi", "yuanxiang"},
-		"sd2-720p-per-video-3.8":      {"lecapi"},
-		"sd2-fast-720p-per-video-0.8": {"g7zy"},
-		"sd2-fast-720p-per-video-1.5": {"lecapi"},
-		"sd25-720p-per-video-4":       {"g7zy", "lecapi", "ling-light", "miliapi", "mjapi", "zenveo"},
-		"sd25-720p-per-video-5.5":     {"lecapi", "ling-light", "miliapi"},
+		"sd2-720p-per-video-2.9":        {"lecapi", "yuanxiang"},
+		"sd2-720p-per-video-3.8":        {"lecapi"},
+		"sd2-fast-720p-per-video-0.8":   {"g7zy"},
+		"sd2-fast-720p-per-video-1.5":   {"lecapi"},
+		"sd25-720p-per-video-4":         {"lecapi"},
+		"sd25-flash-720p-per-video-2.3": {"g7zy"},
+		"sd25-flash-720p-per-video-4":   {"lecapi", "mjapi"},
+		"sd25-720p-per-video-5.5":       {"lecapi", "ling-light", "miliapi", "mjapi", "yueqi", "zenveo"},
 	} {
 		var keys []string
 		for _, candidate := range gen.LookupEndpointCandidates(http.MethodPost, "/v1/videos", public) {
@@ -141,9 +136,9 @@ func TestMediaVideoReferencesAndPriceBoundaries(t *testing.T) {
 		goodField  string
 		want       any
 	}{
-		{"miliapi", "sd25-720p-per-video-4", map[string]any{"images": []string{image}}, "files", []any{map[string]any{"url": image}}},
-		{"ling-light", "sd25-720p-per-video-4", map[string]any{"images": []string{image}}, "references", []any{map[string]any{"type": "image", "role": "reference", "source": image}}},
-		{"zenveo", "sd25-720p-per-video-4", map[string]any{"images": []string{image}}, "images", []any{image}},
+		{"miliapi", "sd25-720p-per-video-5.5", map[string]any{"images": []string{image}}, "files", []any{map[string]any{"url": image}}},
+		{"ling-light", "sd25-720p-per-video-5.5", map[string]any{"images": []string{image}}, "references", []any{map[string]any{"type": "image", "role": "reference", "source": image}}},
+		{"zenveo", "sd25-720p-per-video-5.5", map[string]any{"images": []string{image}}, "images", []any{image}},
 		{"miliapi", "nv-kling4.0", map[string]any{"first_frame": image, "last_frame": image + "2"}, "end_image", image + "2"},
 		{"miliapi", "nv-kling4.0", map[string]any{"input_reference": image, "end_image": image + "2"}, "start_image", image},
 		{"miliapi", "nv-kling4.0", map[string]any{"references": klingRefs}, "images", []any{map[string]any{"url": image, "id": "coast"}}},
@@ -159,30 +154,21 @@ func TestMediaVideoReferencesAndPriceBoundaries(t *testing.T) {
 		key, model, mapped string
 		fields             map[string]any
 	}{
-		{"miliapi", "sd25-720p-per-video-4", "bd-seedance2.5", nil},
 		{"miliapi", "sd25-720p-per-video-5.5", "ak-seedance2.5", nil},
 		{"ling-light", "sd25-720p-per-video-5.5", "seedance2.5-LL", nil},
-		{"zenveo", "sd25-720p-per-video-5.5", "活动2seadanco2.5-720", nil},
 		{"ling-light", "sd25-720p-per-video-5.5", "seedance2.5-LL-XS", nil},
-		{"ling-light", "sd25-720p-per-video-3", "seedance2.5-LL-XS", nil},
-		{"ling-light", "sd25-720p-per-video-2.6", "", nil},
-		{"ling-light", "sd25-720p-per-video-4", "seedance2.5-LL-XXS", nil},
-		{"ling-light", "sd25-720p-per-video-5.5", "seedance2.5-LL", nil},
-		{"ling-light", "sd25-720p-per-video-4", "", map[string]any{"seconds": 3}},
-		{"ling-light", "sd25-720p-per-video-4", "", map[string]any{"seconds": 31}},
-		{"zenveo", "sd25-720p-per-video-4", "新货seadanco2.5-720", nil},
-		{"zenveo", "sd25-720p-per-video-4", "SD2.5-720", nil},
-		{"zenveo", "sd25-720p-per-video-5", "", nil},
-		{"zenveo", "活动seedanco2.5-720", "", nil}, // private mapping target, not a client model
-		{"ling-light", "seedance2.5-LL-XS", "", nil},
+		{"ling-light", "sd25-720p-per-video-5.5", "seedance2.5-LL-EC", nil},
+		{"ling-light", "sd25-720p-per-video-5.5", "", map[string]any{"seconds": 31}},
+		{"ling-light", "sd25-720p-per-video-5.5", "", map[string]any{"videos": []string{"https://cdn.example/clip.mp4"}}},
+		{"zenveo", "sd25-720p-per-video-5.5", "活动2seadanco2.5-720", nil},
+		{"zenveo", "sd25-720p-per-video-5.5", "活动seedanco2.5-720", nil},
+		{"zenveo", "sd25-720p-per-video-5.5", "", map[string]any{"n": 2}},
+		{"mjapi", "sd25-720p-per-video-5.5", "Seedance2.5-满血满参-无极", nil},
+		{"mjapi", "sd25-720p-per-video-5.5", "", map[string]any{"videos": []string{"https://cdn.example/clip.mp4"}}},
 		{"miliapi", "nv-kling4.0", "", map[string]any{"seconds": 31}},
 		{"miliapi", "nv-kling4.0", "", map[string]any{"start_image": image, "references": klingRefs}},
-		{"zenveo", "sd25-720p-per-video-4", "", map[string]any{"metadata": map[string]any{"duration": 1000}}},
-		{"zenveo", "sd25-720p-per-video-4", "", map[string]any{"seconds": -1}},
-		{"zenveo", "sd25-720p-per-video-4", "", map[string]any{"n": 2}},
 		{"miliapi", "nv-kling4.0-flash", "", map[string]any{"resolution": "1080p"}},
-		{"miliapi", "sd25-720p-per-video-4", "", map[string]any{"seconds": 4, "videos": []string{"https://cdn.example/clip.mp4"}}},
-		{"ling-light", "sd25-720p-per-video-4", "", map[string]any{"ratio": "auto"}},
+		{"miliapi", "sd25-720p-per-video-5.5", "", map[string]any{"seconds": 4, "videos": []string{"https://cdn.example/clip.mp4"}}},
 	} {
 		p, ok := jsplugin.DefaultRegistry.Get(tc.key)
 		require.True(t, ok)
@@ -238,82 +224,32 @@ func TestMediaVideoPollAndContent(t *testing.T) {
 
 // A request outside the shared contract must be rejected before choosing the provider.
 func TestMediaVideoPoolInputLimits(t *testing.T) {
-	for _, tc := range []struct {
-		pool   string
-		keys   []string
-		fields map[string]any
-	}{
-		{"sd25-720p-per-video-4", []string{"lecapi", "miliapi", "ling-light", "zenveo"}, map[string]any{"seconds": 4}},
-		{"sd25-720p-per-video-4", []string{"lecapi", "mjapi"}, map[string]any{"seconds": 4}},
-		{"sd25-720p-per-video-4", []string{"lecapi", "miliapi", "ling-light", "zenveo"}, map[string]any{"images": slices.Repeat([]string{"https://cdn.example/img.png"}, 30), "videos": []string{"https://cdn.example/v.mp4"}}},
-		{"sd25-720p-per-video-4", []string{"lecapi", "mjapi"}, map[string]any{"images": slices.Repeat([]string{"https://cdn.example/img.png"}, 30), "videos": []string{"https://cdn.example/v.mp4"}}},
-		{"sd25-720p-per-video-4", []string{"g7zy", "lecapi", "ling-light"}, map[string]any{"seconds": 4}},
-		{"sd25-720p-per-video-4", []string{"g7zy", "lecapi", "ling-light"}, map[string]any{"size": "1920x1080"}},
-		{"sd25-720p-per-video-4", []string{"g7zy", "lecapi", "ling-light"}, map[string]any{"ratio": "auto"}},
-	} {
-		tc.fields["prompt"] = "waves"
-		for _, key := range tc.keys {
-			p, ok := jsplugin.DefaultRegistry.Get(key)
-			require.True(t, ok)
-			_, err := p.Engine.CallPath(t.Context(), "protocols", []string{"openai_video", "decodeRequest"}, map[string]any{"model": tc.pool, "body": map[string]any{"kind": "json", "value": tc.fields}})
-			assert.Error(t, err, "%s %s", tc.pool, key)
-		}
-	}
 	const pool = "sd25-720p-per-video-4"
-	references := func(count int, extension string) []string {
-		urls := make([]string, count)
-		for i := range urls {
-			urls[i] = fmt.Sprintf("https://cdn.example/ref-%d.%s", i, extension)
-		}
-		return urls
+	p, ok := jsplugin.DefaultRegistry.Get("lecapi")
+	require.True(t, ok)
+	defaults, ok := p.Meta.DefaultsForModel(pool)
+	require.True(t, ok)
+	require.Len(t, defaults.VideoSpecs, 1)
+	spec := defaults.VideoSpecs[0]
+	require.NotNil(t, spec.Controls)
+	assert.Equal(t, 15, spec.Controls.MinSeconds)
+	assert.Equal(t, 15, spec.Controls.MaxSeconds)
+	for _, seconds := range []int{4, 16, 20, 30} {
+		body := map[string]any{"prompt": "waves", "duration": seconds}
+		_, err := p.Engine.CallPath(t.Context(), "protocols", []string{"openai_video", "decodeRequest"}, map[string]any{"model": pool, "body": map[string]any{"kind": "json", "value": body}})
+		require.Error(t, err, "%d seconds", seconds)
 	}
-	images, videos, audios := references(30, "png"), references(6, "mp4"), references(5, "wav")
-	for _, key := range []string{"lecapi", "g7zy", "ling-light"} {
-		t.Run(pool+"/"+key, func(t *testing.T) {
-			p, ok := jsplugin.DefaultRegistry.Get(key)
-			require.True(t, ok)
-			defaults, ok := p.Meta.DefaultsForModel(pool)
-			require.True(t, ok)
-			require.Len(t, defaults.VideoSpecs, 1)
-			spec := defaults.VideoSpecs[0]
-			var maxMaterials int
-			for _, combination := range spec.Combinations {
-				maxMaterials = max(maxMaterials, combination.Total)
-			}
-			if key == "g7zy" {
-				assert.Equal(t, 20, maxMaterials)
-			} else {
-				require.NotNil(t, spec.Controls)
-				assert.Equal(t, 10, spec.Controls.MaxAudioVideo)
-				assert.Equal(t, 30, maxMaterials)
-			}
-			for _, tc := range []struct {
-				images, videos, audios int
-				valid                  bool
-			}{
-				{10, 5, 5, true}, {29, 0, 1, key != "g7zy"},
-				{30, 0, 1, false}, {19, 6, 5, false},
-			} {
-				body := map[string]any{"prompt": "waves", "images": images[:tc.images], "audios": audios[:tc.audios]}
-				if tc.videos > 0 {
-					body["videos"] = videos[:tc.videos]
-				}
-				_, decodeErr := p.Engine.CallPath(t.Context(), "protocols", []string{"openai_video", "decodeRequest"}, map[string]any{"model": pool, "body": map[string]any{"kind": "json", "value": body}})
-				_, submitErr := p.Engine.Call(t.Context(), "buildSubmitRequest", map[string]any{"model": pool, "requestBody": body, "publicTaskId": "fixture", "baseUrl": "https://channel.example"})
-				if tc.valid {
-					require.NoError(t, decodeErr)
-					require.NoError(t, submitErr)
-				} else {
-					assert.Error(t, decodeErr)
-					assert.Error(t, submitErr)
-				}
-			}
-		})
-	}
+	body := map[string]any{"prompt": "waves", "duration": 15, "images": slices.Repeat([]string{"https://cdn.example/img.png"}, 29), "audios": []string{"https://cdn.example/audio.wav"}}
+	request := lecAPIHook(t, p, "buildSubmitRequest", lecAPIContext(pool, body))["body"].(map[string]any)
+	assert.Equal(t, "lec-c1-qn-2-5-3010", request["model"])
+	assert.NotContains(t, request, "duration")
+	body["videos"] = []string{"https://cdn.example/clip.mp4"}
+	_, err := p.Engine.Call(t.Context(), "buildSubmitRequest", lecAPIContext(pool, body))
+	require.Error(t, err)
 }
 
 func TestMediaVideoMultipartReferences(t *testing.T) {
-	const pool = "sd25-720p-per-video-4"
+	const pool = "sd25-720p-per-video-5.5"
 	const ref = "request_file:input_reference"
 	const link = "https://cdn.vendor.example/asset.png"
 	files := []map[string]any{{"field": "input_reference", "ref": ref, "filename": "wave.png", "mimeType": "image/png", "size": 20}}
@@ -376,12 +312,12 @@ func TestMediaVideoChannelRouting(t *testing.T) {
 	t.Cleanup(func() { require.NoError(t, db.Close()) })
 	require.NoError(t, model.DB.AutoMigrate(&model.Channel{}, &model.Ability{}))
 
-	const value = "sd25-720p-per-video-4"
+	const value = "sd25-720p-per-video-5.5"
 	const group = "default"
 	channels := []struct {
 		key, wire, public string
 		id                int
-	}{{"miliapi", "ak-seedance2.5", value, 101}, {"zenveo", "活动2seadanco2.5-720", value, 102}, {"ling-light", "seedance2.5-LL", value, 104}, {"mjapi", "Seedance2.5-满血满参-无极", value, 103}}
+	}{{"miliapi", "BD Seedance2.5", value, 101}, {"zenveo", "稳定seadanco2.5-720", value, 102}, {"ling-light", "seedance2.5-LL-PM", value, 104}, {"mjapi", "Seedance2.5-飞机", value, 103}}
 	service.InitHttpClient()
 	for i, tc := range channels {
 		upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -445,7 +381,7 @@ func TestMediaVideoChannelRouting(t *testing.T) {
 		require.Nil(t, taskErr, "%+v", taskErr)
 		require.NotNil(t, submitted)
 		assert.Equal(t, value, public)
-		wantQuota := common.QuotaRound(4 * common.QuotaPerUnit)
+		wantQuota := common.QuotaRound(5.5 * common.QuotaPerUnit)
 		assert.Equal(t, wantQuota, reservation.GetPreConsumedQuota())
 		assert.Equal(t, wantQuota, submitted.Quota)
 		adaptor := taskplugin.New(p)
@@ -482,7 +418,7 @@ func TestMediaVideoChannelRouting(t *testing.T) {
 			require.NoError(t, model.DB.Model(&model.Ability{}).Where("channel_id = ?", tc.id).Update("priority", 3+i).Error)
 		}
 		rec := httptest.NewRecorder()
-		request := httptest.NewRequest(http.MethodPost, "/v1/videos", strings.NewReader(`{"model":"`+tc.public+`","prompt":"coast at dawn"}`))
+		request := httptest.NewRequest(http.MethodPost, "/v1/videos", strings.NewReader(`{"model":"`+tc.public+`","prompt":"coast at dawn","seconds":5,"ratio":"16:9"}`))
 		request.Header.Set("Content-Type", "application/json")
 		router.ServeHTTP(rec, request)
 		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
@@ -495,7 +431,7 @@ func TestMediaVideoChannelRouting(t *testing.T) {
 // The same request must get the same default duration and aspect ratio regardless of the chosen channel.
 func TestMediaVideoPoolDefaults(t *testing.T) {
 	for _, tc := range []struct{ public, key string }{
-		{"sd25-720p-per-video-4", "g7zy"}, {"sd25-720p-per-video-4", "ling-light"},
+		{"sd25-flash-720p-per-video-2.3", "g7zy"},
 	} {
 		p, ok := jsplugin.DefaultRegistry.Get(tc.key)
 		require.True(t, ok)

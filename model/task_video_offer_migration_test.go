@@ -63,20 +63,24 @@ func TestTaskVideoOfferUpgradeDatabaseMatrix(t *testing.T) {
 
 			const old, value, stable = "sd25-720p-per-video-4.5", "sd25-720p-per-video-4", "sd25-720p-per-video-5.5"
 			const second = "seedance-2-5-per-second"
+			const flash = "sd25-flash-720p-per-video-2.3"
 			require.NoError(t, db.Create(&TaskPlugin{
-				Key: "mjapi", APIVersion: 1, Version: "1.4.1+offers.custom", Active: true, Enabled: true,
+				Key: "zenveo", APIVersion: 1, Version: "1.4.1+offers.custom", Active: true, Enabled: true,
 				Source: "previous offer release", SourceHash: "override",
 			}).Error)
 			records := []struct {
 				plugin, before, after, mapping, afterMapping string
 				channelType                                  int
 			}{
-				{"g7zy", old + ",seedance_v2.0_fast,fh-magi2", value + ",sd2-fast-720p-per-video-0.8", "", "", constant.ChannelTypeTaskPlugin},
-				{"g7zy", old + ",video-alias", value + ",video-alias", `{"` + old + `":"seedance_v2.5_full","video-alias":"` + old + `"}`, `{"` + value + `":"seedance_v2.5_full","video-alias":"` + value + `"}`, constant.ChannelTypeTaskPlugin},
+				{"g7zy", old + ",seedance_v2.0_fast,fh-magi2", flash + ",sd2-fast-720p-per-video-0.8", "", "", constant.ChannelTypeTaskPlugin},
+				{"g7zy", value + ",video-alias", flash + ",video-alias", `{"` + value + `":"seedance_v2.5_full","video-alias":"` + value + `"}`, `{"` + flash + `":"seedance_v2.5_full","video-alias":"` + flash + `"}`, constant.ChannelTypeTaskPlugin},
 				{"lecapi", old + ",sd25-720p-per-video-3," + stable + "," + second, stable + "," + value + "," + second, "", "", constant.ChannelTypeTaskPlugin},
-				{"ling-light", "sd25-720p-per-video-3,sd25-720p-per-video-3.5", value, "", "", constant.ChannelTypeTaskPlugin},
+				{"ling-light", "sd25-720p-per-video-3,sd25-720p-per-video-3.5", stable, "", "", constant.ChannelTypeTaskPlugin},
 				{"ling-light", value + ",sd25-720p-per-video-3.5", value + ",sd25-720p-per-video-3.5", `{"sd25-720p-per-video-3.5":"seedance2.5-LL-XS"}`, `{"sd25-720p-per-video-3.5":"seedance2.5-LL-XS"}`, constant.ChannelTypeTaskPlugin},
-				{"mjapi", old, old, "", "", constant.ChannelTypeTaskPlugin},
+				{"mjapi", value + ",sd25-all-resolutions-per-second", stable, "", "", constant.ChannelTypeTaskPlugin},
+				{"zenveo", value, value, "", "", constant.ChannelTypeTaskPlugin},
+				{"miliapi", value + "," + stable, stable, "", "", constant.ChannelTypeTaskPlugin},
+				{"yueqi", "seedance-2.5-超低价", stable, "", "", constant.ChannelTypeTaskPlugin},
 				{"g7zy", old, old, "", "", constant.ChannelTypeNewAPI},
 			}
 			channels := make([]Channel, len(records))

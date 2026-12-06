@@ -237,11 +237,8 @@ func TestMJAPIImageAndVideoOrders(t *testing.T) {
 		model, wire, path, res string
 		amount                 float64
 	}{
-		{"sd25-720p-per-video-4", "Seedance2.5-满血满参-无极", "/v1/videos", "720p", 4},
-		{"sd25-all-resolutions-per-second", "Seedance 2.5-全分辨率", "/v1/videos", "480p", 1.2},
-		{"sd25-all-resolutions-per-second", "Seedance 2.5-全分辨率", "/v1/videos", "720p", 1.5},
-		{"sd25-all-resolutions-per-second", "Seedance 2.5-全分辨率", "/v1/videos", "1080p", 1.92},
-		{"sd25-all-resolutions-per-second", "Seedance 2.5-全分辨率", "/v1/videos", "4k", 2.1},
+		{"sd25-720p-per-video-5.5", "Seedance2.5-飞机", "/v1/videos", "720p", 5.5},
+		{"sd25-flash-720p-per-video-4", "Seedance-2.5-flash-720p-满参按次", "/v1/videos", "720p", 4},
 		{"Magi-2-30s", "Magi-2-30s", "/v1/videos", "1080p", 3},
 		{"gpt-image-2-per-image-0.02", "gpt-image-2", "/v1/images/generations", "", 0.02},
 		{"gpt-image-2.5", "gpt-image-2.5", "/v1/images/generations", "", 0.02},

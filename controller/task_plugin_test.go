@@ -1691,7 +1691,7 @@ func TestUploadTaskPluginStoresSidecarIconAndServesIt(t *testing.T) {
 }
 
 func TestUpstreamOfferPublicationDatabaseMatrix(t *testing.T) {
-	const key, oldID, newID = "zenveo", "sd25-720p-per-video-4", "sd25-720p-per-video-4.6"
+	const key, oldID, newID = "zenveo", "sd25-720p-per-video-5.5", "sd25-720p-per-video-5.6"
 	for _, dialect := range []struct{ kind, env string }{{"sqlite", ""}, {"mysql", "TEST_MYSQL_DSN"}, {"postgres", "TEST_POSTGRES_DSN"}} {
 		t.Run(dialect.kind, func(t *testing.T) {
 			if dialect.env != "" && os.Getenv(dialect.env) == "" {
@@ -1721,13 +1721,13 @@ func TestUpstreamOfferPublicationDatabaseMatrix(t *testing.T) {
 			}
 			state, err := activeTaskOffers(t.Context(), key)
 			require.NoError(t, err)
-			require.Len(t, state.Offers, 2)
+			require.Len(t, state.Offers, 4)
 			ch := model.Channel{Name: "Test promotions", Key: "fixture", Type: constant.ChannelTypeTaskPlugin, Models: oldID, Group: "default,vip", Setting: common.GetPointer(`{"task_plugin_key":"zenveo"}`)}
 			require.NoError(t, ch.Insert())
 			other := model.Channel{Name: "Other provider", Key: "fixture", BaseURL: common.GetPointer("https://other.example"), UsedQuota: 42, Type: constant.ChannelTypeTaskPlugin, Models: oldID, Setting: common.GetPointer(`{"task_plugin_key":"miliapi"}`)}
 			require.NoError(t, other.Insert())
 			edited := state.Offers[0].TaskOfferEdit
-			edited.SaleFen = common.GetPointer(460)
+			edited.SaleFen = common.GetPointer(560)
 			r := post(state.Revision, edited, "")
 			require.True(t, r.Success, r.Message)
 			require.Equal(t, newID, r.Data.Next.Model)
@@ -1773,8 +1773,8 @@ func TestUpstreamOfferPublicationDatabaseMatrix(t *testing.T) {
 			require.True(t, r.Success, r.Message)
 			active, ok := jsplugin.DefaultRegistry.Get(key)
 			require.True(t, ok)
-			assert.Equal(t, `tier("720p", u("requests") * 4.6)`, active.Meta.ModelDefaults[newID].BillingExpr)
-			for _, pair := range [][2]string{{oldID, state.Offers[1].Wire}, {newID, edited.Wire}} {
+			assert.Equal(t, `tier("720p", u("requests") * 5.6)`, active.Meta.ModelDefaults[newID].BillingExpr)
+			for _, pair := range [][2]string{{oldID, state.Offers[3].Wire}, {newID, edited.Wire}} {
 				var built struct{ Body struct{ Model string } }
 				ctx := map[string]any{"baseUrl": "https://example.test", "model": pair[0], "requestBody": map[string]any{"prompt": "preview"}, "publicTaskId": "fixture"}
 				require.NoError(t, active.Engine.CallInto(t.Context(), &built, "buildSubmitRequest", ctx))
@@ -1795,20 +1795,21 @@ func TestUpstreamOfferPublicationDatabaseMatrix(t *testing.T) {
 			state, err = activeTaskOffers(t.Context(), key)
 			require.NoError(t, err)
 			// Retiring the last member of just one price pool removes only that pool.
-			retire := state.Offers[1].TaskOfferEdit
+			retire := edited
 			retire.Enabled = false
 			r = post(state.Revision, retire, "")
 			require.True(t, r.Success, r.Message)
 			require.Len(t, r.Data.Channels, 1)
-			assert.Equal(t, []string{oldID}, r.Data.Channels[0].Remove)
+			assert.Equal(t, []string{newID}, r.Data.Channels[0].Remove)
 			r = post(state.Revision, retire, r.Data.Confirmation)
 			require.True(t, r.Success, r.Message)
 			state, err = activeTaskOffers(t.Context(), key)
 			require.NoError(t, err)
-			clone := model.TaskOfferEdit{Wire: "new-promotion", Resolution: "720p", Template: edited.Wire, CostFen: common.GetPointer(280), Enabled: true}
+			template := state.Offers[1].Wire
+			clone := model.TaskOfferEdit{Wire: "new-promotion", Resolution: "720p", Template: template, CostFen: common.GetPointer(280), Enabled: true}
 			r = post(state.Revision, clone, "")
 			require.True(t, r.Success, r.Message)
-			assert.Equal(t, oldID, r.Data.Next.Model)
+			assert.Equal(t, "sd25-720p-per-video-4", r.Data.Next.Model)
 			clone.SaleFen = common.GetPointer(270)
 			assert.False(t, post(state.Revision, clone, "").Success)
 
@@ -1823,7 +1824,7 @@ func TestUpstreamOfferPublicationDatabaseMatrix(t *testing.T) {
 				response := gin.H{"success": true, "data": gin.H{"usd_exchange_rate": 7.3}}
 				if req.URL.Path == "/api/pricing" {
 					rows := []gin.H{}
-					for _, name := range []string{edited.Wire, retire.Wire, first, second, perSecond, short} {
+					for _, name := range []string{template, retire.Wire, first, second, perSecond, short} {
 						unit, tags, price := "video_count", "30图10音10视/720P/5-30秒/全天打", 4.5
 						switch name {
 						case first:
@@ -1861,9 +1862,9 @@ func TestUpstreamOfferPublicationDatabaseMatrix(t *testing.T) {
 			imports := []taskOfferImport{}
 			for i, candidate := range found.Data.Candidates {
 				assert.Equal(t, []string{first, second}[i], candidate.Wire)
-				require.Equal(t, []string{edited.Wire}, candidate.Templates)
+				require.Equal(t, []string{template}, candidate.Templates)
 				require.Equal(t, common.GetPointer(450), candidate.CostFen)
-				imports = append(imports, taskOfferImport{TaskOfferEdit: model.TaskOfferEdit{Wire: candidate.Wire, Template: edited.Wire, Resolution: "720p", Enabled: true, CostFen: candidate.CostFen}, Quote: candidate.Quote})
+				imports = append(imports, taskOfferImport{TaskOfferEdit: model.TaskOfferEdit{Wire: candidate.Wire, Template: template, Resolution: "720p", Enabled: true, CostFen: candidate.CostFen}, Quote: candidate.Quote})
 			}
 			batch := func(entries []taskOfferImport, confirmation string) (bool, taskOfferBatch, string) {
 				t.Helper()
@@ -1894,7 +1895,7 @@ func TestUpstreamOfferPublicationDatabaseMatrix(t *testing.T) {
 			const public = "sd25-720p-per-video-5.5"
 			assert.Equal(t, public, preview.Offers[0].Model)
 			assert.Equal(t, public, preview.Offers[1].Model)
-			require.Equal(t, []model.OfferChannelChange{{ID: ch.Id, Name: ch.Name, Add: []string{public}}}, preview.Channels)
+			require.Empty(t, preview.Channels)
 			require.NoError(t, db.Model(&model.TaskPlugin{}).Count(&versions).Error)
 			cents.Store(460)
 			ok, _, msg = batch(imports, preview.Confirmation)
@@ -1910,7 +1911,7 @@ func TestUpstreamOfferPublicationDatabaseMatrix(t *testing.T) {
 			assert.Equal(t, versions+1, count)
 			persisted, err = model.GetChannelById(ch.Id, false)
 			require.NoError(t, err)
-			assert.Equal(t, []string{newID, public}, persisted.GetModels())
+			assert.Equal(t, []string{public}, persisted.GetModels())
 			unaffected, err = model.GetChannelById(other.Id, false)
 			require.NoError(t, err)
 			assert.Equal(t, oldID, unaffected.Models)
@@ -1935,9 +1936,9 @@ func TestTaskOfferClonesKeepProviderRequestProfile(t *testing.T) {
 	db := modelManagementDB(t, "sqlite", "")
 	require.NoError(t, db.AutoMigrate(&model.TaskPlugin{}, &model.Channel{}, &model.Option{}))
 	for _, tc := range []struct{ key, template, public string }{
-		{"lecapi", "lec-vp-seedance-2-0-903", "sd2-720p-per-video-6.5"},
-		{"lecapi", "lec-vw-seedance-2-0-fast", "sd2-fast-720p-per-video-6.5"},
-		{"g7zy", "seedance_v2.5_full", "sd25-720p-per-video-6.5"},
+		{"lecapi", "lec-vp-qn-2-0-903", "sd2-720p-per-video-6.5"},
+		{"lecapi", "lec-vw-qn-2-0-fast", "sd2-fast-720p-per-video-6.5"},
+		{"g7zy", "seedance_v2.5_full", "sd25-flash-720p-per-video-6.5"},
 		{"mjapi", "", "sd25-720p-per-video-6.5"},
 	} {
 		t.Run(strings.TrimSuffix(tc.key+"/"+tc.template, "/"), func(t *testing.T) {
@@ -1965,7 +1966,7 @@ func TestTaskOfferClonesKeepProviderRequestProfile(t *testing.T) {
 			plugin, err := jsplugin.CompilePlugin(string(release.Source), jsplugin.Options{Key: tc.key, Version: release.Version})
 			require.NoError(t, err)
 			request := map[string]any{"prompt": "coast at dawn", "seconds": 5, "resolution": "720p", "aspect_ratio": "16:9"}
-			if tc.template == "lec-vw-seedance-2-0-fast" {
+			if tc.template == "lec-vw-qn-2-0-fast" {
 				request["seconds"] = 15
 				request["images"] = []string{"https://media.example/reference.png"}
 			}
@@ -1981,7 +1982,7 @@ func TestTaskOfferClonesKeepProviderRequestProfile(t *testing.T) {
 			assert.Equal(t, wire, clonedSubmit.Body["model"])
 			originalSubmit.Body["model"] = wire
 			assert.Equal(t, originalSubmit, clonedSubmit)
-			if tc.template == "lec-vw-seedance-2-0-fast" {
+			if tc.template == "lec-vw-qn-2-0-fast" {
 				assert.NotContains(t, clonedSubmit.Body, "duration")
 				assert.NotContains(t, clonedSubmit.Body, "resolution")
 			}
@@ -1993,7 +1994,7 @@ func TestTaskOfferClonesKeepProviderRequestProfile(t *testing.T) {
 			}
 			driver["upstreamModel"] = original.Wire
 			assert.Error(t, plugin.Engine.CallInto(t.Context(), &clonedSubmit, "buildSubmitRequest", driver))
-			if tc.template == "lec-vp-seedance-2-0-903" {
+			if tc.template == "lec-vp-qn-2-0-903" {
 				edit.Wire = "magi-2-per-second"
 				_, _, _, err := prepareTaskOffers(t.Context(), tc.key, state, []model.TaskOfferEdit{edit})
 				require.Error(t, err)

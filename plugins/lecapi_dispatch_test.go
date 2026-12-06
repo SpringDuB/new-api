@@ -53,7 +53,7 @@ func dispatchRedis(t *testing.T, addr string) *miniredis.Miniredis {
 func TestLecAPIAdaptiveHTTP(t *testing.T) {
 	dispatchRedis(t, os.Getenv("LECAPI_TEST_REDIS_ADDR"))
 	plugin := loadLecAPIPlugin(t)
-	const public = "sd25-720p-per-video-4"
+	const public = "sd25-720p-per-video-5.5"
 	const count = 12
 	// Reserve one channel for the burst and three for the fault cases. Repeated
 	// runs on the same Redis server must start with independent health samples.
@@ -135,9 +135,8 @@ func TestLecAPIAdaptiveHTTP(t *testing.T) {
 		counts[route]++
 	}
 	require.Equal(t, map[string]int{
-		"lec-hc-seedance-2-5-720p": 2, "lec-jw-seedance-2-5-full": 2,
-		"lec-ap-seedance-2-5-wj": 2, "lec-io-seedance-2-5": 2,
-		"lec-mg-seedance-2-5": 2, "lec-mm-seedance-2-5-full": 2,
+		"lec-mm-qn-2-5": 3, "lec-vg-qn-2-5-vg-720p": 3,
+		"lec-hc-qn-2-5-s": 3, "lec-shuikule-qn-2-5-bd": 3,
 	}, counts)
 	for _, task := range tasks {
 		require.NotNil(t, task)
@@ -162,9 +161,9 @@ func TestLecAPIAdaptiveHTTP(t *testing.T) {
 		id   string
 		wire []string
 	}{
-		{"fault-429", []string{"lec-hc-seedance-2-5-720p", "lec-jw-seedance-2-5-full"}},
-		{"fault-504", []string{"lec-hc-seedance-2-5-720p"}},
-		{"fault-redis", []string{"lec-mm-seedance-2-5-full"}},
+		{"fault-429", []string{"lec-mm-qn-2-5", "lec-vg-qn-2-5-vg-720p"}},
+		{"fault-504", []string{"lec-mm-qn-2-5"}},
+		{"fault-redis", []string{"lec-mm-qn-2-5"}},
 	} {
 		t.Run(tc.id, func(t *testing.T) {
 			if tc.id == "fault-redis" {
@@ -216,10 +215,9 @@ func TestLecAPIAdaptiveRetryBudget(t *testing.T) {
 	service.InitHttpClient()
 
 	const public = "sd25-720p-per-video-5.5"
-	const mm = "lec-mm-seedance-2-5"
-	const mf = "lec-mf-seedance-2-5-30ref"
-	const firstAvailable = "lec-zv-seedance-2-5"
-	const secondAvailable = "lec-vp-seedance-2-5-n"
+	const mm = "lec-mm-qn-2-5"
+	const firstAvailable = "lec-vg-qn-2-5-vg-720p"
+	const secondAvailable = "lec-shuikule-qn-2-5-bd"
 	var attempts []string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var wire struct{ Model, Prompt string }
@@ -248,7 +246,7 @@ func TestLecAPIAdaptiveRetryBudget(t *testing.T) {
 		}
 	}))
 	defer server.Close()
-	send := func(t *testing.T, public string, ch int, id, prompt string) (*model.Task, int) {
+	send := func(t *testing.T, public string, ch, duration int, id, prompt string) (*model.Task, int) {
 		t.Helper()
 		info := &relaycommon.RelayInfo{IsChannelTest: true, OriginModelName: public,
 			TaskRelayInfo: &relaycommon.TaskRelayInfo{PublicTaskID: id},
@@ -257,7 +255,7 @@ func TestLecAPIAdaptiveRetryBudget(t *testing.T) {
 		a.Init(info)
 		c, _ := gin.CreateTestContext(httptest.NewRecorder())
 		c.Request = httptest.NewRequest(http.MethodPost, "/v1/videos", nil)
-		c.Set("task_request", map[string]any{"prompt": prompt, "duration": 5, "resolution": "720p"})
+		c.Set("task_request", map[string]any{"prompt": prompt, "duration": duration, "resolution": "720p", "images": []string{"https://media.example/ref.png"}})
 		body, err := a.BuildRequestBody(c, info)
 		require.NoError(t, err)
 		resp, err := a.DoRequest(c, info, body)
@@ -276,39 +274,38 @@ func TestLecAPIAdaptiveRetryBudget(t *testing.T) {
 	t.Run("technical failures cool the route while business rejections do not", func(t *testing.T) {
 		attempts = nil
 		for i, prompt := range []string{"business", "business", "technical", "technical", "queued"} {
-			_, status := send(t, "sd25-720p-per-video-4", 51, strconv.Itoa(i), prompt)
+			_, status := send(t, "sd2-fast-720p-per-video-1.5", 51, 15, strconv.Itoa(i), prompt)
 			require.Contains(t, []int{200, 202}, status)
 		}
-		const hc, jw = "lec-hc-seedance-2-5-720p", "lec-jw-seedance-2-5-full"
-		require.Equal(t, []string{hc, hc, hc, hc, jw}, attempts)
+		const vw, jw = "lec-vw-qn-2-0-fast", "lec-jw-qn-2-0-fast"
+		require.Equal(t, []string{vw, vw, vw, vw, jw}, attempts)
 	})
 	for offset, scenario := range []string{"skip cooling", "refused", "delayed"} {
 		t.Run(scenario, func(t *testing.T) {
 			attempts = nil
 			ch := 52 + offset
-			plan := &lecapirouting.Plan{Spec: public + "/720p/5/text", Costs: map[string]float64{mm: 5, mf: 5}}
+			plan := &lecapirouting.Plan{Spec: public + "/720p/5/image", Costs: map[string]float64{mm: 5}}
 			for route := range plan.Costs {
 				_, err := lecapirouting.Reserve(t.Context(), ch, "seed-"+route, plan, []string{route})
 				require.NoError(t, err)
 				lecapirouting.Observe(ch, "seed-"+route, route, "refused", 0)
 			}
 			if scenario == "skip cooling" {
-				_, status := send(t, public, ch, "sync-recovered", scenario)
+				_, status := send(t, public, ch, 5, "sync-recovered", scenario)
 				require.Equal(t, 202, status)
 				require.Equal(t, []string{firstAvailable, secondAvailable}, attempts)
 				return
 			}
 			if scenario == "refused" {
-				_, status := send(t, public, ch, "sync-failed", scenario)
+				_, status := send(t, public, ch, 5, "sync-failed", scenario)
 				require.Equal(t, 429, status)
 				require.Len(t, attempts, 3)
 				assert.Equal(t, firstAvailable, attempts[0])
 				assert.Equal(t, secondAvailable, attempts[1])
 				assert.NotContains(t, attempts, mm)
-				assert.NotContains(t, attempts, mf)
 				return
 			}
-			task, status := send(t, public, ch, model.GenerateTaskID(), "queued")
+			task, status := send(t, public, ch, 5, model.GenerateTaskID(), "queued")
 			require.Equal(t, 202, status)
 			require.NoError(t, model.DB.Create(task).Error)
 			// Finish two replacements on separate pollers, reloading the budget from SQL each time.
@@ -338,7 +335,6 @@ func TestLecAPIAdaptiveRetryBudget(t *testing.T) {
 			assert.Equal(t, firstAvailable, attempts[0])
 			assert.Equal(t, secondAvailable, attempts[1])
 			assert.NotContains(t, attempts, mm)
-			assert.NotContains(t, attempts, mf)
 			assert.NotEqual(t, attempts[1], attempts[2])
 		})
 	}
@@ -463,14 +459,14 @@ func TestLecAPIAdaptiveTargetFollowsGenerationTime(t *testing.T) {
 func TestLecAPIAdaptiveSimulation(t *testing.T) {
 	clock := dispatchRedis(t, "")
 	plugin := loadLecAPIPlugin(t)
-	const modelName = "sd25-720p-per-video-4"
+	const modelName = "sd2-fast-720p-per-video-1.5"
 	var desc struct {
 		Plan lecapirouting.Plan `json:"lecapiDispatch"`
 	}
-	require.NoError(t, plugin.Engine.CallInto(t.Context(), &desc, "buildSubmitRequest", lecAPIContext(modelName, map[string]any{"prompt": "demo", "duration": 5, "resolution": "720p"})))
+	require.NoError(t, plugin.Engine.CallInto(t.Context(), &desc, "buildSubmitRequest", lecAPIContext(modelName, map[string]any{"prompt": "demo", "duration": 15, "resolution": "720p", "images": []string{"https://media.example/ref.png"}})))
 	// Use the two cheapest eligible routes to model two upstream queues.
-	routes := []string{"lec-hc-seedance-2-5-720p", "lec-jw-seedance-2-5-full"}
-	require.Subset(t, desc.Plan.Costs, map[string]float64{routes[0]: 2.8, routes[1]: 3})
+	routes := []string{"lec-vw-qn-2-0-fast", "lec-jw-qn-2-0-fast"}
+	require.Subset(t, desc.Plan.Costs, map[string]float64{routes[0]: 0.9, routes[1]: 1})
 	desc.Plan.Costs = map[string]float64{routes[0]: desc.Plan.Costs[routes[0]], routes[1]: desc.Plan.Costs[routes[1]]}
 	for _, scenario := range []struct {
 		name           string
@@ -548,7 +544,7 @@ func TestLecAPIAdaptiveSimulation(t *testing.T) {
 					assert.Equal(t, 540, finish)
 				}
 				if scenario.name == "low" && adaptive {
-					assert.Equal(t, 39, counts["lec-hc-seedance-2-5-720p"])
+					assert.Equal(t, 39, counts[routes[0]])
 				}
 				t.Logf("jobs=%d p95=%ds last=%ds completions/min=%.2f total_cost=%.2f cost/success=%.3f routes=%v", len(latencies), p95, finish, float64(len(latencies))*60/float64(finish), spend, spend/float64(len(latencies)), counts)
 			})

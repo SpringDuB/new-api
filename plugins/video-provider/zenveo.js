@@ -2,16 +2,17 @@
 const provider = { key: "zenveo", name: "Zenveo", baseUrl: "https://zenveo.vip" };
 const ratioField = "ratio";
 const ratios = ["16:9", "9:16", "1:1", "4:3", "3:4", "21:9"];
-const promotion = { family: "sd25", min: 5, max: 30, media: [30, 10, 10], total: 50, ratios, costs: { "720p": 300 } };
-// Only the two selected 720p promotion offers are eligible for this pool.
+const seedance = { family: "sd25", min: 5, max: 30, media: [30, 10, 10], total: 50, ratios };
 const catalog = {
-  "活动seedanco2.5-720": promotion,
-  "活动2seadanco2.5-720": promotion,
+  "按条seedance2.5-720": { ...seedance, costs: { "720p": 470 } },
+  "稳定seadanco2.5-720": { ...seedance, costs: { "720p": 490 } },
+  "私按条seadanco2.5-720": { ...seedance, costs: { "720p": 490 } },
+  "全天seedance2.5": { ...seedance, costs: { "720p": 550 } },
 };
 
 function addProviderMedia(body, req, spec, ctx, uploadFiles) {
   if (ctx.files?.length > 16) throw new Error("Supply reference URLs for more than 16 files");
-  // Both offers select 720p by model ID.
+  // These offers select 720p by model ID.
   delete body.resolution;
   const refs = videoReferences(req, spec, ctx.files);
   for (const { type, item, upload } of refs) {

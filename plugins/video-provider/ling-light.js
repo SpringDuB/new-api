@@ -1,12 +1,11 @@
 // https://ling-light.com/api/pricing and /zh-cn/docs/video-generation/
 const provider = { key: "ling-light", name: "聆光 AI", baseUrl: "https://ling-light.com" };
 const ratioField = "aspect_ratio";
-const seedance = { family: "sd25", min: 4, max: 30, media: [30, 10, 10], total: 50, videoSeconds: 30,
+// The PM listing rules out video. Its structured request limits cap images and audio.
+const seedance = { family: "sd25", min: 4, max: 30, media: [9, 0, 3], total: 12,
   ratios: ["16:9", "9:16", "1:1", "4:3", "3:4", "21:9"] };
 const catalog = {
-  "seedance2.5-LL-XS": { ...seedance, costs: { "720p": 330 } },
-  "seedance2.5-LL": { ...seedance, costs: { "720p": 300 } },
-  "seedance2.5-LL-EC": { ...seedance, costs: { "720p": 420 } },
+  "seedance2.5-LL-PM": { ...seedance, costs: { "720p": 460 } },
 };
 
 function addProviderMedia(body, req, spec, ctx) {

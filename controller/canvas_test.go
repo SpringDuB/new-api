@@ -198,7 +198,7 @@ func TestCanvasModelCatalogDatabaseMatrix(t *testing.T) {
 			assert.Equal(t, "seedance-2.0", video.Family)
 			assert.Equal(t, "ByteDance.Color", video.Icon)
 			assert.Equal(t, []string{"video"}, video.Capabilities)
-			assert.Equal(t, 9, video.Parameters["images"].Max)
+			assert.Equal(t, 3, video.Parameters["images"].Max)
 			assert.Equal(t, []string{"16:9", "9:16", "1:1", "4:3", "3:4", "21:9"}, video.Parameters["aspect_ratio"].Values)
 			assert.Equal(t, canvasMediaParameter{Min: 4, Max: 15, Default: "5"}, video.Parameters["duration"])
 			require.NotNil(t, video.Price)
@@ -361,7 +361,7 @@ func TestCanvasPublishedMediaPools(t *testing.T) {
 				}
 				ch.SetSetting(dto.ChannelSettings{TaskPluginKey: spec.plugin})
 				require.NoError(t, ch.Insert())
-				if spec.plugin == "miliapi" && spec.id == value {
+				if spec.plugin == "miliapi" && spec.id == premium {
 					mili = ch
 				}
 			}
@@ -377,30 +377,31 @@ func TestCanvasPublishedMediaPools(t *testing.T) {
 				assert.True(t, entry.ParametersAuthoritative)
 				assert.Equal(t, []string{"video"}, entry.Capabilities)
 				assert.Equal(t, "720p", entry.Parameters["resolution"].Default)
-				ratios := []string{"16:9", "9:16", "1:1", "4:3", "3:4", "21:9"}
-				minSeconds := 5
+				ratios := []string{"16:9", "9:16"}
+				duration := canvasMediaParameter{Min: 15, Max: 15, Default: "15"}
+				maxVideos := 0
 				if id == premium {
-					ratios = append(ratios, "auto")
-					minSeconds = 4
+					ratios = []string{"16:9", "9:16", "1:1", "4:3", "3:4", "21:9", "auto"}
+					duration = canvasMediaParameter{Min: 4, Max: 30, Default: "5"}
+					maxVideos = 10
 				}
 				assert.Equal(t, ratios, entry.Parameters["aspect_ratio"].Values)
-				assert.Equal(t, canvasMediaParameter{Min: minSeconds, Max: 30, Default: "5"}, entry.Parameters["duration"])
+				assert.Equal(t, duration, entry.Parameters["duration"])
 				assert.Equal(t, 30, entry.Parameters["reference_media"].Max)
 				assert.Equal(t, 30, entry.Parameters["images"].Max)
-				assert.Equal(t, 10, entry.Parameters["videos"].Max)
+				assert.Equal(t, maxVideos, entry.Parameters["videos"].Max)
 				assert.Equal(t, 10, entry.Parameters["audios"].Max)
 				assert.NotContains(t, entry.Parameters, "first_frame")
 				require.NotNil(t, entry.Price)
 				assert.Equal(t, []canvasPriceAmount{{Unit: "request", Amount: map[string]float64{value: 4, premium: 5.5}[id]}}, entry.Price.Estimate)
 			}
-			assert.Equal(t, 2, pools[slices.IndexFunc(pools, func(entry canvasCatalogModel) bool { return entry.ID == value })].Parameters["reference_clips"].MinClipSeconds)
+			assert.Equal(t, 2, pools[slices.IndexFunc(pools, func(entry canvasCatalogModel) bool { return entry.ID == premium })].Parameters["reference_clips"].MinClipSeconds)
 			require.NoError(t, db.Model(mili).Update("status", common.ChannelStatusManuallyDisabled).Error)
 			pools = catalog()
-			require.Len(t, pools, 2)
-			valueIndex := slices.IndexFunc(pools, func(entry canvasCatalogModel) bool { return entry.ID == value })
-			require.GreaterOrEqual(t, valueIndex, 0)
-			assert.Zero(t, pools[valueIndex].Parameters["reference_clips"].MinClipSeconds, "disabled routes must not constrain the remaining offer")
-			assert.Equal(t, "720p", pools[valueIndex].Parameters["resolution"].Default)
+			require.Len(t, pools, 1)
+			assert.Equal(t, value, pools[0].ID)
+			assert.Zero(t, pools[0].Parameters["reference_clips"].MinClipSeconds)
+			assert.Equal(t, "720p", pools[0].Parameters["resolution"].Default)
 			// The client keeps the official ID while this channel pins an Ark price offer.
 			const flash = "doubao-seedance-2-5-flash-261115"
 			mapped, err := common.Marshal(map[string]string{flash: flash + "-tier46"})
@@ -452,10 +453,10 @@ func TestCanvasLecAPIVideoPoolRatios(t *testing.T) {
 		ratios []string
 	}{
 		{"seedance-2-5-per-second", []string{"16:9", "9:16", "1:1", "4:3", "3:4", "21:9"}},
-		{"sd25-720p-per-video-4", []string{"16:9", "9:16", "1:1", "4:3", "3:4", "21:9"}},
+		{"sd25-720p-per-video-4", []string{"16:9", "9:16"}},
 		{"seedance-2-0-per-second", []string{"16:9", "9:16", "1:1", "4:3", "3:4", "21:9"}},
 
-		{"seedance-2-0-fast-per-second", []string{"16:9", "9:16", "1:1", "4:3", "3:4", "21:9", "auto"}},
+		{"seedance-2-0-fast-per-second", []string{"16:9", "9:16", "1:1", "auto"}},
 		{"seedance-2-0-mini-per-second", []string{"16:9", "9:16", "1:1", "auto"}},
 		{"wan-3-0-per-second", []string{"16:9", "9:16", "1:1", "4:3", "3:4", "21:9", "adaptive"}},
 	} {

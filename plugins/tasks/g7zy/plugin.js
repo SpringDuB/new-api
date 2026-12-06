@@ -5,7 +5,7 @@
 // @begin price-book.js
 // A versioned, data-only override for flat Seedance video offers. The admin editor
 // replaces only this JSON literal. Keep technical capability profiles in the driver.
-const offerBook = /*@offer-book*/{"version":"1.7.2","changes":[]}/*@end-offer-book*/;
+const offerBook = /*@offer-book*/{"version":"1.8.0","changes":[]}/*@end-offer-book*/;
 const offerRows = [];
 const offerOverrides = new Map(offerBook.changes.map(change => [change.wire + "\n" + change.resolution, change]));
 // Separate launch prices for each Seedance 2.0 variant, in CNY fen.
@@ -54,7 +54,7 @@ const seedanceTemplates = ["seedance_v2.5", "seedance_v2.5_full"];
 const flashWire = "jw-seedance2.5-flash";
 const fastWire = "seedance_v2.0_fast";
 const specialOffers = [
-  ...seedanceTemplates.map(wire => seedanceOffer(wire, "720p", "sd25", 190, null, true)),
+  ...seedanceTemplates.map(wire => seedanceOffer(wire, "720p", "sd25-flash", 190, 230, true)),
   seedanceOffer(flashWire, "1080p", "sd25-flash", 270),
   seedanceOffer(fastWire, "720p", "sd2-fast", 50),
 ];
@@ -64,7 +64,7 @@ for (const { wire, resolution, template } of offerBook.changes) {
   if (!seedanceTemplates.includes(template) || resolution !== "720p" || knownWires.has(wire.toLowerCase()))
     throw new Error("Invalid upstream offer template");
   knownWires.add(wire.toLowerCase());
-  specialOffers.push(seedanceOffer(wire, resolution, "sd25", null));
+  specialOffers.push(seedanceOffer(wire, resolution, "sd25-flash", null));
 }
 const specialRoutes = new Map();
 for (const offer of specialOffers) {
@@ -78,10 +78,10 @@ for (const [id, [offer]] of specialRoutes) {
     MODELS[id] = { name: "Seedance 2.0 Fast", price: offer.price, min: 4, max: 15, seconds: 15, resolution: offer.resolution, media: [9, 0, 0], videoSeconds: 0 };
     continue;
   }
-  const flash = offer.wire === flashWire;
+  const flash = offer.model.startsWith("sd25-flash-");
   MODELS[id] = {
     name: flash ? "Seedance 2.5 Flash" : "Seedance 2.5",
-    price: offer.price, min: flash ? 4 : 5, max: 30, seconds: 5, resolution: offer.resolution,
+    price: offer.price, min: offer.wire === flashWire ? 4 : 5, max: 30, seconds: 5, resolution: offer.resolution,
     media: [10, 5, 5], maxAudioVideo: 10, maxMedia: 20, videoSeconds: 30,
   };
 }
@@ -123,8 +123,9 @@ for (const [id, spec] of Object.entries(MODELS)) {
   }
   en.push("documents: up to 4 TXT or MD files, 16 KiB each");
   zh.push("documents：最多 4 份 TXT 或 MD 文本，每份最多 16 KiB");
+  const label = id === "sd25-flash-720p-per-video-2.3" ? "特惠低价" : specialRoutes.get(id)[0].label;
   modelDefaults[id] = {
-    displayName: seedanceTierName(spec.name, spec.resolution, specialRoutes.get(id)[0].label),
+    displayName: seedanceTierName(spec.name, spec.resolution, label),
     vendor: "ByteDance", icon: "Doubao.Color",
     description: { en: en.join("; "), zh: zh.join("；") },
     tags: ["video", "image", ...(videos ? ["audio"] : []), "per_request", spec.resolution],

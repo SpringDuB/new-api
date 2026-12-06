@@ -2,12 +2,11 @@
 // https://ling-light.com/api/pricing and /zh-cn/docs/video-generation/
 const provider = { key: "ling-light", name: "聆光 AI", baseUrl: "https://ling-light.com" };
 const ratioField = "aspect_ratio";
-const seedance = { family: "sd25", min: 4, max: 30, media: [30, 10, 10], total: 50, videoSeconds: 30,
+// The PM listing rules out video. Its structured request limits cap images and audio.
+const seedance = { family: "sd25", min: 4, max: 30, media: [9, 0, 3], total: 12,
   ratios: ["16:9", "9:16", "1:1", "4:3", "3:4", "21:9"] };
 const catalog = {
-  "seedance2.5-LL-XS": { ...seedance, costs: { "720p": 330 } },
-  "seedance2.5-LL": { ...seedance, costs: { "720p": 300 } },
-  "seedance2.5-LL-EC": { ...seedance, costs: { "720p": 420 } },
+  "seedance2.5-LL-PM": { ...seedance, costs: { "720p": 460 } },
 };
 
 function addProviderMedia(body, req, spec, ctx) {
@@ -27,7 +26,7 @@ function addProviderMedia(body, req, spec, ctx) {
 
 // A versioned, data-only override for flat Seedance video offers. The admin editor
 // replaces only this JSON literal. Keep technical capability profiles in the driver.
-const offerBook = /*@offer-book*/{"version":"1.7.2","changes":[]}/*@end-offer-book*/;
+const offerBook = /*@offer-book*/{"version":"1.8.0","changes":[]}/*@end-offer-book*/;
 const offerRows = [];
 const offerOverrides = new Map(offerBook.changes.map(change => [change.wire + "\n" + change.resolution, change]));
 // Separate launch prices for each Seedance 2.0 variant, in CNY fen.

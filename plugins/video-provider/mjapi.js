@@ -1,19 +1,23 @@
 // Third-party media catalog: https://mjapi.top/api/pricing
 const ratios = ["16:9", "9:16", "1:1", "4:3", "3:4", "21:9"];
 // @include price-book.js
-const seedanceTemplate = "Seedance2.5-满血满参-无极";
+const seedanceTemplate = "Seedance2.5-飞机";
+const seedanceFlash = "Seedance-2.5-flash-720p-满参按次";
+const retiredSeedance = "sd25-all-resolutions-per-second";
 const otherVideos = {
-  "sd25-all-resolutions-per-second": { title: "Seedance 2.5 · 全分辨率 · 按秒", wire: "Seedance 2.5-全分辨率", min: 4, max: 30, media: [30, 10, 10], secondPrices: { "480p": 0.24, "720p": 0.30, "1080p": 0.384, "4k": 0.42 } },
   "Magi-2-30s": { title: "Magi 2 · 1080p · 按次", min: 5, max: 30, media: [10, 5, 5], resolution: "1080p", perVideo: 3 },
 };
 // The gateway already prices the public gpt-image-2 by tokens. Keep the per-image offer on its own route.
 const imageModels = { "gpt-image-2-per-image-0.02": "gpt-image-2", "gpt-image-2.5": "gpt-image-2.5", "gpt-image-2.6": "gpt-image-2.6" };
-const seedanceOffers = [seedanceOffer(seedanceTemplate, "720p", "sd25", 360, null, true)];
-const knownWires = new Set([seedanceTemplate, ...Object.keys(imageModels), ...Object.values(imageModels),
+const seedanceOffers = [
+  seedanceOffer(seedanceTemplate, "720p", "sd25", 430, null, true),
+  seedanceOffer(seedanceFlash, "720p", "sd25-flash", 350),
+];
+const knownWires = new Set([seedanceTemplate, seedanceFlash, ...Object.keys(imageModels), ...Object.values(imageModels),
   ...Object.keys(otherVideos), ...Object.values(otherVideos).map(spec => spec.wire).filter(Boolean)].map(name => name.toLowerCase()));
 for (const { wire, resolution, template } of offerBook.changes) {
   if (!template) continue;
-  if (template !== seedanceTemplate || resolution !== "720p" || knownWires.has(wire.toLowerCase()))
+  if (![seedanceTemplate, "Seedance2.5-满血满参-无极"].includes(template) || resolution !== "720p" || knownWires.has(wire.toLowerCase()))
     throw new Error("Invalid upstream offer template");
   knownWires.add(wire.toLowerCase());
   seedanceOffers.push(seedanceOffer(wire, resolution, "sd25", null));
@@ -21,8 +25,9 @@ for (const { wire, resolution, template } of offerBook.changes) {
 const videos = {};
 for (const offer of seedanceOffers) {
   if (!offer.enabled) continue;
-  const spec = videos[offer.model] ??= { title: seedanceTierName("Seedance 2.5", "720p", offer.label), wires: [],
-    min: 5, max: 30, media: [30, 10, 10], total: 30, resolution: "720p", perVideo: offer.price };
+  const flash = offer.wire === seedanceFlash;
+  const spec = videos[offer.model] ??= { title: seedanceTierName(flash ? "Seedance 2.5 Flash" : "Seedance 2.5", "720p", offer.label), wires: [],
+    min: 4, max: 30, media: flash ? [10, 5, 5] : [30, 0, 10], resolution: "720p", perVideo: offer.price };
   spec.wires.push(offer.wire);
 }
 Object.assign(videos, otherVideos);
@@ -58,7 +63,7 @@ for (const [model, spec] of Object.entries(videos)) {
     displayName: spec.title,
     ...(model === "Magi-2-30s" ? {} : { vendor: "ByteDance", icon: "Doubao.Color" }),
     tags: ["video", spec.secondPrices ? "per_second" : "per_request", ...resolutions],
-    description: { en: `Generate ${spec.min}–${spec.max} second videos at ${resolutions.join(", ")} from a prompt with optional image, video and audio references`, zh: `支持文生视频和图、视频、音频参考，可生成 ${spec.min}–${spec.max} 秒视频，输出分辨率为 ${resolutions.join("、")}` },
+    description: { en: "Video generation from a prompt with optional references", zh: "支持文生视频和参考素材" },
     videoSpecs: resolutions.map(resolution => ({ resolution, preferred: resolution === preferred, controls, combinations })),
   };
   let schema;
@@ -288,7 +293,7 @@ function taskPath(id) {
 }
 
 export function buildQueryRequest(ctx) {
-  const model = selectedModel(ctx);
+  const model = [retiredSeedance, "sd25-720p-per-video-4"].includes(ctx.model) ? ctx.model : selectedModel(ctx);
   if (images.includes(model)) throw new Error("Image requests complete at submission");
   return { method: "GET", url: endpoint(ctx, model) + taskPath(ctx.taskId), headers: { Authorization: "Bearer " + ctx.apiKey } };
 }
@@ -328,6 +333,13 @@ export function extractUsageOnSubmit(ctx, body) {
 
 export function extractUsageOnComplete(ctx, result, body) {
   if (result.status !== "SUCCESS") return {};
+  if (ctx.model === "sd25-720p-per-video-4") return {};
+  if (ctx.model === retiredSeedance) {
+    if (ctx.taskId !== body?.id || parseTaskResult(ctx, body).status !== "SUCCESS" ||
+        !Number.isSafeInteger(body.duration) || body.duration < 4 || body.duration > 30) return {};
+    const resolution = typeof body.resolution === "string" ? body.resolution.toLowerCase() : "";
+    return { seconds: body.duration, ...(["480p", "720p", "1080p", "4k"].includes(resolution) ? { resolution } : {}) };
+  }
   const model = selectedModel(ctx);
   if (images.includes(model)) return imageUsage(body);
   if (ctx.taskId !== body?.id || parseTaskResult(ctx, body).status !== "SUCCESS") return {};

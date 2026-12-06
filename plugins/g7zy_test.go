@@ -38,7 +38,7 @@ func TestG7ZYVideoSubmission(t *testing.T) {
 		price                    float64
 	}{
 		{"sd25-flash-1080p-per-video-4", 4, 30, 5, 4}, {"sd2-fast-720p-per-video-0.8", 4, 15, 15, 0.8},
-		{"sd25-720p-per-video-4", 5, 30, 5, 4},
+		{"sd25-flash-720p-per-video-2.3", 5, 30, 5, 2.3},
 	} {
 		t.Run(tc.model, func(t *testing.T) {
 			bindings := generation.LookupEndpointCandidates(http.MethodPost, "/v1/videos", tc.model)
@@ -56,7 +56,7 @@ func TestG7ZYVideoSubmission(t *testing.T) {
 			assert.Equal(t, "task_public_0", req.Headers["Idempotency-Key"])
 			wantBody := map[string]any{"model": tc.model, "prompt": "a boat", "face_privacy": false,
 				"billing_mode": "per_video", "seconds": float64(tc.defaultSeconds), "files": []any{map[string]any{"url": "https://cdn.example/ref.png"}}}
-			if tc.model == "sd25-720p-per-video-4" {
+			if tc.model == "sd25-flash-720p-per-video-2.3" {
 				wantBody["model"], wantBody["ratio"] = "seedance_v2.5", "16:9"
 			}
 			if tc.model == "sd2-fast-720p-per-video-0.8" {
@@ -117,7 +117,8 @@ func TestG7ZYPooledRoutesAndReferenceLimits(t *testing.T) {
 	plugin, ok := gen.Get("g7zy")
 	require.True(t, ok)
 	assert.NotContains(t, plugin.Meta.Models, "seedance_v2.5_full")
-	const pool = "sd25-720p-per-video-4"
+	const pool = "sd25-flash-720p-per-video-2.3"
+	assert.NotContains(t, plugin.Meta.Models, "sd25-720p-per-video-4")
 	const base = "seedance_v2.5"
 	assert.NotContains(t, plugin.Meta.Models, base)
 	for _, tc := range []struct {
@@ -170,7 +171,7 @@ func TestG7ZYPooledRoutesAndReferenceLimits(t *testing.T) {
 func TestG7ZYSeedance25CombinedReferenceLimits(t *testing.T) {
 	plugin, found := jsplugin.DefaultRegistry.Generation().Get("g7zy")
 	require.True(t, found)
-	const model = "sd25-720p-per-video-4"
+	const model = "sd25-flash-720p-per-video-2.3"
 	specs := plugin.Meta.ModelDefaults[model].VideoSpecs
 	require.NotEmpty(t, specs)
 	require.NotEmpty(t, specs[0].Combinations)
@@ -243,7 +244,7 @@ func TestG7ZYSeedance25CombinedReferenceLimits(t *testing.T) {
 func TestG7ZYMultipartThroughAdaptor(t *testing.T) {
 	plugin, found := jsplugin.DefaultRegistry.Generation().Get("g7zy")
 	require.True(t, found)
-	const model = "sd25-720p-per-video-4"
+	const model = "sd25-flash-720p-per-video-2.3"
 	var input bytes.Buffer
 	writer := multipart.NewWriter(&input)
 	fields := map[string][]string{"model": {model}, "prompt": {"harbor"}, "seconds": {"6"}, "face_privacy": {"false"}, "size": {"1280x720"}}

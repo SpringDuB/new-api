@@ -34,20 +34,34 @@ var taskVideoOfferReplacements = map[string]map[string]string{
 		"sd25-720p-per-video-6.5":      "",
 	},
 	"g7zy": {
-		"sd25-720p-per-video-4.5":        "sd25-720p-per-video-4",
+		"sd25-720p-per-video-4":          "sd25-flash-720p-per-video-2.3",
+		"sd25-720p-per-video-4.5":        "sd25-flash-720p-per-video-2.3",
 		"sd25-flash-1080p-per-video-4.5": "sd25-flash-1080p-per-video-4",
 		"seedance_v2.0_fast":             "sd2-fast-720p-per-video-0.8",
 		"fh-magi2":                       "",
 		"vm-magi2":                       "",
 	},
-	"mjapi":  {"sd25-720p-per-video-4.5": "sd25-720p-per-video-4"},
-	"zenveo": {"sd25-720p-per-video-3": "sd25-720p-per-video-4", "sd25-720p-per-video-4.5": "sd25-720p-per-video-4"},
-	"ling-light": {
-		"sd25-720p-per-video-3":   "sd25-720p-per-video-4",
-		"sd25-720p-per-video-3.5": "sd25-720p-per-video-4",
+	"mjapi": {
+		"sd25-720p-per-video-4":           "sd25-720p-per-video-5.5",
+		"sd25-720p-per-video-4.5":         "sd25-720p-per-video-5.5",
+		"sd25-all-resolutions-per-second": "",
+	},
+	"zenveo": {
+		"sd25-720p-per-video-3":   "sd25-720p-per-video-5.5",
+		"sd25-720p-per-video-4":   "sd25-720p-per-video-5.5",
 		"sd25-720p-per-video-4.5": "sd25-720p-per-video-5.5",
 	},
-	"miliapi": {"sd25-720p-per-video-3": "sd25-720p-per-video-4"},
+	"ling-light": {
+		"sd25-720p-per-video-3":   "sd25-720p-per-video-5.5",
+		"sd25-720p-per-video-3.5": "sd25-720p-per-video-5.5",
+		"sd25-720p-per-video-4":   "sd25-720p-per-video-5.5",
+		"sd25-720p-per-video-4.5": "sd25-720p-per-video-5.5",
+	},
+	"miliapi": {
+		"sd25-720p-per-video-3": "sd25-720p-per-video-5.5",
+		"sd25-720p-per-video-4": "sd25-720p-per-video-5.5",
+	},
+	"yueqi": {"seedance-2.5-超低价": "sd25-720p-per-video-5.5"},
 }
 
 func migrateTaskVideoOfferChannels(db *gorm.DB) error {

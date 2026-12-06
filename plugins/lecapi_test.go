@@ -67,18 +67,18 @@ func TestLecAPICatalogDelistsUnavailableModelsAndPreservesHistoricalQueries(t *t
 		assert.Contains(t, plugin.Meta.Models, model)
 	}
 	const pooled = "sd25-720p-per-video-4"
-	request := lecAPIHook(t, plugin, "buildSubmitRequest", lecAPIContext(pooled, map[string]any{"prompt": "boat", "duration": 5}))
+	request := lecAPIHook(t, plugin, "buildSubmitRequest", lecAPIContext(pooled, map[string]any{"prompt": "boat", "duration": 15}))
 	routes := []string{request["body"].(map[string]any)["model"].(string)}
 	for _, alternative := range request["lecapiRouteAlternatives"].([]any) {
 		routes = append(routes, alternative.(map[string]any)["model"].(string))
 	}
 	assert.NotContains(t, routes, "lec-mj-seedance-2-5-fd-720p")
 	assert.NotContains(t, routes, "lec-zy-seedance-2-5-discount")
-	assert.Contains(t, routes, "lec-ap-seedance-2-5-wj")
+	assert.Equal(t, []string{"lec-c1-qn-2-5-3010"}, routes)
 	assert.NotContains(t, routes, "lec-shuikule-seedance-2-5-bd")
 	defaults, found := plugin.Meta.DefaultsForModel(pooled)
 	require.True(t, found)
-	for _, text := range []string{"支持 5–30 秒", "可选 720p", "images：参考图片", "最多 30 张", "videos：参考视频", "最多 10 段", "audios：参考音频"} {
+	for _, text := range []string{"15 秒", "可选 720p", "images：参考图片", "最多 30 张", "最多 10 段", "audios：参考音频"} {
 		assert.Contains(t, defaults.Description["zh"], text)
 	}
 	_, err := plugin.Engine.Call(t.Context(), "buildSubmitRequest", lecAPIContext(pooled, map[string]any{
@@ -98,7 +98,7 @@ func TestLecAPICatalogDelistsUnavailableModelsAndPreservesHistoricalQueries(t *t
 		"mw-seedance-2-0-full", "omni-video-redraw", "shuikule-seedance-2-5-u",
 		"md-seedance-2-5-900-720p", "md-seedance-2-0-900-720p", "ap-kling-4-yz", "mw-seedance-2-0-mini",
 		"vp-seedance-2-5-fp", "vp-seedance-2-5-vip-37",
-		"ap-seedance-2-0-image-audio", "rs-seedance-2-0-fast",
+		"ap-seedance-2-0-image-audio", "rs-seedance-2-0-fast", "gt-seedance-2-0-full", "ld-qn-2-5",
 		"vw-seedance-2-0-fast", "vp-seedance-2-5-flash-t", "ap-seedance-2-5-pf", "ap-seedance-2-0-mini-pf",
 	} {
 		assert.NotContains(t, plugin.Meta.Models, old)
@@ -111,9 +111,9 @@ func TestLecAPICatalogDelistsUnavailableModelsAndPreservesHistoricalQueries(t *t
 	var retryRoutes []string
 	require.NoError(t, plugin.Engine.CallInto(t.Context(), &retryRoutes, "filterLecAPIRetryRoutes", []string{
 		"lec-mf-seedance-2-5-std", "lec-am-seedance-2-0-fast-dola", "lec-wan-3-0-h2",
-		"lec-vg-sd-2-0-900-720p-fast", "lec-vg-sd-2-0-900-720p-mini", "lec-mf-seedance-2-5-mo", "lec-ap-seedance-2-5-wj",
+		"lec-vg-sd-2-0-900-720p-fast", "lec-vg-sd-2-0-900-720p-mini", "lec-mf-seedance-2-5-mo", "lec-ap-seedance-2-5-wj", "lec-c1-qn-2-5-3010",
 	}))
-	assert.Equal(t, []string{"lec-ap-seedance-2-5-wj"}, retryRoutes)
+	assert.Equal(t, []string{"lec-c1-qn-2-5-3010"}, retryRoutes)
 	for _, name := range []string{"nano-banana-2", "image2"} {
 		assert.NotContains(t, plugin.Meta.Models, name)
 		ctx := lecAPIContext(name, map[string]any{"prompt": "boat"})
@@ -139,20 +139,18 @@ func TestLecAPICurrentVideoModelsExposePricingAndRequestContracts(t *testing.T) 
 		{"am-minimax-h3-official", "lec-am-minimax-h3-official", map[string]any{"prompt": "boat"}, 1.8},
 		{"am-minimax-h3-official", "lec-am-minimax-h3-official", map[string]any{"prompt": "boat", "duration": 15, "resolution": "1440p", "first_frame": "https://media.example/first.png", "last_frame": "https://media.example/last.png"}, 1.8},
 		{"ap-minimax-h3", "lec-ap-minimax-h3", map[string]any{"prompt": "boat"}, 1},
-		{"seedance-2-0-fast-per-second", "lec-mf-seedance-2-0-fast-gz", map[string]any{"prompt": "boat", "duration": 5, "resolution": "720p"}, 1.25},
-		{"seedance-2-0-fast-per-second", "lec-ll-seedance-2-0-fast", map[string]any{"prompt": "boat", "duration": 5, "resolution": "720p", "videos": []any{"https://media.example/ref.mp4"}}, 1.25},
-		{"seedance-2-0-fast-per-second", "lec-mf-seedance-2-0-fast-gz", map[string]any{"prompt": "boat", "duration": 5, "resolution": "480p", "aspect_ratio": "4:3"}, 1.0},
-		{"seedance-2-0-per-second", "lec-mf-seedance-2-0-gz", map[string]any{"prompt": "boat", "duration": 5, "resolution": "720p"}, 1.75},
-		{"seedance-2-0-per-second", "lec-ll-seedance-2-0", map[string]any{"prompt": "boat", "duration": 5, "resolution": "720p", "videos": []any{"https://media.example/ref.mp4"}}, 1.75},
-		{"seedance-2-0-per-second", "lec-mf-seedance-2-0-gz", map[string]any{"prompt": "boat", "duration": 5, "resolution": "480p", "aspect_ratio": "4:3"}, 1.3},
-		{"seedance-2-0-per-second", "lec-mf-seedance-2-0-gz", map[string]any{"prompt": "boat", "duration": 5, "resolution": "1080p"}, 2.85},
-		{"seedance-2-0-per-second", "lec-mf-seedance-2-0-gz", map[string]any{"prompt": "boat", "duration": 5, "resolution": "1080p", "videos": []any{"https://media.example/ref.mp4"}}, 5.65},
-		{"seedance-2-5-flash-per-second", "lec-ll-seedance-2-5-flash", map[string]any{"prompt": "boat", "duration": 5, "resolution": "480p"}, 1.25},
-		{"seedance-2-5-flash-per-second", "lec-ll-seedance-2-5-flash", map[string]any{"prompt": "boat", "duration": 5, "resolution": "720p", "videos": []any{"https://media.example/ref.mp4"}}, 1.75},
-		{"seedance-2-5-per-second", "lec-mf-seedance-2-5-gz", map[string]any{"prompt": "boat", "duration": 5, "resolution": "480p"}, 1.45},
+		{"seedance-2-0-fast-per-second", "lec-ll-qn-2-0-fast", map[string]any{"prompt": "boat", "duration": 5, "resolution": "720p"}, 1.25},
+		{"seedance-2-0-fast-per-second", "lec-ll-qn-2-0-fast", map[string]any{"prompt": "boat", "duration": 5, "resolution": "720p", "videos": []any{"https://media.example/ref.mp4"}}, 1.25},
+		{"seedance-2-0-per-second", "lec-ll-qn-2-0", map[string]any{"prompt": "boat", "duration": 5, "resolution": "720p"}, 1.75},
+		{"seedance-2-0-per-second", "lec-ll-qn-2-0", map[string]any{"prompt": "boat", "duration": 5, "resolution": "720p", "videos": []any{"https://media.example/ref.mp4"}}, 1.75},
+		{"seedance-2-0-per-second", "lec-mjs-qn-2-0-full", map[string]any{"prompt": "boat", "duration": 5, "resolution": "480p", "aspect_ratio": "4:3"}, 1.3},
+		{"seedance-2-0-per-second", "lec-mjs-qn-2-0-full", map[string]any{"prompt": "boat", "duration": 5, "resolution": "1080p"}, 2.85},
+		{"seedance-2-5-flash-per-second", "lec-mf-qn-2-5-flash-gz", map[string]any{"prompt": "boat", "duration": 5, "resolution": "480p"}, 1.25},
+		{"seedance-2-5-flash-per-second", "lec-ll-qn-2-5-flash", map[string]any{"prompt": "boat", "duration": 5, "resolution": "720p", "videos": []any{"https://media.example/ref.mp4"}}, 1.75},
+		{"seedance-2-5-per-second", "lec-mf-qn-2-5-gz", map[string]any{"prompt": "boat", "duration": 5, "resolution": "480p"}, 1.45},
 
-		{"seedance-2-5-per-second", "lec-mg-seedance-2-5-6", map[string]any{"prompt": "boat", "duration": 5, "resolution": "720p"}, 1.95},
-		{"seedance-2-5-per-second", "lec-mf-seedance-2-5-gz", map[string]any{"prompt": "boat", "duration": 5, "resolution": "1080p"}, 3.25},
+		{"seedance-2-5-per-second", "lec-mg-qn-2-5-6", map[string]any{"prompt": "boat", "duration": 5, "resolution": "720p"}, 1.95},
+		{"seedance-2-5-per-second", "lec-mf-qn-2-5-gz", map[string]any{"prompt": "boat", "duration": 5, "resolution": "1080p"}, 3.25},
 		{"ac-magi-2", "lec-ac-magi-2", map[string]any{"prompt": "boat", "duration": 30, "videos": slices.Repeat([]any{"https://media.example/ref.mp4"}, 5)}, 4},
 		{"mg-magi-2", "lec-ap-magi-2-12s", map[string]any{"prompt": "boat", "duration": 12}, 2},
 		{"mg-magi-2", "lec-ap-magi-2-12s", map[string]any{"prompt": "boat", "duration": 4, "videos": []any{"https://media.example/ref.mp4"}}, 2},
@@ -271,7 +269,7 @@ func TestLecAPIMLWan3FrameInputsAndReferenceVideoLimit(t *testing.T) {
 func TestLecAPIOpenAIVideoFrameRoles(t *testing.T) {
 	plugin := loadLecAPIPlugin(t)
 	const first, last = "https://media.example/a.png", "https://media.example/b.png"
-	for _, name := range []string{"ap-muse-video-720-10s", "am-minimax-h3-official", "wan-3-0-per-second", "gt-seedance-2-0-full", "ms-minimax-h3"} {
+	for _, name := range []string{"ap-muse-video-720-10s", "am-minimax-h3-official", "wan-3-0-per-second", "ms-minimax-h3"} {
 		t.Run(name, func(t *testing.T) {
 			for _, pair := range [][2]string{{first, ""}, {first, last}, {last, first}} {
 				fields := map[string]any{"model": name, "prompt": "transition", "first_frame": pair[0]}
@@ -282,17 +280,13 @@ func TestLecAPIOpenAIVideoFrameRoles(t *testing.T) {
 				require.NoError(t, err)
 				request := lecAPIHook(t, plugin, "buildSubmitRequest", lecAPIContext(name, decoded.(map[string]any)["requestBody"].(map[string]any)))
 				body := request["body"].(map[string]any)
-				if name == "gt-seedance-2-0-full" || name == "ms-minimax-h3" {
-					want, mode := []any{pair[0]}, "singleImage2video"
+				if name == "ms-minimax-h3" {
+					want := []any{pair[0]}
 					if pair[1] != "" {
-						want, mode = append(want, pair[1]), "frames2video"
+						want = append(want, pair[1])
 					}
 					assert.Equal(t, want, body["images"])
-					if name == "gt-seedance-2-0-full" {
-						assert.Equal(t, mode, body["mode"])
-					} else {
-						assert.NotContains(t, body, "mode")
-					}
+					assert.NotContains(t, body, "mode")
 					assert.NotContains(t, body, "first_frame")
 					continue
 				}
@@ -315,11 +309,6 @@ func TestLecAPIOpenAIVideoFrameRoles(t *testing.T) {
 			assert.NotContains(t, body, "start_image")
 			assert.NotContains(t, body, "mode")
 		})
-	}
-	for _, fields := range []map[string]any{{"last_frame": last}, {"first_frame": first, "images": []any{last}}, {"first_frame": first, "mode": "mixed2video"}, {"first_frame": first, "metadata": map[string]any{"first_frame_url": last}}} {
-		fields["prompt"] = "transition"
-		_, err := plugin.Engine.Call(t.Context(), "buildSubmitRequest", lecAPIContext("gt-seedance-2-0-full", fields))
-		require.Error(t, err)
 	}
 }
 
@@ -406,17 +395,17 @@ func TestLecAPIVideoPoolsBillAndRouteByRequestedResolution(t *testing.T) {
 		price                     float64
 	}{
 
-		{"sd25-720p-per-video-5.5", "720p", "lec-vp-seedance-2-5-n", map[string]any{"duration": 5}, 5.5},
-		{"sd25-480p-per-video-5.5", "480p", "lec-ty-seedance-2-5-1050-flxd", map[string]any{"duration": 5, "images": []any{"http://media.example/image.png"}}, 5.5},
-		{"sd25-480p-per-video-4", "480p", "lec-vp-seedance-2-5-n", map[string]any{"duration": 30, "videos": []any{"https://media.example/ref.mp4"}}, 4},
+		{"sd25-720p-per-video-5.5", "720p", "lec-mm-qn-2-5", map[string]any{"duration": 5}, 5.5},
+		{"sd25-480p-per-video-5.5", "480p", "lec-ty-qn-2-5-1050-flxd", map[string]any{"duration": 5, "images": []any{"https://media.example/image.png"}}, 5.5},
+		{"sd25-480p-per-video-4", "480p", "lec-mj-qn-2-5-vd-480p", map[string]any{"duration": 30, "videos": []any{"https://media.example/ref.mp4"}}, 4},
 
-		{"sd2-720p-per-video-2.9", "720p", "lec-vg-seedance-2-0-full-933", map[string]any{"duration": 5}, 2.9},
-		{"sd2-720p-per-video-3.8", "720p", "lec-ty-seedance-2-0-full-933-w-720p", map[string]any{"duration": 5, "images": []any{"https://media.example/image.png"}, "videos": []any{"https://media.example/ref.mp4"}}, 3.8},
-		{"sd2-fast-720p-per-video-1.5", "720p", "lec-jw-seedance-2-0-fast", nil, 1.5},
-		{"sd2-mini-480p-per-video-1.7", "480p", "lec-seedance-2-0-mini-b1-480p", nil, 1.7},
-		{"sd2-mini-720p-per-video-2.7", "720p", "lec-seedance-2-0-mini-c9-933-720p", nil, 2.7},
-		{"seedance-2-0-mini-per-second", "480p", "lec-ll-seedance-2-0-mini", nil, 0.4},
-		{"seedance-2-0-mini-per-second", "720p", "lec-ll-seedance-2-0-mini", nil, 0.6},
+		{"sd2-720p-per-video-2.9", "720p", "lec-vg-qn-2-0-full-933", map[string]any{"duration": 5}, 2.9},
+		{"sd2-720p-per-video-3.8", "720p", "lec-ty-qn-2-0-full-933-w-720p", map[string]any{"duration": 5, "images": []any{"https://media.example/image.png"}, "videos": []any{"https://media.example/ref.mp4"}}, 3.8},
+		{"sd2-fast-720p-per-video-1.5", "720p", "lec-jw-qn-2-0-fast", nil, 1.5},
+		{"sd2-mini-480p-per-video-1.7", "480p", "lec-hn-qn-2-0-mini-b1-480p", nil, 1.7},
+		{"sd2-mini-720p-per-video-2.7", "720p", "lec-hn-qn-2-0-mini-c9-933-720p", nil, 2.7},
+		{"seedance-2-0-mini-per-second", "480p", "lec-ll-qn-2-0-mini", nil, 0.4},
+		{"seedance-2-0-mini-per-second", "720p", "lec-ll-qn-2-0-mini", nil, 0.6},
 		{"wan-3-0-per-request", "480p", "lec-hn-wan-3-0-lm", map[string]any{"duration": 5}, 3},
 		{"wan-3-0-per-request", "480p", "lec-mw-wan-3-0-deal", map[string]any{"duration": 30}, 3},
 		{"wan-3-0-per-second", "480p", "lec-ml-wan-3", map[string]any{"duration": 5}, 1.1},
@@ -437,7 +426,7 @@ func TestLecAPIVideoPoolsBillAndRouteByRequestedResolution(t *testing.T) {
 				require.True(t, ok)
 				require.NotEmpty(t, alternatives)
 				for _, alternative := range alternatives {
-					assert.NotEqual(t, "lec-ty-seedance-2-5-1050-flxd", alternative.(map[string]any)["model"])
+					assert.NotEqual(t, "lec-ty-qn-2-5-1050-flxd", alternative.(map[string]any)["model"])
 				}
 			}
 			if tc.entry == "sd2-720p-per-video-2.9" {
@@ -471,7 +460,6 @@ func TestLecAPIVideoPoolsBillAndRouteByRequestedResolution(t *testing.T) {
 	}{
 		{duration: 5, wantRS: true},
 		{duration: 4},
-		{duration: 5, videos: []string{"https://media.example/ref.mp4"}},
 	} {
 		body := map[string]any{"prompt": "boat", "duration": tc.duration}
 		if len(tc.videos) > 0 {
@@ -481,11 +469,11 @@ func TestLecAPIVideoPoolsBillAndRouteByRequestedResolution(t *testing.T) {
 			Dispatch struct{ Costs map[string]float64 } `json:"lecapiDispatch"`
 		}
 		require.NoError(t, plugin.Engine.CallInto(t.Context(), &submit, "buildSubmitRequest", lecAPIContext(fastPool, body)))
-		assert.Equal(t, 1.0, submit.Dispatch.Costs["lec-jw-seedance-2-0-fast"])
+		assert.Equal(t, 1.0, submit.Dispatch.Costs["lec-jw-qn-2-0-fast"])
 		if tc.wantRS {
-			assert.Equal(t, 1.0, submit.Dispatch.Costs["lec-rs-seedance-2-0-fast"])
+			assert.Equal(t, 1.0, submit.Dispatch.Costs["lec-rs-qn-2-0-fast"])
 		} else {
-			assert.NotContains(t, submit.Dispatch.Costs, "lec-rs-seedance-2-0-fast")
+			assert.NotContains(t, submit.Dispatch.Costs, "lec-rs-qn-2-0-fast")
 		}
 	}
 	_, err := plugin.Engine.Call(t.Context(), "buildSubmitRequest", lecAPIContext("wan-3-0-per-request", map[string]any{
@@ -539,7 +527,7 @@ func TestLecAPIRetiredSeedancePoolsKeepQueriesAndActiveTiersAllowAliases(t *test
 	source, err := builtinplugins.Source("lecapi")
 	require.NoError(t, err)
 	source = strings.ReplaceAll(source, "\r\n", "\n")
-	prefix := `"lec-mf-seedance-2-5-30ref": {` + "\n    kind:"
+	prefix := `"lec-mm-qn-2-5": {` + "\n    kind:"
 	require.Contains(t, source, prefix)
 	source = strings.Replace(source, prefix, strings.Replace(prefix, "kind:", "retired: true,\n    kind:", 1), 1)
 	updated, err := jsplugin.NewRegistry().RegisterFactory(source, jsplugin.Options{Key: "lecapi"})
@@ -549,7 +537,7 @@ func TestLecAPIRetiredSeedancePoolsKeepQueriesAndActiveTiersAllowAliases(t *test
 	ctx["upstreamModel"] = "sd25-720p-per-video-5.5"
 	ctx["requestBody"].(map[string]any)["duration"] = 5
 	request := lecAPIHook(t, updated, "buildSubmitRequest", ctx)["body"].(map[string]any)
-	assert.Equal(t, "lec-vp-seedance-2-5-n", request["model"])
+	assert.Equal(t, "lec-shuikule-qn-2-5-bd", request["model"])
 }
 
 func TestLecAPISeedance25RoutesByResolutionAndMaterials(t *testing.T) {
@@ -571,15 +559,15 @@ func TestLecAPISeedance25RoutesByResolutionAndMaterials(t *testing.T) {
 		model, resolution string
 		routes            []string
 	}{
-		{low, "480p", []string{"lec-am-seedance-2-5-nn", "lec-am-seedance-2-5-nn-vip", "lec-vp-seedance-2-5-n"}},
-		{"sd25-480p-per-video-5.5", "480p", []string{"lec-ty-seedance-2-5-1050-flxd"}},
-		{name, "720p", []string{"lec-vp-seedance-2-5-n", "lec-zv-seedance-2-5", "lec-mm-seedance-2-5", "lec-mf-seedance-2-5-30ref", "lec-vp-seedance-2-5-301010-49", "lec-mj-seedance-2-5-bd-720p", "lec-vp-seedance-2-5-bd", "lec-am-seedance-2-5-nn", "lec-am-seedance-2-5-nn-vip", "lec-mf-seedance-2-5-mt", "lec-vg-sd-2-5-max", "lec-shuikule-seedance-2-5-bd"}},
-		{"seedance-2-5-per-second", "480p", []string{"lec-ll-seedance-2-5", "lec-vg-seedance-2-5-pa", "lec-mf-seedance-2-5-gz", "lec-shuikule-seedance-2-5-m"}},
-		{"seedance-2-5-per-second", "720p", []string{"lec-haya-seedance-2-5-m", "lec-mg-seedance-2-5-6", "lec-vg-seedance-2-5-pa", "lec-shuikule-seedance-2-5-m"}},
-		{"seedance-2-5-per-second", "1080p", []string{"lec-mf-seedance-2-5-gz", "lec-shuikule-seedance-2-5-m"}},
-		{"seedance-2-5-flash-per-second", "480p", []string{"lec-ll-seedance-2-5-flash", "lec-mf-seedance-2-5-flash-gz", "lec-qora-seedance-2-5-flash"}},
-		{"seedance-2-5-flash-per-second", "720p", []string{"lec-ll-seedance-2-5-flash", "lec-mf-seedance-2-5-flash-gz"}},
-		{"seedance-2-0-mini-per-second", "720p", []string{"lec-ll-seedance-2-0-mini"}},
+		{low, "480p", []string{"lec-mj-qn-2-5-vd-480p"}},
+		{"sd25-480p-per-video-5.5", "480p", []string{"lec-ty-qn-2-5-1050-flxd"}},
+		{name, "720p", []string{"lec-hc-qn-2-5-s", "lec-mm-qn-2-5", "lec-shuikule-qn-2-5-bd", "lec-vg-qn-2-5-vg-720p"}},
+		{"seedance-2-5-per-second", "480p", []string{"lec-ll-qn-2-5", "lec-vg-qn-2-5-pa", "lec-mf-qn-2-5-gz", "lec-shuikule-qn-2-5-m", "lec-mjs-qn-2-5"}},
+		{"seedance-2-5-per-second", "720p", []string{"lec-haya-qn-2-5-m", "lec-mg-qn-2-5-6", "lec-vg-qn-2-5-pa", "lec-shuikule-qn-2-5-m", "lec-mjs-qn-2-5"}},
+		{"seedance-2-5-per-second", "1080p", []string{"lec-mf-qn-2-5-gz", "lec-shuikule-qn-2-5-m", "lec-mjs-qn-2-5"}},
+		{"seedance-2-5-flash-per-second", "480p", []string{"lec-ll-qn-2-5-flash", "lec-mf-qn-2-5-flash-gz", "lec-mjs-qn-2-5-flash"}},
+		{"seedance-2-5-flash-per-second", "720p", []string{"lec-ll-qn-2-5-flash", "lec-mf-qn-2-5-flash-gz", "lec-mjs-qn-2-5-flash"}},
+		{"seedance-2-0-mini-per-second", "720p", []string{"lec-ll-qn-2-0-mini", "lec-mjs-qn-2-0-mini"}},
 	} {
 		t.Run(tc.model+"/"+tc.resolution, func(t *testing.T) {
 			var listed []string
@@ -608,8 +596,8 @@ func TestLecAPISeedance25RoutesByResolutionAndMaterials(t *testing.T) {
 		req := lecAPIHook(t, plugin, "buildSubmitRequest", lecAPIContext(low, body))
 		for _, item := range append([]any{req["body"]}, req["lecapiRouteAlternatives"].([]any)...) {
 			wire := item.(map[string]any)
-			assert.Equal(t, "480p", wire["resolution"])
-			assert.Contains(t, []string{"lec-vp-seedance-2-5-n", "lec-am-seedance-2-5-nn", "lec-am-seedance-2-5-nn-vip"}, wire["model"])
+			assert.NotContains(t, wire, "resolution")
+			assert.Equal(t, "lec-mj-qn-2-5-vd-480p", wire["model"])
 		}
 	}
 	const referenceVideo = "https://media.example/reference.mp4"
@@ -621,9 +609,9 @@ func TestLecAPISeedance25RoutesByResolutionAndMaterials(t *testing.T) {
 	value, err := plugin.Engine.Call(probe, "buildSubmitRequest", videoCtx)
 	require.NoError(t, err)
 	videoBody := value.(map[string]any)["body"].(map[string]any)
-	assert.Equal(t, "lec-vp-seedance-2-5-n", videoBody["model"])
+	assert.Equal(t, "lec-mm-qn-2-5", videoBody["model"])
 	assert.Equal(t, []any{referenceVideo}, videoBody["videos"])
-	assert.Equal(t, "720p", videoBody["resolution"])
+	assert.NotContains(t, videoBody, "resolution")
 	facts, err := plugin.Engine.Call(probe, "extractUsage", videoCtx)
 	require.NoError(t, err)
 	assert.EqualValues(t, 1, facts.(map[string]any)["requests"])
@@ -642,12 +630,13 @@ func TestLecAPISeedance25RoutesByResolutionAndMaterials(t *testing.T) {
 		{"protocols", []string{"openai_video", "render"}},
 	} {
 		result, err := plugin.Engine.CallPath(t.Context(), renderer.export, renderer.path, map[string]any{"model": name}, map[string]any{
-			"data": map[string]any{"model": "lec-mf-seedance-2-5-30ref", "result": map[string]any{"model_name": "lec-mf-seedance-2-5-30ref"}},
+			"data": map[string]any{"model": "lec-mm-qn-2-5", "result": map[string]any{"model_name": "lec-mf-seedance-2-5-30ref"}},
 		})
 		require.NoError(t, err)
 		encoded, err := common.Marshal(result)
 		require.NoError(t, err)
 		assert.NotContains(t, string(encoded), "mf-seedance")
+		assert.NotContains(t, string(encoded), "lec-mm-qn-2-5")
 		assert.Contains(t, string(encoded), `"model":"sd25-720p-per-video-5.5"`)
 	}
 	for _, input := range []map[string]any{
@@ -910,26 +899,6 @@ func TestLecAPIBuildsAndMetersTheFinalMappedBody(t *testing.T) {
 	}
 }
 
-func TestLecAPIOfficialSeedanceReservesSmartDurationAndPreservesMode(t *testing.T) {
-	plugin := loadLecAPIPlugin(t)
-	images := []any{"https://media.example/first.png", "https://media.example/last.png"}
-	ctx := lecAPIContext("gt-seedance-2-0-full", map[string]any{"prompt": "boat", "images": images, "metadata": map[string]any{
-		"duration": -1, "mode": "frames2video", "aspect_ratio": "adaptive",
-	}})
-	body := lecAPIHook(t, plugin, "buildSubmitRequest", ctx)["body"].(map[string]any)
-	assert.Equal(t, float64(-1), body["duration"])
-	assert.Equal(t, "frames2video", body["mode"])
-	assert.Equal(t, "adaptive", body["aspect_ratio"])
-	assert.Equal(t, images, body["images"])
-	facts := lecAPIHook(t, plugin, "extractUsage", ctx)
-	assert.Equal(t, float64(15), facts["seconds"], "smart duration reserves the longest supported output")
-	completion := lecAPIHook(t, plugin, "extractUsageOnComplete", ctx, map[string]any{"status": "SUCCESS"}, map[string]any{"seconds": 7})
-	assert.Equal(t, float64(7), completion["seconds"])
-	ctx["requestBody"] = map[string]any{"prompt": "boat", "images": images}
-	body = lecAPIHook(t, plugin, "buildSubmitRequest", ctx)["body"].(map[string]any)
-	assert.NotContains(t, body, "mode", "omitted mode lets upstream infer production mode from references")
-}
-
 func TestLecAPIConvertsImageSizesWithoutChangingGenerationSettings(t *testing.T) {
 	plugin := loadLecAPIPlugin(t)
 	for _, protocol := range plugin.Meta.Protocols {
@@ -1105,8 +1074,6 @@ func TestLecAPIVideoReferenceLimitsMatchTheCatalog(t *testing.T) {
 	}{
 		{"sd2-mini-480p-per-video-1.7", 9, 0, 3, "https://media.example/source.png"},
 		{"sd25-720p-per-video-5.5", 30, 10, 10, "https://media.example/source.png"},
-		{"shuikule-seedance-2-5-m", 30, 10, 10, "https://media.example/source.png"},
-		{"haya-seedance-2-5-m", 30, 0, 10, "https://media.example/source.png"},
 	} {
 		t.Run(tc.model, func(t *testing.T) {
 			request := map[string]any{"prompt": "boat", "images": slices.Repeat([]any{tc.image}, tc.images)}
@@ -1142,7 +1109,6 @@ func TestLecAPICurrentModelParametersAndDescriptions(t *testing.T) {
 		{"ap-muse-video-720-10s", 10, "720p"},
 
 		{"mw-vidu-q4-nopeak", 5, "720p"},
-		{"shuikule-seedance-2-5-m", 10, "720p"},
 	} {
 		ctx := lecAPIContext(tc.model, map[string]any{"prompt": "boat", "images": images})
 		body := lecAPIHook(t, plugin, "buildSubmitRequest", ctx)["body"].(map[string]any)
@@ -1347,6 +1313,11 @@ func TestLecAPICompletionDurationsStayWithinTheModelContract(t *testing.T) {
 		facts := lecAPIHook(t, plugin, "extractUsageOnComplete", lecAPIContext(tc.model, nil), map[string]any{"status": "SUCCESS"}, map[string]any{"seconds": tc.seconds})
 		assert.Empty(t, facts, "invalid or output-dependent source usage must retain the reserved facts: %s", tc.model)
 	}
+	ctx := lecAPIContext("seedance-2-0-fast-per-second", nil)
+	ctx["state"] = map[string]any{"lecapiSubmitRoute": "lec-mf-seedance-2-0-fast-gz"}
+	result := map[string]any{"status": "SUCCESS"}
+	assert.Empty(t, lecAPIHook(t, plugin, "extractUsageOnComplete", ctx, result, map[string]any{"seconds": 4}))
+	assert.Equal(t, float64(5), lecAPIHook(t, plugin, "extractUsageOnComplete", ctx, result, map[string]any{"seconds": 5})["seconds"])
 }
 
 func TestLecAPIPollingRejectsUnknownAndMissingArtifacts(t *testing.T) {
@@ -1907,16 +1878,16 @@ func TestLecAPIPoolOnlyRetriesDefinitiveRouteRejections(t *testing.T) {
 		prefer        string
 		gatewayTaskID string
 	}{
-		{name: "explicit throttling", status: 429, response: `{"error":{"code":"rate_limit_exceeded"}}`, attempts: []string{"lec-mm-seedance-2-5-full", "lec-ap-seedance-2-5-wj"}},
-		{name: "gateway error with upstream task id", status: 502, response: `{"task_id":"recoverable","error":{"message":"bad gateway"}}`, attempts: []string{"lec-mm-seedance-2-5-full"}, gatewayTaskID: "recoverable"},
-		{name: "gateway timeout without task id", status: 504, response: `{"id":"proxy-trace-id","error":{"message":"timeout"}}`, attempts: []string{"lec-mm-seedance-2-5-full"}, gatewayTaskID: "task_public"},
-		{name: "ambiguous server failure", status: 503, response: `{"error":{"message":"upstream timed out"}}`, attempts: []string{"lec-mm-seedance-2-5-full"}},
-		{name: "task id present", status: 429, response: `{"task_id":"accepted","error":{"code":"rate_limit_exceeded"}}`, attempts: []string{"lec-mm-seedance-2-5-full"}},
-		{name: "business rejection", status: 400, response: `{"error":{"code":"content_policy_violation"}}`, attempts: []string{"lec-mm-seedance-2-5-full"}},
-		{name: "fallback budget exhausted", entry: "sd25-480p-per-video-4", status: 429, response: `{"error":{"code":"rate_limit_exceeded"}}`, attempts: []string{"lec-vp-seedance-2-5-n", "lec-am-seedance-2-5-nn-vip", "lec-am-seedance-2-5-nn"}, prefer: "lec-hc-seedance-2-5-720p"},
+		{name: "explicit throttling", status: 429, response: `{"error":{"code":"rate_limit_exceeded"}}`, attempts: []string{"lec-mm-qn-2-5", "lec-shuikule-qn-2-5-bd"}},
+		{name: "gateway error with upstream task id", status: 502, response: `{"task_id":"recoverable","error":{"message":"bad gateway"}}`, attempts: []string{"lec-mm-qn-2-5"}, gatewayTaskID: "recoverable"},
+		{name: "gateway timeout without task id", status: 504, response: `{"id":"proxy-trace-id","error":{"message":"timeout"}}`, attempts: []string{"lec-mm-qn-2-5"}, gatewayTaskID: "task_public"},
+		{name: "ambiguous server failure", status: 503, response: `{"error":{"message":"upstream timed out"}}`, attempts: []string{"lec-mm-qn-2-5"}},
+		{name: "task id present", status: 429, response: `{"task_id":"accepted","error":{"code":"rate_limit_exceeded"}}`, attempts: []string{"lec-mm-qn-2-5"}},
+		{name: "business rejection", status: 400, response: `{"error":{"code":"content_policy_violation"}}`, attempts: []string{"lec-mm-qn-2-5"}},
+		{name: "fallback budget exhausted", entry: "sd25-720p-per-video-5.5", status: 429, response: `{"error":{"code":"rate_limit_exceeded"}}`, attempts: []string{"lec-mm-qn-2-5", "lec-shuikule-qn-2-5-bd", "lec-hc-qn-2-5-s"}, prefer: "lec-ty-qn-2-5-1050-flxd"},
 		{name: "Magi ignores retired MG despite previous success", entry: "mg-magi-2", status: 429, response: `{"error":{"code":"rate_limit_exceeded"}}`, attempts: []string{"lec-ap-magi-2-12s", "lec-jw-magi-2"}, prefer: "lec-mg-magi-2"},
-		{name: "higher success rate first", status: 202, response: `{"id":"accepted","status":"queued"}`, attempts: []string{"lec-jw-seedance-2-5-full"}, prefer: "lec-jw-seedance-2-5-full"},
-		{name: "unmatched route cannot override resolution", entry: "sd25-480p-per-video-4", status: 202, response: `{"id":"accepted","status":"queued"}`, attempts: []string{"lec-vp-seedance-2-5-n"}, prefer: "lec-hc-seedance-2-5-720p"},
+		{name: "higher success rate first", status: 202, response: `{"id":"accepted","status":"queued"}`, attempts: []string{"lec-hc-qn-2-5-s"}, prefer: "lec-hc-qn-2-5-s"},
+		{name: "unmatched route cannot override resolution", entry: "sd25-480p-per-video-4", status: 202, response: `{"id":"accepted","status":"queued"}`, attempts: []string{"lec-mj-qn-2-5-vd-480p"}, prefer: "lec-ty-qn-2-5-1050-flxd"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			// Only the ranking cases load counters; other cases keep the same order.
@@ -1945,10 +1916,10 @@ func TestLecAPIPoolOnlyRetriesDefinitiveRouteRejections(t *testing.T) {
 
 			entry := tc.entry
 			if entry == "" {
-				entry = "sd25-720p-per-video-4"
+				entry = "sd25-720p-per-video-5.5"
 			} else if entry == "mg-magi-2" {
 				params["resolution"] = "1080p"
-			} else {
+			} else if entry == "sd25-480p-per-video-4" {
 				params["resolution"] = "480p"
 			}
 			ctx.Set("task_request", params)
@@ -2019,17 +1990,17 @@ func TestLecAPIPoolRetriesTerminalPollFailureOnRemainingRoute(t *testing.T) {
 	t.Cleanup(func() { client.Transport = previousTransport })
 
 	const channelID = 79
-	for _, route := range []string{"lec-mm-seedance-2-5", "lec-mj-seedance-2-5-bd-720p", "lec-mm-seedance-2-5-full"} {
+	for _, route := range []string{"lec-mm-qn-2-5", "lec-shuikule-qn-2-5-bd", "lec-hc-qn-2-5-s"} {
 		require.NoError(t, model.DB.Where("model_name = ? AND `group` = ?", model.LecAPIRouteMetricPrefix+route, "79").Delete(&model.PerfMetric{}).Error)
 	}
-	require.NoError(t, model.RecordLecAPIRouteOutcome(channelID, "lec-mj-seedance-2-5-bd-720p", false))
-	require.NoError(t, model.RecordLecAPIRouteOutcome(channelID, "lec-mm-seedance-2-5-full", true))
+	require.NoError(t, model.RecordLecAPIRouteOutcome(channelID, "lec-shuikule-qn-2-5-bd", false))
+	require.NoError(t, model.RecordLecAPIRouteOutcome(channelID, "lec-hc-qn-2-5-s", true))
 	largeImage := "data:image/png;base64," + strings.Repeat("AAAA", 400_000)
 	retainedBodies, err := common.Marshal(map[string]any{
 		"shared": map[string]any{"prompt": "boat", "duration": 5, "images": []string{largeImage}},
 		"routes": map[string]any{
-			"lec-mj-seedance-2-5-bd-720p": map[string]any{"model": "lec-mj-seedance-2-5-bd-720p", "resolution": "720p"},
-			"lec-mm-seedance-2-5-full":    map[string]any{"model": "lec-mm-seedance-2-5-full", "resolution": "720p"},
+			"lec-shuikule-qn-2-5-bd": map[string]any{"model": "lec-shuikule-qn-2-5-bd"},
+			"lec-hc-qn-2-5-s":        map[string]any{"model": "lec-hc-qn-2-5-s"},
 		},
 	})
 	require.NoError(t, err)
@@ -2043,29 +2014,28 @@ func TestLecAPIPoolRetriesTerminalPollFailureOnRemainingRoute(t *testing.T) {
 		require.True(t, ok)
 		require.Len(t, image, 1)
 		assert.True(t, image[0] == largeImage, "retained reference must be replayed byte for byte")
-		assert.Equal(t, "720p", body["resolution"])
 		assert.Equal(t, http.MethodPost, request.Method)
 		assert.Equal(t, "https://lec.example/v1/videos", request.URL.String())
 		assert.Equal(t, "Bearer stub", request.Header.Get("Authorization"))
-		if route == "lec-mm-seedance-2-5-full" {
+		if route == "lec-hc-qn-2-5-s" {
 			return &http.Response{StatusCode: http.StatusTooManyRequests, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(`{"error":{"code":"rate_limit_exceeded"}}`)), Request: request}, nil
 		}
 		return &http.Response{StatusCode: http.StatusAccepted, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(`{"id":"replacement-task","status":"queued"}`)), Request: request}, nil
 	})
 
-	info := &relaycommon.RelayInfo{OriginModelName: "seedance-2-5-01", ChannelMeta: &relaycommon.ChannelMeta{
+	info := &relaycommon.RelayInfo{OriginModelName: "sd25-720p-per-video-5.5", ChannelMeta: &relaycommon.ChannelMeta{
 		ChannelId: channelID, ApiKey: "stub", ChannelBaseUrl: "https://lec.example",
 	}}
 	adaptor := taskplugin.New(plugin)
 	adaptor.Init(info)
 	task := &model.Task{
 		TaskID: "task_public", Platform: "lecapi", Status: model.TaskStatusInProgress, ChannelId: channelID, SubmitTime: time.Now().Unix(),
-		Properties: model.Properties{OriginModelName: "seedance-2-5-01", UpstreamModelName: "seedance-2-5-01"},
+		Properties: model.Properties{OriginModelName: "sd25-720p-per-video-5.5", UpstreamModelName: "sd25-720p-per-video-5.5"},
 		PrivateData: model.TaskPrivateData{
 			UpstreamTaskID:     "failed-task",
 			LecAPIRetryPayload: retainedBodies,
 			Execution:          &model.TaskExecutionSnapshot{TaskPlugin: &model.TaskPluginSnapshot{Key: "lecapi"}},
-			PluginState:        []byte(`{"kind":"video","queryable":true,"lecapiSubmitRoute":"lec-mm-seedance-2-5","lecapiRetryURL":"https://lec.example/v1/videos","lecapiRetryCandidates":[{"route":"lec-vg-seedance-2-5-op","body":{"model":"lec-vg-seedance-2-5-op"}},{"route":"lec-mj-seedance-2-5-bd-720p","body":{"model":"lec-mj-seedance-2-5-bd-720p"}},{"route":"lec-mm-seedance-2-5-full","body":{"model":"lec-mm-seedance-2-5-full"}}]}`),
+			PluginState:        []byte(`{"kind":"video","queryable":true,"lecapiSubmitRoute":"lec-mm-qn-2-5","lecapiRetryURL":"https://lec.example/v1/videos","lecapiRetryCandidates":[{"route":"lec-vg-seedance-2-5-op","body":{"model":"lec-vg-seedance-2-5-op"}},{"route":"lec-shuikule-qn-2-5-bd","body":{"model":"lec-shuikule-qn-2-5-bd"}},{"route":"lec-hc-qn-2-5-s","body":{"model":"lec-hc-qn-2-5-s"}}]}`),
 		},
 	}
 	require.NoError(t, model.DB.Create(task).Error)
@@ -2082,20 +2052,20 @@ func TestLecAPIPoolRetriesTerminalPollFailureOnRemainingRoute(t *testing.T) {
 	retried, err := adaptor.RetryTaskAfterFailure(context.Background(), task, result)
 	require.NoError(t, err)
 	require.True(t, retried)
-	assert.Equal(t, []string{"lec-mm-seedance-2-5-full", "lec-mj-seedance-2-5-bd-720p"}, requestedRoutes)
+	assert.Equal(t, []string{"lec-hc-qn-2-5-s", "lec-shuikule-qn-2-5-bd"}, requestedRoutes)
 	assert.Equal(t, "replacement-task", task.GetUpstreamTaskID())
 	assert.EqualValues(t, model.TaskStatusSubmitted, task.Status)
 
 	var state map[string]any
 	require.NoError(t, common.Unmarshal(task.PrivateData.PluginState, &state))
-	assert.Equal(t, "lec-mj-seedance-2-5-bd-720p", state["lecapiSubmitRoute"])
+	assert.Equal(t, "lec-shuikule-qn-2-5-bd", state["lecapiSubmitRoute"])
 	assert.Empty(t, state["lecapiRetryCandidates"])
 	var metric model.PerfMetric
-	require.NoError(t, model.DB.Where("model_name = ? AND `group` = ?", model.LecAPIRouteMetricPrefix+"lec-mm-seedance-2-5", "79").First(&metric).Error)
+	require.NoError(t, model.DB.Where("model_name = ? AND `group` = ?", model.LecAPIRouteMetricPrefix+"lec-mm-qn-2-5", "79").First(&metric).Error)
 	assert.Equal(t, int64(1), metric.RequestCount)
 	assert.Zero(t, metric.SuccessCount)
 	var rejected model.PerfMetric
-	require.NoError(t, model.DB.Where("model_name = ? AND `group` = ?", model.LecAPIRouteMetricPrefix+"lec-mm-seedance-2-5-full", "79").First(&rejected).Error)
+	require.NoError(t, model.DB.Where("model_name = ? AND `group` = ?", model.LecAPIRouteMetricPrefix+"lec-hc-qn-2-5-s", "79").First(&rejected).Error)
 	assert.Equal(t, int64(2), rejected.RequestCount)
 	assert.Equal(t, int64(1), rejected.SuccessCount)
 
@@ -2108,7 +2078,7 @@ func TestLecAPIPoolRetriesTerminalPollFailureOnRemainingRoute(t *testing.T) {
 			PrivateData: model.TaskPrivateData{
 				UpstreamTaskID: "failed-task",
 				Execution:      task.PrivateData.Execution,
-				PluginState:    []byte(`{"kind":"video","queryable":true,"lecapiSubmitRoute":"lec-mm-seedance-2-5","lecapiRetryURL":"https://lec.example/v1/videos","lecapiRetryCandidates":[{"route":"lec-mj-seedance-2-5-bd-720p","body":{"model":"lec-mj-seedance-2-5-bd-720p","prompt":"boat","resolution":"720p","duration":5}},{"route":"lec-mm-seedance-2-5-full","body":{"model":"lec-mm-seedance-2-5-full","prompt":"boat","resolution":"720p","duration":5}}]}`),
+				PluginState:    []byte(`{"kind":"video","queryable":true,"lecapiSubmitRoute":"lec-mm-qn-2-5","lecapiRetryURL":"https://lec.example/v1/videos","lecapiRetryCandidates":[{"route":"lec-shuikule-qn-2-5-bd","body":{"model":"lec-shuikule-qn-2-5-bd","prompt":"boat","duration":5}},{"route":"lec-hc-qn-2-5-s","body":{"model":"lec-hc-qn-2-5-s","prompt":"boat","duration":5}}]}`),
 			},
 		}
 		require.NoError(t, model.DB.Create(ambiguousTask).Error)
@@ -2175,7 +2145,7 @@ func TestLecAPIPoolRetriesTerminalPollFailureOnRemainingRoute(t *testing.T) {
 			require.NoError(t, err)
 			require.True(t, updated)
 		}
-		assert.Equal(t, []string{"lec-mm-seedance-2-5-full", "lec-mj-seedance-2-5-bd-720p"}, routes)
+		assert.Equal(t, []string{"lec-hc-qn-2-5-s", "lec-shuikule-qn-2-5-bd"}, routes)
 		assert.Equal(t, "task_ambiguous", ambiguousTask.TaskID)
 		assert.Equal(t, "replacement-after-restart", ambiguousTask.GetUpstreamTaskID())
 		assert.False(t, ambiguousTask.PrivateData.LecAPIPoll.RetryInFlight)
@@ -2273,9 +2243,9 @@ func TestLecAPIHostReservesAndSettlesDefaultPricesWithoutSavedConfiguration(t *t
 		name, entry, resolution, route string
 		price, finalPrice              float64
 	}{
-		{"720p request", "sd25-720p-per-video-5.5", "720p", "lec-vp-seedance-2-5-n", 5.5, 5.5},
-		{"480p request", "sd25-480p-per-video-4", "480p", "lec-vp-seedance-2-5-n", 4, 4},
-		{"1080p with reference video", "seedance-2-5-per-second", "1080p", "lec-shuikule-seedance-2-5-m", 3.9, 3.25},
+		{"720p request", "sd25-720p-per-video-5.5", "720p", "lec-mm-qn-2-5", 5.5, 5.5},
+		{"480p request", "sd25-480p-per-video-4", "480p", "lec-mj-qn-2-5-vd-480p", 4, 4},
+		{"1080p with reference video", "seedance-2-5-per-second", "1080p", "lec-shuikule-qn-2-5-m", 3.9, 3.25},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			reservation := &xogpuReservation{}
@@ -2302,7 +2272,11 @@ func TestLecAPIHostReservesAndSettlesDefaultPricesWithoutSavedConfiguration(t *t
 				var body map[string]any
 				require.NoError(t, common.DecodeJson(request.Body, &body))
 				attempted = append(attempted, body["model"].(string))
-				assert.Equal(t, tc.resolution, body["resolution"])
+				if strings.HasSuffix(tc.entry, "-per-second") {
+					assert.Equal(t, tc.resolution, body["resolution"])
+				} else {
+					assert.NotContains(t, body, "resolution")
+				}
 				return &http.Response{
 					StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"application/json"}},
 					Body:    io.NopCloser(strings.NewReader(`{"id":"vendor-video","status":"completed","url":"https://media.example/video.mp4","seconds":5}`)),
@@ -2338,15 +2312,15 @@ func TestLecAPIHostReservesAndSettlesDefaultPricesWithoutSavedConfiguration(t *t
 			routes                              []string
 			accept                              bool
 		}{
-			{"480p at cost", sd25, "480p", `u("seconds") * 0.24`, 4, []string{"lec-vg-seedance-2-5-pa"}, false},
-			{"720p using only eligible fallbacks", sd25, "720p", `u("seconds") * 0.34`, 4, []string{"lec-vg-seedance-2-5-pa"}, false},
-			{"1080p stores the affordable retry", sd25, "1080p", `u("seconds") * 0.60`, 5, []string{"lec-mf-seedance-2-5-gz", "lec-shuikule-seedance-2-5-m"}, true},
-			{"1080p uses lower-cost routes", sd25, "1080p", `u("seconds") * 0.60`, 5, []string{"lec-mf-seedance-2-5-gz", "lec-shuikule-seedance-2-5-m"}, false},
+			{"480p retains only the eligible routes", sd25, "480p", `u("seconds") * 0.24`, 4, []string{"lec-mjs-qn-2-5", "lec-vg-qn-2-5-pa"}, false},
+			{"720p using only eligible fallbacks", sd25, "720p", `u("seconds") * 0.34`, 4, []string{"lec-mjs-qn-2-5", "lec-vg-qn-2-5-pa"}, false},
+			{"1080p stores the affordable retry", sd25, "1080p", `u("seconds") * 0.60`, 5, []string{"lec-mf-qn-2-5-gz", "lec-shuikule-qn-2-5-m", "lec-mjs-qn-2-5"}, true},
+			{"1080p uses lower-cost routes", sd25, "1080p", `u("seconds") * 0.60`, 5, []string{"lec-mf-qn-2-5-gz", "lec-shuikule-qn-2-5-m", "lec-mjs-qn-2-5"}, false},
 			{"delisted 4K is rejected even with a high price", sd25, "4k", `u("seconds") * 10`, 5, nil, false},
 			{"later settlement may not run at a loss", sd25, "480p", `u("seconds") == 5 ? u("seconds") * 0.31 : u("seconds") * 0.10`, 5, nil, false},
-			{"2.0 filters by the configured price", "seedance-2-0-per-second", "720p", `u("seconds") * 0.32`, 5, []string{"lec-ll-seedance-2-0"}, false},
-			{"2.0 Fast keeps both routes at cost or below", "seedance-2-0-fast-per-second", "480p", `u("seconds") * 0.19`, 5, []string{"lec-mf-seedance-2-0-fast-gz", "lec-ll-seedance-2-0-fast"}, false},
-			{"2.0 Mini has no affordable alternative", "seedance-2-0-mini-per-second", "720p", `u("seconds") * 0.11`, 5, nil, false},
+			{"2.0 filters by the configured price", "seedance-2-0-per-second", "720p", `u("seconds") * 0.32`, 5, []string{"lec-ll-qn-2-0", "lec-mjs-qn-2-0-full"}, false},
+			{"2.0 Fast keeps the eligible fallback", "seedance-2-0-fast-per-second", "480p", `u("seconds") * 0.19`, 5, []string{"lec-ll-qn-2-0-fast"}, false},
+			{"2.0 Mini has no affordable alternative", "seedance-2-0-mini-per-second", "720p", `u("seconds") * 0.07`, 5, nil, false},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				prices, err := common.Marshal(map[string]string{billing_setting.PluginBillingExprKey("lecapi", tc.model): tc.expression})
@@ -2437,18 +2411,17 @@ func TestLecAPISharedSeedanceRequestTiers(t *testing.T) {
 		},
 		"fast720p": {
 			90: "sd2-fast-720p-per-video-1.5", 100: "sd2-fast-720p-per-video-1.5",
-			130: "sd2-fast-720p-per-video-1.5", 400: "",
 		},
 		"mini480p": {150: "sd2-mini-480p-per-video-1.7"},
-		"mini720p": {80: "sd2-mini-720p-per-video-1", 250: "sd2-mini-720p-per-video-2.7"},
+		"mini720p": {80: "sd2-mini-720p-per-video-1", 120: "sd2-mini-720p-per-video-2.7", 250: "sd2-mini-720p-per-video-2.7"},
 	}
 	for _, offer := range offers {
 		require.NotNil(t, offer.CostFen)
-		if strings.Contains(offer.Wire, "seedance-2-0-") || strings.Contains(offer.Wire, "sd-2-0-") {
+		if strings.Contains(offer.Wire, "-qn-2-0-") || strings.Contains(offer.Wire, "sd-2-0-") {
 			variant := "standard"
 			if strings.Contains(offer.Wire, "-fast") {
 				variant = "fast"
-			} else if strings.Contains(offer.Wire, "-mini") {
+			} else if strings.Contains(offer.Wire, "-mini") || offer.Wire == "lec-md-qn-2-0-900-720p" {
 				variant = "mini"
 			}
 			expected, found := sd20ByCost[variant+offer.Resolution][*offer.CostFen]
@@ -2480,13 +2453,13 @@ func TestLecAPISharedSeedanceRequestTiers(t *testing.T) {
 		require.True(t, ok)
 		assert.Equal(t, "Seedance 2.5 · 720p · "+tier.label, defaults.DisplayName)
 		assert.Equal(t, fmt.Sprintf(`tier("720p", u("requests") * %g)`, tier.price), defaults.BillingExpr)
-		ctx := lecAPIContext(tier.id, map[string]any{"prompt": "boat", "duration": 5, "resolution": "720p"})
+		ctx := lecAPIContext(tier.id, map[string]any{"prompt": "boat", "duration": 15, "resolution": "720p"})
 		out := lecAPIHook(t, plugin, "buildSubmitRequest", ctx)
 		routes := []string{out["body"].(map[string]any)["model"].(string)}
 		for _, candidate := range out["lecapiRouteAlternatives"].([]any) {
 			routes = append(routes, candidate.(map[string]any)["model"].(string))
 		}
-		require.Greater(t, len(routes), 1)
+		require.NotEmpty(t, routes)
 		for _, route := range routes {
 			assert.True(t, slices.ContainsFunc(offers, func(offer model.TaskPriceOffer) bool {
 				return offer.Enabled && offer.Model == tier.id && offer.Wire == route
@@ -2510,13 +2483,13 @@ func TestLecAPISharedSeedanceRequestTiers(t *testing.T) {
 		assert.Equal(t, "https://lec.example/v1/videos/previous", lecAPIHook(t, plugin, "buildQueryRequest", ctx)["url"])
 	}
 	var retry []string
-	const cheap = "lec-jw-seedance-2-5-full"
-	const expensive = "lec-shuikule-seedance-2-5-bd"
+	const cheap = "lec-c1-qn-2-5-3010"
+	const expensive = "lec-shuikule-qn-2-5-bd"
 	require.NoError(t, plugin.Engine.CallInto(t.Context(), &retry, "filterLecAPIRetryRoutes", []string{cheap, expensive}, value))
 	assert.Equal(t, []string{cheap}, retry)
 	require.NoError(t, plugin.Engine.CallInto(t.Context(), &retry, "filterLecAPIRetryRoutes", []string{cheap, expensive}, premium))
 	assert.Equal(t, []string{expensive}, retry)
-	const cheaperFast = "lec-jw-seedance-2-0-fast"
+	const cheaperFast = "lec-jw-qn-2-0-fast"
 	const expensiveFast = "lec-seedance-2-0-fast-933-720p"
 	require.NoError(t, plugin.Engine.CallInto(t.Context(), &retry, "filterLecAPIRetryRoutes",
 		[]string{cheaperFast, expensiveFast}, "sd2-fast-720p-per-video-1.5"))

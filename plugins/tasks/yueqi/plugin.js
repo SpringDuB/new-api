@@ -1,10 +1,12 @@
-const PUBLIC_MODEL = "seedance-2.5-超低价";
-const VENDOR_MODEL = "kk-sd25";
+const PUBLIC_MODEL = "sd25-720p-per-video-5.5";
+const VENDOR_MODEL = "高价seedance2.5";
+const HISTORICAL_FLAT_MODELS = [PUBLIC_MODEL, VENDOR_MODEL, "seedance-2.5-超低价", "kk-sd25"];
 const REQUEST_USAGE_SCHEMA = {
   requests: {
     type: "number",
     unit: "count",
-    description: { en: "Video generation request unit price", zh: "视频生成按次单价" },
+    unitLabel: { en: "video", zh: "条" },
+    description: { en: "Video generation unit price", zh: "视频生成单价" },
   },
 };
 const CONTAINERS = ["values", "metadata", "extra", "parameters"];
@@ -18,7 +20,7 @@ export const meta = {
     en: "Seedance 2.5 text-to-video generation through Yueqi",
     zh: "通过 Yueqi 调用 Seedance 2.5 文生视频",
   },
-  version: "1.3.0",
+  version: "1.4.0",
   author: { name: "QuantumNous" },
   website: "https://yueqi.icu/docs",
   baseUrl: "https://yueqi.icu",
@@ -30,13 +32,16 @@ export const meta = {
   models: [PUBLIC_MODEL],
   modelDefaults: {
     [PUBLIC_MODEL]: {
-      displayName: PUBLIC_MODEL,
+      displayName: "Seedance 2.5 · 720p · 高级稳定版",
       vendor: "ByteDance",
       description: { en: "720p text-to-video generation only", zh: "仅支持 720p 文生视频" },
       icon: "Doubao.Color",
       tags: ["video", "text-to-video", "720p"],
       // Same platform CNY/USD 1:1 pricing convention as LecAPI.
-      billingExpr: 'tier("base", u("requests") * 3)',
+      billingExpr: 'tier("base", u("requests") * 5.5)',
+      videoSpecs: [{ resolution: "720p", preferred: true,
+        combinations: [{ minima: [0, 0, 0], maxima: [0, 0, 0], total: 0 }],
+      }],
     },
   },
   // Older in-flight tasks can still settle by the resolution returned by Yueqi.
@@ -95,6 +100,7 @@ function videoSubmission(ctx) {
           break;
         case "duration":
           value = secondsValue(value);
+          if (!Number.isInteger(value) || value < 5 || value > 30) throw new Error("seconds must be an integer between 5 and 30");
           break;
         case "resolution":
           value = typeof value === "string" ? value.trim().toLowerCase() : value;
@@ -207,7 +213,7 @@ export function parseTaskResult(ctx, response) {
 export function extractUsageOnComplete(ctx, result, response) {
   if (result.status !== "SUCCESS") return null;
   const model = ctx.upstreamModel || ctx.model;
-  if (!model || model === PUBLIC_MODEL || model === VENDOR_MODEL) return null;
+  if (!model || HISTORICAL_FLAT_MODELS.includes(model)) return null;
   // Only older tasks need actual output duration and resolution for settlement.
   const body = videoObject(response);
   const facts = {};
