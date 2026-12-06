@@ -3,7 +3,7 @@
 // @begin price-book.js
 // A versioned, data-only override for flat Seedance video offers. The admin editor
 // replaces only this JSON literal. Keep technical capability profiles in the driver.
-const offerBook = /*@offer-book*/{"version":"1.5.0","changes":[]}/*@end-offer-book*/;
+const offerBook = /*@offer-book*/{"version":"1.5.1","changes":[]}/*@end-offer-book*/;
 const offerRows = [];
 const offerOverrides = new Map(offerBook.changes.map(change => [change.wire + "\n" + change.resolution, change]));
 
@@ -28,17 +28,29 @@ function seedanceOffer(wire, resolution, series, costFen, saleFen = null, canClo
 
 export function listPricingOffers() { return offerRows; }
 // @end price-book.js
+const seedanceTemplates = ["seedance_v2.5", "seedance_v2.5_full"];
+const otherModels = {
+  "fh-magi2": { name: "Magi-2 · FH", price: 3, min: 4, max: 30, seconds: 5, resolution: "1080p", media: [9, 3, 3], videoSeconds: 30 },
+  "vm-magi2": { name: "Magi-2 · VM", price: 1.5, min: 4, max: 12, seconds: 5, resolution: "1080p", media: [10, 3, 3], videoSeconds: 90 },
+  "seedance_v2.0_fast": { name: "Seedance 2.0 Fast · 特价", price: 0.8, min: 4, max: 15, seconds: 15, resolution: "720p", media: [9, 0, 0], videoSeconds: 0 },
+};
+const specialOffers = seedanceTemplates.map(wire => seedanceOffer(wire, "720p", "sd25", null, 450, true));
+const knownWires = new Set([...seedanceTemplates, ...Object.keys(otherModels), "seedance-2-5-special"]);
+for (const { wire, resolution, template } of offerBook.changes) {
+  if (!template) continue;
+  if (!seedanceTemplates.includes(template) || resolution !== "720p" || knownWires.has(wire.toLowerCase()))
+    throw new Error("Invalid upstream offer template");
+  knownWires.add(wire.toLowerCase());
+  specialOffers.push(seedanceOffer(wire, resolution, "sd25", null));
+}
 const specialRoutes = new Map();
-for (const wire of ["seedance_v2.5", "seedance_v2.5_full"]) {
-  const offer = seedanceOffer(wire, "720p", "sd25", null, 450);
+for (const offer of specialOffers) {
   if (!offer.enabled) continue;
   if (!specialRoutes.has(offer.model)) specialRoutes.set(offer.model, []);
   specialRoutes.get(offer.model).push(offer);
 }
 const MODELS = {
-  "fh-magi2": { name: "Magi-2 · FH", price: 3, min: 4, max: 30, seconds: 5, resolution: "1080p", media: [9, 3, 3], videoSeconds: 30 },
-  "vm-magi2": { name: "Magi-2 · VM", price: 1.5, min: 4, max: 12, seconds: 5, resolution: "1080p", media: [10, 3, 3], videoSeconds: 90 },
-  "seedance_v2.0_fast": { name: "Seedance 2.0 Fast · 特价", price: 0.8, min: 4, max: 15, seconds: 15, resolution: "720p", media: [9, 0, 0], videoSeconds: 0 },
+  ...otherModels,
   ...Object.fromEntries(Array.from(specialRoutes, ([id, members]) => [id, { name: "Seedance 2.5", price: members[0].price, audioOnly: true, min: 5, max: 30, seconds: 5, resolution: "720p", media: [30, 10, 10], maxAudioVideo: 10, maxMedia: 30, videoSeconds: 30 }])),
 };
 
@@ -203,7 +215,8 @@ function vendorBody(ctx) {
   const selected = ctx.upstreamModel || ctx.model;
   const model = specialRoutes.has(ctx.model) ? ctx.model : selected;
   if (ctx.model?.startsWith("sd25-") && model !== ctx.model) throw new Error("Model mapping is outside this video price tier");
-  const members = specialRoutes.get(model)?.map(offer => offer.wire);
+  const offers = specialRoutes.get(model);
+  const members = offers?.map(offer => offer.wire);
   const shared = Boolean(members);
   if (shared && selected !== model && selected !== "seedance-2-5-special" && !members.includes(selected)) throw new Error("Model mapping is outside this video price tier");
   if (!Object.hasOwn(MODELS, model)) throw new Error("unsupported video model");
@@ -253,8 +266,12 @@ function vendorBody(ctx) {
   if (references.length) body.files = references;
   // Both routes cost the same. A task ID is random and stable across builds of
   // the same submission. The full-reference route starts at five seconds.
-  if (shared && (selected === "seedance_v2.5" || selected === "seedance_v2.5_full")) {
+  if (shared && members.includes(selected)) {
     body.model = selected;
+  } else if (shared && ctx.publicTaskId && offers.some(offer => offer.template)) {
+    const full = preferFull ? offers.filter(offer => (offer.template || offer.wire) === "seedance_v2.5_full") : [];
+    const candidates = full.length ? full : offers;
+    body.model = candidates[ctx.publicTaskId.charCodeAt(ctx.publicTaskId.length - 1) % candidates.length].wire;
   } else if (shared && members.includes("seedance_v2.5_full") && ctx.publicTaskId &&
       (preferFull || ctx.publicTaskId.charCodeAt(ctx.publicTaskId.length - 1) % 2 === 1)) {
     body.model = "seedance_v2.5_full";

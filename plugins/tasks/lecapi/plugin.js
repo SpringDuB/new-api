@@ -3383,7 +3383,7 @@ const SEEDANCE_REQUEST_SERIES = {
 // @begin price-book.js
 // A versioned, data-only override for flat Seedance video offers. The admin editor
 // replaces only this JSON literal. Keep technical capability profiles in the driver.
-const offerBook = /*@offer-book*/{"version":"1.29.2","changes":[]}/*@end-offer-book*/;
+const offerBook = /*@offer-book*/{"version":"1.29.3","changes":[]}/*@end-offer-book*/;
 const offerRows = [];
 const offerOverrides = new Map(offerBook.changes.map(change => [change.wire + "\n" + change.resolution, change]));
 
@@ -3668,6 +3668,27 @@ for (const [model, [legacy, ...siblings]] of Object.entries(VIDEO_POOLS)) {
   for (const route of routes) INTERNAL_VIDEO_MODELS.add(route);
 }
 
+// Clone the original route contract into a single resolved quote. Keep the
+// original pool membership for historical tasks and the vendor wire on new orders.
+const seedanceOfferRoutes = Object.fromEntries(Object.keys(SEEDANCE_REQUEST_SERIES).map(model => [model, [...SEEDANCE_POOLS[model]]]));
+const clonedSeedanceRoutes = new Map();
+for (const { wire, resolution, template } of offerBook.changes) {
+  if (!template) continue;
+  const model = Object.keys(seedanceOfferRoutes).find(name => SEEDANCE_POOLS[name].includes(template));
+  if (!model || MODELS[template].retired || !videoRouteResolutions(template).includes(resolution) ||
+      Object.keys(MODELS).some(name => name.toLowerCase() === wire.toLowerCase()) ||
+      Object.hasOwn(SEEDANCE_POOLS, wire) || Object.hasOwn(WAN_POOLS, wire) || Object.hasOwn(VIDEO_POOLS, wire))
+    throw new Error("Invalid upstream offer template");
+  const source = MODELS[template];
+  MODELS[wire] = { ...source, capabilityTemplate: template,
+    parameters: { ...source.parameters, resolution: { ...source.parameters.resolution, type: "enum", default: resolution, values: [resolution] } },
+    billing: { ...source.billing, resolution_prices: { [resolution]: videoOutputRate(source.billing, resolution) } },
+  };
+  if (Object.hasOwn(FIXED_VIDEO_OUTPUTS, template)) FIXED_VIDEO_OUTPUTS[wire] = FIXED_VIDEO_OUTPUTS[template];
+  seedanceOfferRoutes[model].push(wire);
+  clonedSeedanceRoutes.set(wire, MODELS[wire]);
+}
+
 for (const [model, candidates] of Object.entries({ ...SEEDANCE_POOLS, ...WAN_POOLS })) {
   const availableRoutes = candidates.filter((name) => !MODELS[name].retired);
   const wan = Object.hasOwn(WAN_POOLS, model);
@@ -3676,15 +3697,15 @@ for (const [model, candidates] of Object.entries({ ...SEEDANCE_POOLS, ...WAN_POO
   const retailSeries = SEEDANCE_REQUEST_SERIES[model];
   if (retailSeries) {
     const [series, title] = retailSeries;
-    for (const wire of candidates) INTERNAL_VIDEO_MODELS.add(wire);
-    for (const wire of availableRoutes) {
+    for (const wire of seedanceOfferRoutes[model]) INTERNAL_VIDEO_MODELS.add(wire);
+    for (const wire of seedanceOfferRoutes[model].filter(name => !MODELS[name].retired)) {
       const route = MODELS[wire];
       if (route.billing.billing_unit !== "request" || route.bill_reference_videos || route.billing.video_reference_prices || route.billing.duration_prices)
         throw new Error("Seedance video tier requires a flat per-request cost: " + wire);
       for (const resolution of videoRouteResolutions(wire)) {
         const fen = Math.round(videoOutputRate(route.billing, resolution) * 100);
         if (!Number.isSafeInteger(fen) || fen <= 0) throw new Error("Missing Seedance request cost: " + wire + " " + resolution);
-        const offer = seedanceOffer(wire, resolution, series, fen);
+        const offer = seedanceOffer(wire, resolution, series, fen, null, !clonedSeedanceRoutes.has(wire));
         if (!offer.enabled) continue;
         const { price, model: id } = offer;
         if (offer.costFen !== fen) {
@@ -3839,6 +3860,10 @@ for (const [model, { prices, routes }] of Object.entries(IMAGE_POOLS)) {
 }
 
 // Public identities stay independent from LecAPI's exact wire model names.
+for (const [wire, route] of clonedSeedanceRoutes) {
+  if (MODELS[wire] !== route) throw new Error("Upstream offer conflicts with a public model ID");
+}
+
 const MODEL_MAPPING = {};
 const PUBLIC_MODEL_NAMES = {};
 const MODEL_LOOKUP = {};
@@ -4153,8 +4178,9 @@ function videoSpecs(name, profile) {
       if (!plain) minima[1] = Math.max(minima[1], 1);
       const bounds = [[minima, maxima]];
       // Split conditional requirements into actual alternatives, rather than allowing audio on its own.
-      const videoNeedsImage = candidate.audiovisual_requires_image || route === "lec-gt-seedance-2-0-full";
-      if (!minima[0] && (route === "lec-mg-seedance-2-5-6" || videoNeedsImage)) {
+      const capabilityModel = candidate.capabilityTemplate || route;
+      const videoNeedsImage = candidate.audiovisual_requires_image || capabilityModel === "lec-gt-seedance-2-0-full";
+      if (!minima[0] && (capabilityModel === "lec-mg-seedance-2-5-6" || videoNeedsImage)) {
         bounds[0] = [[1, minima[1], minima[2]], maxima];
         bounds.push([minima, [maxima[0], videoNeedsImage ? 0 : maxima[1], 0]]);
       }
@@ -4781,6 +4807,7 @@ function materialValue(value, parameter, field) {
 // Building and reservation use this same final body. Nested quantities cannot
 // bypass validation, and channel mappings select the actual upstream rules.
 function submission(ctx, profile = modelProfile(ctx)) {
+  const capabilityModel = profile.capabilityTemplate || profile.vendorModel;
   const body = { model: ctx.upstream?.kind === "new_api" ? profile.publicModel : profile.vendorModel };
   if (profile.retired) throw new Error(profile.publicModel + " is no longer available on LecAPI");
   const media = {},
@@ -4826,7 +4853,7 @@ function submission(ctx, profile = modelProfile(ctx)) {
         continue;
       }
       let target = field === "audio" && !profile.parameters.audio ? "audios" : aliases[field] || field;
-      if (profile.vendorModel === "lec-vw-seedance-2-0-fast" && target === "last_frame") throw new Error("last_frame is not supported by this model");
+      if (capabilityModel === "lec-vw-seedance-2-0-fast" && target === "last_frame") throw new Error("last_frame is not supported by this model");
       if (target === "first_frame" || target === "last_frame") {
         const nativeField = target === "first_frame" ? "start_image" : "end_image";
         if (profile.parameters[nativeField]) target = nativeField;
@@ -4927,8 +4954,8 @@ function submission(ctx, profile = modelProfile(ctx)) {
   if (profile.audiovisual_requires_image && (audioCount || videoCount) && !referenceImageCount) throw new Error("Reference audio or video requires a reference image");
   if (profile.max_reference_total && referenceImageCount + videoCount + audioCount + (media.documents?.length || 0) > profile.max_reference_total)
     throw new Error("too many combined reference materials");
-  if (profile.vendorModel === "lec-mg-seedance-2-5-6" && audioCount && !imageCount) throw new Error("audio references require at least one image");
-  if (profile.vendorModel === "lec-gt-seedance-2-0-full") {
+  if (capabilityModel === "lec-mg-seedance-2-5-6" && audioCount && !imageCount) throw new Error("audio references require at least one image");
+  if (capabilityModel === "lec-gt-seedance-2-0-full") {
     if ((videoCount || audioCount) && !imageCount) throw new Error("video or audio references require at least one image");
     if (body.mode === "frames2video" && (imageCount !== 2 || videoCount || audioCount))
       throw new Error("frames2video requires exactly two images and no video or audio references");

@@ -1931,6 +1931,77 @@ func TestUpstreamOfferPublicationDatabaseMatrix(t *testing.T) {
 	}
 }
 
+func TestTaskOfferClonesKeepProviderRequestProfile(t *testing.T) {
+	db := modelManagementDB(t, "sqlite", "")
+	require.NoError(t, db.AutoMigrate(&model.TaskPlugin{}, &model.Channel{}, &model.Option{}))
+	for _, tc := range []struct{ key, template, public string }{
+		{"lecapi", "lec-vp-seedance-2-0-903", "sd2-720p-per-video-6.5"},
+		{"lecapi", "lec-vw-seedance-2-0-fast", "sd2-fast-720p-per-video-6.5"},
+		{"g7zy", "seedance_v2.5_full", "sd25-720p-per-video-6.5"},
+		{"mjapi", "", "sd25-720p-per-video-6.5"},
+	} {
+		t.Run(strings.TrimSuffix(tc.key+"/"+tc.template, "/"), func(t *testing.T) {
+			const wire = "test-new-upstream-model"
+			state, err := activeTaskOffers(t.Context(), tc.key)
+			require.NoError(t, err)
+			index := slices.IndexFunc(state.Offers, func(offer model.TaskPriceOffer) bool {
+				return offer.Resolution == "720p" && (tc.template == "" || offer.Wire == tc.template)
+			})
+			require.NotEqual(t, -1, index)
+			original := state.Offers[index]
+			require.True(t, original.CanClone)
+			edit := model.TaskOfferEdit{Wire: wire, Resolution: original.Resolution, Template: original.Wire, CostFen: common.GetPointer(610), Enabled: true}
+			_, err = validateTaskOffer(state, edit, false)
+			require.NoError(t, err)
+			originalEdit := original.TaskOfferEdit
+			originalEdit.SaleFen = common.GetPointer(600)
+			preview, release, _, err := prepareTaskOffers(t.Context(), tc.key, state, []model.TaskOfferEdit{edit, originalEdit})
+			require.NoError(t, err)
+			require.Len(t, preview.Offers, 2)
+			assert.Equal(t, tc.public, preview.Offers[0].Model)
+			assert.Equal(t, original.Wire, preview.Offers[0].Template)
+			assert.False(t, preview.Offers[0].CanClone)
+
+			plugin, err := jsplugin.CompilePlugin(string(release.Source), jsplugin.Options{Key: tc.key, Version: release.Version})
+			require.NoError(t, err)
+			request := map[string]any{"prompt": "coast at dawn", "seconds": 5, "resolution": "720p", "aspect_ratio": "16:9"}
+			if tc.template == "lec-vw-seedance-2-0-fast" {
+				request["seconds"] = 15
+				request["images"] = []string{"https://media.example/reference.png"}
+			}
+			driver := map[string]any{"model": preview.Offers[1].Model, "requestBody": request, "baseUrl": "https://channel.example", "apiKey": "fixture", "publicTaskId": "task_fixture"}
+			var originalSubmit, clonedSubmit struct {
+				URL  string
+				Body map[string]any
+			}
+			require.NoError(t, plugin.Engine.CallInto(t.Context(), &originalSubmit, "buildSubmitRequest", driver))
+			assert.Equal(t, original.Wire, originalSubmit.Body["model"])
+			driver["model"] = tc.public
+			require.NoError(t, plugin.Engine.CallInto(t.Context(), &clonedSubmit, "buildSubmitRequest", driver))
+			assert.Equal(t, wire, clonedSubmit.Body["model"])
+			originalSubmit.Body["model"] = wire
+			assert.Equal(t, originalSubmit, clonedSubmit)
+			if tc.template == "lec-vw-seedance-2-0-fast" {
+				assert.NotContains(t, clonedSubmit.Body, "duration")
+				assert.NotContains(t, clonedSubmit.Body, "resolution")
+			}
+
+			if tc.key != "lecapi" {
+				driver["upstreamModel"] = wire
+				require.NoError(t, plugin.Engine.CallInto(t.Context(), &clonedSubmit, "buildSubmitRequest", driver))
+				assert.Equal(t, wire, clonedSubmit.Body["model"])
+			}
+			driver["upstreamModel"] = original.Wire
+			assert.Error(t, plugin.Engine.CallInto(t.Context(), &clonedSubmit, "buildSubmitRequest", driver))
+			if tc.template == "lec-vp-seedance-2-0-903" {
+				edit.Wire = "magi-2-per-second"
+				_, _, _, err := prepareTaskOffers(t.Context(), tc.key, state, []model.TaskOfferEdit{edit})
+				require.Error(t, err)
+			}
+		})
+	}
+}
+
 func TestUpstreamOfferCatalogCapabilityProfiles(t *testing.T) {
 	for _, tc := range []struct {
 		name, key, fields string

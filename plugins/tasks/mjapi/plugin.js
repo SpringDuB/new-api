@@ -3,7 +3,7 @@
 const ratios = ["16:9", "9:16", "1:1", "4:3", "3:4", "21:9"];
 // A versioned, data-only override for flat Seedance video offers. The admin editor
 // replaces only this JSON literal. Keep technical capability profiles in the driver.
-const offerBook = /*@offer-book*/{"version":"1.4.0","changes":[]}/*@end-offer-book*/;
+const offerBook = /*@offer-book*/{"version":"1.4.1","changes":[]}/*@end-offer-book*/;
 const offerRows = [];
 const offerOverrides = new Map(offerBook.changes.map(change => [change.wire + "\n" + change.resolution, change]));
 
@@ -27,14 +27,31 @@ function seedanceOffer(wire, resolution, series, costFen, saleFen = null, canClo
 }
 
 export function listPricingOffers() { return offerRows; }
-const pooled = seedanceOffer("Seedance2.5-满血满参-无极", "720p", "sd25", null, 400);
-const videos = {
-  ...(pooled.enabled ? { [pooled.model]: { title: `Seedance 2.5 · 720p · ${pooled.price}元渠道`, wire: pooled.wire, min: 5, max: 30, media: [30, 10, 10], total: 30, resolution: "720p", perVideo: pooled.price } } : {}),
+const seedanceTemplate = "Seedance2.5-满血满参-无极";
+const otherVideos = {
   "sd25-all-resolutions-per-second": { title: "Seedance 2.5 · 全分辨率 · 按秒", wire: "Seedance 2.5-全分辨率", min: 4, max: 30, media: [30, 10, 10], secondPrices: { "480p": 0.24, "720p": 0.30, "1080p": 0.384, "4k": 0.42 } },
   "Magi-2-30s": { title: "Magi 2 · 1080p · 按次", min: 5, max: 30, media: [10, 5, 5], resolution: "1080p", perVideo: 3 },
 };
 // The gateway already prices the public gpt-image-2 by tokens. Keep the per-image offer on its own route.
 const imageModels = { "gpt-image-2-per-image-0.02": "gpt-image-2", "gpt-image-2.5": "gpt-image-2.5", "gpt-image-2.6": "gpt-image-2.6" };
+const seedanceOffers = [seedanceOffer(seedanceTemplate, "720p", "sd25", null, 400, true)];
+const knownWires = new Set([seedanceTemplate, ...Object.keys(imageModels), ...Object.values(imageModels),
+  ...Object.keys(otherVideos), ...Object.values(otherVideos).map(spec => spec.wire).filter(Boolean)].map(name => name.toLowerCase()));
+for (const { wire, resolution, template } of offerBook.changes) {
+  if (!template) continue;
+  if (template !== seedanceTemplate || resolution !== "720p" || knownWires.has(wire.toLowerCase()))
+    throw new Error("Invalid upstream offer template");
+  knownWires.add(wire.toLowerCase());
+  seedanceOffers.push(seedanceOffer(wire, resolution, "sd25", null));
+}
+const videos = {};
+for (const offer of seedanceOffers) {
+  if (!offer.enabled) continue;
+  const spec = videos[offer.model] ??= { title: `Seedance 2.5 · 720p · ${offer.price}元渠道`, wires: [],
+    min: 5, max: 30, media: [30, 10, 10], total: 30, resolution: "720p", perVideo: offer.price };
+  spec.wires.push(offer.wire);
+}
+Object.assign(videos, otherVideos);
 const images = Object.keys(imageModels);
 const imageResolutions = ["1K", "2K", "4K"];
 const imageSizesByRatio = {
@@ -169,7 +186,8 @@ const imageFields = ["model", "prompt", "n", "size", "resolution", "aspect_ratio
 function selectedModel(ctx) {
   const model = Object.hasOwn(modelDefaults, ctx.model) ? ctx.model : ctx.upstreamModel;
   if (!Object.hasOwn(modelDefaults, model)) throw new Error("Unknown MJAPI model");
-  if (ctx.upstreamModel && ctx.upstreamModel !== model && ctx.upstreamModel !== videos[model]?.wire) throw new Error("Model mapping is outside this price tier");
+  if (ctx.upstreamModel && ctx.upstreamModel !== model && ctx.upstreamModel !== videos[model]?.wire &&
+      !videos[model]?.wires?.includes(ctx.upstreamModel)) throw new Error("Model mapping is outside this price tier");
   return model;
 }
 
@@ -211,7 +229,10 @@ function videoOrder(ctx, model) {
   if (typeof duration === "string" && /^\d+$/.test(duration)) duration = Number(duration);
   if (!Number.isSafeInteger(duration) || duration < spec.min || duration > spec.max) throw new Error("Unsupported video duration");
   const refs = videoReferences(req, spec);
-  const body = { model: spec.wire || model, resolution, ratio, duration };
+  const taskID = ctx.publicTaskId;
+  const wire = spec.wires?.includes(ctx.upstreamModel) ? ctx.upstreamModel :
+    spec.wires?.[taskID ? taskID.charCodeAt(taskID.length - 1) % spec.wires.length : 0];
+  const body = { model: wire || spec.wire || model, resolution, ratio, duration };
   body.prompt = req.prompt;
   for (const { type, item } of refs) (body["reference_" + type + "s"] ||= []).push(item.url);
   return { body, action: refs.length ? "reference_to_video" : "text_to_video" };

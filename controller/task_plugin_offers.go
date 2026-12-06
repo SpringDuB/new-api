@@ -25,6 +25,17 @@ const offerEnd = "/*@end-offer-book*/"
 
 var offerWireName = regexp.MustCompile(`^[\p{L}\p{N}][\p{L}\p{N} ._()-]{0,126}$`)
 
+// Hashes of previously shipped factory drivers, excluding the editable book.
+// An uploaded driver with custom code keeps its own offer editor and runtime.
+var cloneOfferPredecessors = map[string][]string{
+	"lecapi": {"65158f4ceb1b988e154606d6e21046a9e1d22d213a007f08f629659cd24d2e98"},
+	"g7zy": {
+		"12632859ec7be315221ef6957a1381600ba59dbbfa498587fd064ad0dd21877e",
+		"7ef7654f2e564c44b83f94f8730da4bcf60b5742c32b3eb2349b41a0ec165ac0",
+	},
+	"mjapi": {"b338cddde3d6474cecbd92951d9b2fe011cf070710bd14d7991a6692fd6519d9"},
+}
+
 type taskOfferBook struct {
 	Version string                `json:"version"`
 	Changes []model.TaskOfferEdit `json:"changes"`
@@ -65,6 +76,12 @@ func activeTaskOffers(ctx context.Context, key string) (taskOfferState, error) {
 	if strings.Count(state.Source, offerStart) != 1 || strings.Count(state.Source, offerEnd) != 1 {
 		return state, errors.New("This plugin version does not support editable offers")
 	}
+	if state.ActiveHash != "" {
+		state.Source, err = upgradeFactoryTaskOfferBook(key, state.Source)
+		if err != nil {
+			return state, err
+		}
+	}
 	current, err := jsplugin.CompilePlugin(state.Source, jsplugin.Options{Key: key})
 	if err != nil {
 		return state, err
@@ -80,6 +97,43 @@ func activeTaskOffers(ctx context.Context, key string) (taskOfferState, error) {
 	state.Version = current.Meta.Version
 	state.Revision = fmt.Sprintf("%x", sha256.Sum256([]byte(state.Source)))
 	return state, nil
+}
+
+// A prior factory offer release can preview edits with the current driver. The
+// persisted override and channel membership are written only on confirmation.
+func upgradeFactoryTaskOfferBook(key, source string) (string, error) {
+	predecessors := cloneOfferPredecessors[key]
+	if len(predecessors) == 0 {
+		return source, nil
+	}
+	prefix, rest, _ := strings.Cut(source, offerStart)
+	literal, suffix, _ := strings.Cut(rest, offerEnd)
+	driver := strings.ReplaceAll(prefix+offerStart+offerEnd+suffix, "\r\n", "\n")
+	if !slices.Contains(predecessors, fmt.Sprintf("%x", sha256.Sum256([]byte(driver)))) {
+		return source, nil
+	}
+	var previous, book taskOfferBook
+	if err := common.UnmarshalJsonStr(literal, &previous); err != nil {
+		return "", err
+	}
+	factory, err := plugins.Source(key)
+	if err != nil {
+		return "", err
+	}
+	prefix, rest, _ = strings.Cut(factory, offerStart)
+	literal, suffix, ok := strings.Cut(rest, offerEnd)
+	if !ok {
+		return "", errors.New("Invalid offer book")
+	}
+	if err := common.UnmarshalJsonStr(literal, &book); err != nil {
+		return "", err
+	}
+	book.Changes = previous.Changes
+	data, err := common.Marshal(book)
+	if err != nil {
+		return "", err
+	}
+	return prefix + offerStart + string(data) + offerEnd + suffix, nil
 }
 
 func GetTaskOffers(c *gin.Context) {
