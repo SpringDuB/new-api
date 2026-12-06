@@ -175,12 +175,6 @@ export function MonitoringSettingsSection({
             onSave={form.handleSubmit(onSubmit)}
             isSaving={updateOption.isPending}
           />
-          <p className='text-muted-foreground text-xs'>
-            {t(
-              'Collect relay latency and success-rate metrics for the model square.'
-            )}
-          </p>
-
           <div className='grid grid-cols-1 gap-4 md:grid-cols-4'>
             <FormField
               control={form.control}

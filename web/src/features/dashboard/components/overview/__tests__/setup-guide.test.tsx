@@ -25,17 +25,24 @@ import {
 } from '@tanstack/react-router'
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import dayjs from 'dayjs'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { api } from '@/lib/api'
+import { ROLE } from '@/lib/roles'
 import { useAuthStore } from '@/stores/auth-store'
 import { useSystemConfigStore } from '@/stores/system-config-store'
 
+import type { QuotaDataItem } from '../../../types'
 import { OverviewDashboard } from '../overview-dashboard'
 
 const storageKey = 'dashboard_overview_setup_guide_expanded'
 let client: QueryClient
 let keyLookupError: Error | null
+let availableModels: string[]
+let activityRows: QuotaDataItem[]
+let activityLookupFails: boolean
+let maxLogDays: number
 
 beforeEach(() => {
   window.localStorage.clear()
@@ -52,7 +59,11 @@ beforeEach(() => {
     defaultOptions: { queries: { retry: false } },
   })
   keyLookupError = null
-  vi.spyOn(api, 'get').mockImplementation(async (url) => {
+  availableModels = ['gpt-4o-mini']
+  activityRows = []
+  activityLookupFails = false
+  maxLogDays = 30
+  vi.spyOn(api, 'get').mockImplementation(async (url, config) => {
     switch (url) {
       case '/api/token/?p=1&size=10':
         if (keyLookupError) throw keyLookupError
@@ -72,13 +83,23 @@ beforeEach(() => {
               announcements_enabled: false,
               faq_enabled: false,
               uptime_kuma_enabled: false,
+              log_max_range_days: maxLogDays,
             },
           },
         }
       case '/api/user/models':
-        return { data: { success: true, data: ['gpt-4o-mini'] } }
+        return { data: { success: true, data: availableModels } }
       case '/api/data/self':
-        return { data: { success: true, data: [] } }
+        if (
+          config?.params &&
+          typeof config.params === 'object' &&
+          'default_time' in config.params
+        ) {
+          return { data: { success: true, data: [] } }
+        }
+        return {
+          data: { success: !activityLookupFails, data: activityRows },
+        }
       default:
         throw new Error(`Unexpected dashboard request: ${url}`)
     }
@@ -107,7 +128,7 @@ async function renderOverview() {
 }
 
 describe('overview setup guide', () => {
-  it('keeps announcements beside health after the shortcuts and opens the newest notice', async ({
+  it('keeps announcements after the shortcuts and opens the newest notice', async ({
     onTestFinished,
   }) => {
     // The Base UI scroll viewport checks for active animations; jsdom has none.
@@ -151,9 +172,32 @@ describe('overview setup guide', () => {
     expect(await screen.findByRole('dialog')).toHaveTextContent(
       'Full notice details'
     )
+  })
+
+  it('omits model health and channel status from the admin console', async () => {
+    const auth = useAuthStore.getState().auth
+    expect(auth.user).toBeDefined()
+    if (!auth.user) throw new Error('Missing dashboard user fixture')
+    auth.setUser({ ...auth.user, role: ROLE.ADMIN })
+    availableModels = ['seedance-2-5-per-second']
+    await renderOverview()
+
+    expect(
+      await screen.findByRole('heading', { name: 'API access' })
+    ).toBeVisible()
+    expect(screen.getByRole('link', { name: 'Channels' })).toHaveAttribute(
+      'href',
+      '/channels'
+    )
+    expect(
+      screen.queryByRole('region', { name: 'Seedance model health' })
+    ).not.toBeInTheDocument()
     expect(
       screen.queryByRole('tab', { name: 'Channel status' })
     ).not.toBeInTheDocument()
+    expect(vi.mocked(api.get).mock.calls.map(([url]) => url)).not.toContain(
+      '/api/perf-metrics/summary'
+    )
   })
 
   it('prioritizes the remaining credit and usage before quick actions and preserves the collapsed setup guide', async () => {
@@ -168,7 +212,7 @@ describe('overview setup guide', () => {
       'Usage at a glance',
       'Infinite Canvas',
       'API access',
-      'Seedance model health',
+      'Usage',
     ])
     const usage = screen.getByRole('region', { name: 'Usage at a glance' })
     expect(usage.querySelector('dt')).toHaveTextContent('Credit remaining')
@@ -179,11 +223,22 @@ describe('overview setup guide', () => {
       'href',
       '/keys'
     )
+    expect(screen.getByRole('link', { name: 'Model Square' })).toHaveAttribute(
+      'href',
+      '/pricing'
+    )
+    expect(screen.getByRole('link', { name: /Usage Logs/ })).toHaveAttribute(
+      'href',
+      '/usage-logs'
+    )
+    expect(screen.getByText(`${window.location.origin}/v1`)).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Copy API URL' })).toBeVisible()
+    expect(
+      screen.queryByRole('link', { name: 'Channels' })
+    ).not.toBeInTheDocument()
+    expect(await screen.findByText('No recent usage')).toBeVisible()
     expect(screen.queryByText('Setup guide complete')).not.toBeInTheDocument()
     expect(screen.queryByText('Setup progress: 3/3')).not.toBeInTheDocument()
-    for (const name of ['API Keys', 'Channels', 'Usage Logs', 'Pricing']) {
-      expect(screen.queryByRole('button', { name })).not.toBeInTheDocument()
-    }
     const panel = document.getElementById(
       toggle.getAttribute('aria-controls') ?? ''
     )
@@ -209,7 +264,7 @@ describe('overview setup guide', () => {
       })
     ).toBeVisible()
     await waitFor(() =>
-      expect(screen.getByRole('button', { name: /^API Keys/ })).toBeVisible()
+      expect(screen.getAllByRole('link', { name: 'API Keys' })).toHaveLength(1)
     )
 
     await user.keyboard(' ')
@@ -301,5 +356,61 @@ describe('overview setup guide', () => {
     expect(
       screen.queryByRole('button', { name: 'Setup guide' })
     ).not.toBeInTheDocument()
+  })
+})
+
+describe('overview usage activity', () => {
+  it('uses the log window and groups requests and costs by day and model', async () => {
+    maxLogDays = 2
+    const today = dayjs().startOf('day')
+    const yesterday = today.subtract(1, 'day')
+    activityRows = [
+      {
+        created_at: yesterday.unix(),
+        model_name: 'seedance',
+        count: 2,
+        quota: 500000,
+      },
+      {
+        created_at: today.unix(),
+        model_name: 'gpt-4o-mini',
+        count: 4,
+        quota: 500000,
+      },
+      {
+        created_at: today.unix(),
+        model_name: 'seedance',
+        count: 3,
+        quota: 1000000,
+      },
+    ]
+    await renderOverview()
+
+    expect(
+      await screen.findByRole('row', { name: 'seedance 5 $3' })
+    ).toBeVisible()
+    expect(screen.getAllByRole('row')[2]).toHaveTextContent('gpt-4o-mini')
+    const requests = screen.getByRole('region', { name: 'Requests' })
+    const days = requests.querySelectorAll('li')
+    expect(days).toHaveLength(2)
+    expect(days[0]).toHaveTextContent(/· 2/)
+    expect(days[1]).toHaveTextContent(/· 7/)
+    expect(vi.mocked(api.get)).toHaveBeenCalledWith('/api/data/self', {
+      params: {
+        start_timestamp: yesterday.unix(),
+        end_timestamp: today.endOf('day').unix(),
+      },
+    })
+  })
+
+  it('lets the user retry a failed activity request', async () => {
+    activityLookupFails = true
+    await renderOverview()
+
+    const retry = await screen.findByRole('button', { name: 'Retry' })
+    expect(screen.getByText('Unable to load usage')).toBeVisible()
+    activityLookupFails = false
+    await userEvent.setup().click(retry)
+    expect(await screen.findByText('No recent usage')).toBeVisible()
   })
 })

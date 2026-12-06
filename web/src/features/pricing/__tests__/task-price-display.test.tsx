@@ -99,7 +99,7 @@ const model: PricingModel = {
 }
 const clients: QueryClient[] = []
 
-it('shows the model price without a group pricing section', () => {
+it('shows the model price with Overview and API tabs', () => {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   })
@@ -118,6 +118,10 @@ it('shows the model price without a group pricing section', () => {
       />
     </QueryClientProvider>
   )
+  expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual([
+    'Overview',
+    'API',
+  ])
   expect(screen.getByText('$0.22')).toBeVisible()
   expect(screen.queryByText('Pricing by Group')).not.toBeInTheDocument()
   expect(screen.queryByText('$0.44')).not.toBeInTheDocument()

@@ -77,6 +77,7 @@ export function AnnouncementsPanel({ items }: { items: AnnouncementItem[] }) {
       description={t('Latest platform updates and notices')}
       empty={!list.length}
       emptyMessage={t('No announcements at this time')}
+      className='h-full'
       contentClassName='p-0'
     >
       <ScrollArea className='max-h-80 [&_[data-slot=scroll-area-viewport]]:max-h-80'>

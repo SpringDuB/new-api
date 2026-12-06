@@ -22,9 +22,16 @@ import { Link } from '@tanstack/react-router'
 import { useTranslation } from 'react-i18next'
 
 import { CanvasEntry } from '@/components/canvas-entry'
+import { CopyButton } from '@/components/copy-button'
 import { Button } from '@/components/ui/button'
 
-export function CreativeWorkspace() {
+export function CreativeWorkspace({
+  apiBaseUrl,
+  isAdmin,
+}: {
+  apiBaseUrl: string
+  isAdmin: boolean
+}) {
   const { t } = useTranslation()
   return (
     <section aria-label={t('Quick actions')} className='stolas-launch-actions'>
@@ -65,6 +72,37 @@ export function CreativeWorkspace() {
           >
             {t('Playground')}
           </Button>
+          <Button
+            role='link'
+            size='sm'
+            variant='ghost'
+            render={<Link to='/pricing' />}
+          >
+            {t('Model Square')}
+          </Button>
+          {isAdmin && (
+            <Button
+              role='link'
+              size='sm'
+              variant='ghost'
+              render={<Link to='/channels' />}
+            >
+              {t('Channels')}
+            </Button>
+          )}
+        </div>
+        <div className='bg-muted/50 flex w-full min-w-0 items-center gap-2 rounded-md py-0.5 ps-2 pe-1'>
+          <span className='text-muted-foreground shrink-0 text-xs'>
+            {t('Base URL')}
+          </span>
+          <code className='min-w-0 flex-1 truncate text-xs' title={apiBaseUrl}>
+            {apiBaseUrl}
+          </code>
+          <CopyButton
+            value={apiBaseUrl}
+            className='size-8'
+            aria-label={t('Copy API URL')}
+          />
         </div>
       </div>
     </section>

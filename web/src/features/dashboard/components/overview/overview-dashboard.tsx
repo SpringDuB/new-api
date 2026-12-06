@@ -20,14 +20,12 @@ import { useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
 import {
   ArrowRight,
-  BookOpen,
   Check,
   ChevronDown,
   ChevronUp,
   Circle,
   Copy,
   CreditCard,
-  FileText,
   KeyRound,
   ListChecks,
   RadioTower,
@@ -62,8 +60,8 @@ import { useAuthStore } from '@/stores/auth-store'
 import { useAnnouncements, useApiInfo } from '../../hooks/use-status-data'
 import { AnnouncementsPanel } from './announcements-panel'
 import { CreativeWorkspace } from './creative-workspace'
-import { SeedanceHealthPanel } from './seedance-health-panel'
 import { SummaryCards } from './summary-cards'
+import { UsageActivity } from './usage-activity'
 
 const SETUP_GUIDE_VISIBILITY_STORAGE_KEY =
   'dashboard_overview_setup_guide_expanded'
@@ -79,13 +77,7 @@ const SETUP_GUIDE_CODE_PATTERN = [
   '}',
 ].join('\n')
 
-type DashboardActionPath =
-  | '/keys'
-  | '/wallet'
-  | '/playground'
-  | '/channels'
-  | '/usage-logs'
-  | '/pricing'
+type DashboardActionPath = '/keys' | '/wallet' | '/playground'
 
 interface StartStep {
   title: string
@@ -93,14 +85,6 @@ interface StartStep {
   to: DashboardActionPath
   icon: LucideIcon
   completed: boolean
-}
-
-interface QuickAction {
-  title: string
-  description: string
-  to: DashboardActionPath
-  icon: LucideIcon
-  adminOnly?: boolean
 }
 
 interface RequestExample {
@@ -140,19 +124,11 @@ function getCurrentOrigin(): string {
   return window.location.origin
 }
 
-function normalizeEndpoint(sourceUrl?: string): string {
-  const fallback = `${getCurrentOrigin()}/v1/chat/completions`
-  const trimmed = sourceUrl?.trim()
-  if (!trimmed) return fallback
-
-  const withoutTrailingSlash = trimmed.replace(/\/+$/, '')
-  if (withoutTrailingSlash.endsWith('/v1/chat/completions')) {
-    return withoutTrailingSlash
-  }
-  if (withoutTrailingSlash.endsWith('/v1')) {
-    return `${withoutTrailingSlash}/chat/completions`
-  }
-  return `${withoutTrailingSlash}/v1/chat/completions`
+function normalizeBaseUrl(sourceUrl?: string): string {
+  const baseUrl = (sourceUrl?.trim() || getCurrentOrigin())
+    .replace(/\/+$/, '')
+    .replace(/\/v1\/chat\/completions$/, '/v1')
+  return baseUrl.endsWith('/v1') ? baseUrl : `${baseUrl}/v1`
 }
 
 function getPreferredKey(keys: ApiKey[]): ApiKey | null {
@@ -415,30 +391,6 @@ function RequestPreview(props: {
   )
 }
 
-function QuickActionItem(props: { action: QuickAction }) {
-  const Icon = props.action.icon
-
-  return (
-    <Button
-      variant='outline'
-      className='h-auto justify-start rounded-xl px-3 py-3 text-left'
-      render={<Link to={props.action.to} />}
-    >
-      <span className='bg-muted flex size-9 shrink-0 items-center justify-center rounded-lg'>
-        <Icon className='size-4' aria-hidden='true' />
-      </span>
-      <span className='flex min-w-0 flex-1 flex-col gap-0.5'>
-        <span className='truncate text-sm font-medium'>
-          {props.action.title}
-        </span>
-        <span className='text-muted-foreground line-clamp-2 text-xs leading-relaxed'>
-          {props.action.description}
-        </span>
-      </span>
-    </Button>
-  )
-}
-
 export function OverviewDashboard() {
   const { t } = useTranslation()
   const setupGuideId = useId()
@@ -454,6 +406,7 @@ export function OverviewDashboard() {
   const remainQuota = Number(user?.quota ?? 0)
   const usedQuota = Number(user?.used_quota ?? 0)
   const isAdmin = Boolean(user?.role && user.role >= ROLE.ADMIN)
+  const apiBaseUrl = normalizeBaseUrl(apiInfoItems[0]?.url)
 
   const apiKeysQuery = useQuery({
     queryKey: ['dashboard', 'overview', 'api-keys', user?.id],
@@ -507,42 +460,6 @@ export function OverviewDashboard() {
     [preferredKey, remainQuota, requestCount, t, usedQuota]
   )
 
-  const quickActions = useMemo<QuickAction[]>(
-    () => [
-      {
-        title: t('API Keys'),
-        description: t('Create a key for your app or service'),
-        to: '/keys',
-        icon: KeyRound,
-      },
-      {
-        title: t('Channels'),
-        description: t('Configure upstream providers and routing.'),
-        to: '/channels',
-        icon: RadioTower,
-        adminOnly: true,
-      },
-      {
-        title: t('Usage Logs'),
-        description: t('Inspect requests, errors, and billing details'),
-        to: '/usage-logs',
-        icon: FileText,
-      },
-      {
-        title: t('Pricing'),
-        description: t('Review model rates before scaling traffic'),
-        to: '/pricing',
-        icon: BookOpen,
-      },
-    ],
-    [t]
-  )
-
-  const visibleQuickActions = useMemo(
-    () => quickActions.filter((action) => !action.adminOnly || isAdmin),
-    [isAdmin, quickActions]
-  )
-
   const heroSignals = useMemo<HeroSignal[]>(
     () => [
       {
@@ -568,7 +485,7 @@ export function OverviewDashboard() {
   )
 
   const requestExample = useMemo<RequestExample>(() => {
-    const endpoint = normalizeEndpoint(apiInfoItems[0]?.url)
+    const endpoint = `${apiBaseUrl}/chat/completions`
     const model = modelsQuery.data?.[0] ?? 'gpt-4o-mini'
     const keyName = preferredKey?.name ?? t('No API key yet')
     const ready = Boolean(preferredKey?.id && model)
@@ -583,7 +500,7 @@ export function OverviewDashboard() {
         : 'sk-...',
       ready,
     }
-  }, [apiInfoItems, modelsQuery.data, preferredKey, t])
+  }, [apiBaseUrl, modelsQuery.data, preferredKey, t])
 
   const completedStepCount = startSteps.filter((step) => step.completed).length
   const setupComplete = completedStepCount === startSteps.length
@@ -619,12 +536,26 @@ export function OverviewDashboard() {
         )}
       </SectionPageLayout.Actions>
       <SectionPageLayout.Content>
-        <div className='flex flex-col gap-4'>
+        <div className='@container/overview flex flex-col gap-4'>
           <SummaryCards />
-          <CreativeWorkspace />
+          <CreativeWorkspace apiBaseUrl={apiBaseUrl} isAdmin={isAdmin} />
+          <div
+            className={cn(
+              'grid min-w-0 gap-4',
+              announcements.length > 0 &&
+                '@4xl/overview:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]'
+            )}
+          >
+            <UsageActivity />
+            {announcements.length > 0 && (
+              <aside aria-label={t('Announcements')} className='min-w-0'>
+                <AnnouncementsPanel items={announcements} />
+              </aside>
+            )}
+          </div>
           <div id={setupGuideId} hidden={!setupGuideExpanded}>
             {setupGuideExpanded && (
-              <CardStaggerContainer className='grid items-stretch gap-4 xl:grid-cols-[minmax(0,1fr)_22rem]'>
+              <CardStaggerContainer>
                 <CardStaggerItem className='bg-card h-full overflow-hidden rounded-2xl border shadow-xs'>
                   <div className='relative h-full overflow-hidden p-4 sm:p-5'>
                     <SetupGuideBackdrop />
@@ -642,11 +573,6 @@ export function OverviewDashboard() {
                             <h3 className='text-xl font-semibold tracking-tight sm:text-2xl'>
                               {t('Build on your API gateway in minutes')}
                             </h3>
-                            <p className='text-muted-foreground max-w-xl text-sm leading-relaxed'>
-                              {t(
-                                'A focused home for keys, balance, routing, and service health.'
-                              )}
-                            </p>
                           </div>
                           <div className='flex flex-wrap items-center gap-2'>
                             <Button
@@ -682,24 +608,6 @@ export function OverviewDashboard() {
                         example={requestExample}
                         signals={heroSignals}
                       />
-                    </div>
-                  </div>
-                </CardStaggerItem>
-
-                <CardStaggerItem className='bg-card h-full rounded-2xl border p-4 shadow-xs sm:p-5'>
-                  <div className='flex h-full flex-col gap-4'>
-                    <div className='flex flex-col gap-1'>
-                      <div className='text-muted-foreground text-xs font-medium tracking-wider uppercase'>
-                        {t('Recommended actions')}
-                      </div>
-                      <h3 className='text-lg font-semibold tracking-tight'>
-                        {t('Keep the platform ready')}
-                      </h3>
-                    </div>
-                    <div className='grid gap-2'>
-                      {visibleQuickActions.map((action) => (
-                        <QuickActionItem key={action.title} action={action} />
-                      ))}
                     </div>
                   </div>
                 </CardStaggerItem>
@@ -755,23 +663,6 @@ export function OverviewDashboard() {
               </CardStaggerItem>
             </CardStaggerContainer>
           )}
-
-          <div className='stolas-overview-bottom'>
-            {announcements.length > 0 && (
-              <aside
-                aria-label={t('Announcements')}
-                className='stolas-overview-notices'
-              >
-                <AnnouncementsPanel items={announcements} />
-              </aside>
-            )}
-            <SeedanceHealthPanel
-              models={modelsQuery.data ?? []}
-              loading={modelsQuery.isPending}
-              error={modelsQuery.isError}
-              onRetry={() => void modelsQuery.refetch()}
-            />
-          </div>
         </div>
       </SectionPageLayout.Content>
     </SectionPageLayout>

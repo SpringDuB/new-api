@@ -50,7 +50,6 @@ import { taskPriceLabel, taskUsageUnitLabel } from '../lib/task-price-display'
 import type { PricingModel, PriceType, TokenUnit } from '../types'
 import { ImageSpecPanel } from './image-spec-panel'
 import { ModelBillingModeBadge } from './model-billing-mode-badge'
-import { ModelPerfBadge, type ModelPerfBadgeData } from './model-perf-badge'
 import { ModelPromotionBadge } from './model-promotion-badge'
 import { VideoSpecPanel } from './video-spec-panel'
 
@@ -63,7 +62,6 @@ export interface ModelCardProps {
   tokenUnit?: TokenUnit
   showRechargePrice?: boolean
   selectedGroup?: string
-  perf?: ModelPerfBadgeData
   presentation?: 'card' | 'directory'
 }
 
@@ -647,22 +645,11 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
       </CardContent>
       <CardFooter
         className={cn(
-          'mt-auto border-0 bg-transparent pt-0',
+          'mt-auto justify-end border-0 bg-transparent pt-0',
           isDirectory && 'stolas-model-footer'
         )}
       >
-        {isDirectory ? (
-          <ModelPerfBadge directory perf={props.perf}>
-            {detailsAction}
-          </ModelPerfBadge>
-        ) : (
-          <ModelPerfBadge
-            perf={props.perf}
-            className='border-border/60 border-t pt-2'
-          >
-            {detailsAction}
-          </ModelPerfBadge>
-        )}
+        {detailsAction}
       </CardFooter>
     </Card>
   )

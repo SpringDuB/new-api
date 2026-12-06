@@ -375,7 +375,6 @@ For commercial licensing, please contact support@quantumnous.com
   color: var(--muted-foreground);
 }
 .stolas-model-tile .stolas-model-footer {
-  display: block;
   padding: 0.65rem 0.875rem 0.4rem;
   border-top: 1px solid var(--border);
   background: var(--card);
