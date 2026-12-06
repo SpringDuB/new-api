@@ -3,7 +3,7 @@
 const ratios = ["16:9", "9:16", "1:1", "4:3", "3:4", "21:9"];
 // A versioned, data-only override for flat Seedance video offers. The admin editor
 // replaces only this JSON literal. Keep technical capability profiles in the driver.
-const offerBook = /*@offer-book*/{"version":"1.6.0","changes":[]}/*@end-offer-book*/;
+const offerBook = /*@offer-book*/{"version":"1.6.1","changes":[]}/*@end-offer-book*/;
 const offerRows = [];
 const offerOverrides = new Map(offerBook.changes.map(change => [change.wire + "\n" + change.resolution, change]));
 // Separate launch prices for each Seedance 2.0 variant, in CNY fen.
@@ -72,7 +72,8 @@ const videos = {};
 for (const offer of seedanceOffers) {
   if (!offer.enabled) continue;
   const flash = offer.wire === seedanceFlash;
-  const spec = videos[offer.model] ??= { title: seedanceTierName(flash ? "Seedance 2.5 Flash" : "Seedance 2.5", "720p", offer.label), wires: [],
+  const label = offer.model === "sd25-flash-720p-per-video-4" ? "标准版" : offer.label;
+  const spec = videos[offer.model] ??= { title: seedanceTierName(flash ? "Seedance 2.5 Flash" : "Seedance 2.5", "720p", label), wires: [],
     min: 4, max: 30, media: flash ? [10, 5, 5] : [30, 0, 10], resolution: "720p", perVideo: offer.price };
   spec.wires.push(offer.wire);
 }

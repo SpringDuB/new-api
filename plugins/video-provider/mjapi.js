@@ -26,7 +26,8 @@ const videos = {};
 for (const offer of seedanceOffers) {
   if (!offer.enabled) continue;
   const flash = offer.wire === seedanceFlash;
-  const spec = videos[offer.model] ??= { title: seedanceTierName(flash ? "Seedance 2.5 Flash" : "Seedance 2.5", "720p", offer.label), wires: [],
+  const label = offer.model === "sd25-flash-720p-per-video-4" ? "标准版" : offer.label;
+  const spec = videos[offer.model] ??= { title: seedanceTierName(flash ? "Seedance 2.5 Flash" : "Seedance 2.5", "720p", label), wires: [],
     min: 4, max: 30, media: flash ? [10, 5, 5] : [30, 0, 10], resolution: "720p", perVideo: offer.price };
   spec.wires.push(offer.wire);
 }

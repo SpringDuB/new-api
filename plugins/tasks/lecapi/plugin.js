@@ -3973,7 +3973,7 @@ const SEEDANCE_REQUEST_SERIES = {
 // @begin price-book.js
 // A versioned, data-only override for flat Seedance video offers. The admin editor
 // replaces only this JSON literal. Keep technical capability profiles in the driver.
-const offerBook = /*@offer-book*/{"version":"1.31.0","changes":[]}/*@end-offer-book*/;
+const offerBook = /*@offer-book*/{"version":"1.31.1","changes":[]}/*@end-offer-book*/;
 const offerRows = [];
 const offerOverrides = new Map(offerBook.changes.map(change => [change.wire + "\n" + change.resolution, change]));
 // Separate launch prices for each Seedance 2.0 variant, in CNY fen.
@@ -4324,7 +4324,8 @@ for (const [model, candidates] of Object.entries({ ...SEEDANCE_POOLS, ...WAN_POO
           route.billing = { ...route.billing, resolution_prices: Object.fromEntries(videoRouteResolutions(wire).map(res =>
             [res, res === resolution ? offer.costFen / 100 : videoOutputRate(route.billing, res)])) };
         }
-        const tier = SEEDANCE_REQUEST_TIERS[id] ??= { title, resolution, price, label: offer.label, routes: [] };
+        const label = id === "sd25-flash-720p-per-video-4" ? "标准版" : offer.label;
+        const tier = SEEDANCE_REQUEST_TIERS[id] ??= { title, resolution, price, label, routes: [] };
         tier.routes.push(wire);
       }
     }

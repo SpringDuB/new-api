@@ -125,6 +125,17 @@ func TestMediaVideoRetailRouting(t *testing.T) {
 		}
 		assert.ElementsMatch(t, providers, keys, public)
 	}
+	for key, id := range map[string]string{
+		"g7zy": "sd25-flash-720p-per-video-2.3", "lecapi": "sd25-flash-720p-per-video-4", "mjapi": "sd25-flash-720p-per-video-4",
+	} {
+		p, ok := gen.Get(key)
+		require.True(t, ok)
+		label := "标准版"
+		if key == "g7zy" {
+			label = "特惠低价"
+		}
+		assert.Equal(t, "Seedance 2.5 Flash · 720p · "+label, p.Meta.ModelDefaults[id].DisplayName)
+	}
 }
 
 func TestMediaVideoReferencesAndPriceBoundaries(t *testing.T) {
