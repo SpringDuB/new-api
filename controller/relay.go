@@ -489,6 +489,10 @@ type taskSubmissionOutcome struct {
 }
 
 func RelayTask(c *gin.Context) {
+	withTaskSubmissionLog(c, relayTask)
+}
+
+func relayTask(c *gin.Context) {
 	finishImageLog := beginImageLogCapture(c)
 	defer finishImageLog()
 	service.CaptureTaskClientRequest(c, nil, nil)
@@ -537,7 +541,7 @@ func executeTaskSubmissionWith(
 	c *gin.Context,
 	relayInfo *relaycommon.RelayInfo,
 	submit taskSubmitAttempt,
-) (*taskSubmissionOutcome, *taskdto.TaskError) {
+) (_ *taskSubmissionOutcome, finalErr *taskdto.TaskError) {
 	service.CaptureTaskClientRequest(c, nil, nil)
 	policy := service.RequestPolicy(c)
 	diagnostics := newTaskPluginSubmitDiagnostics(c)
@@ -545,6 +549,15 @@ func executeTaskSubmissionWith(
 	var result *relay.TaskSubmitResult
 	var taskErr *taskdto.TaskError
 	durable := false
+	value, _ := c.Get(taskSubmissionLogKey)
+	entry, _ := value.(*taskSubmissionLog)
+	if entry != nil {
+		if relayInfo.TaskRelayInfo == nil {
+			relayInfo.TaskRelayInfo = &relaycommon.TaskRelayInfo{}
+		}
+		relayInfo.PublicTaskID = entry.task.TaskID
+		defer func() { entry.err = finalErr }()
+	}
 	stage := "start"
 	defer func() {
 		// The client of a relayed event stream already holds the vendor's
@@ -770,7 +783,14 @@ func executeTaskSubmissionWith(
 		}
 	}
 	diagnostics.insertStart(task)
-	if insertErr := task.InsertWithContext(c.Request.Context(), insertOmits...); insertErr != nil {
+	var insertErr error
+	if entry != nil {
+		task.ID, task.CreatedAt, task.SubmitTime = entry.task.ID, entry.task.CreatedAt, entry.task.SubmitTime
+		insertErr = task.FinishSubmission(c.Request.Context(), insertOmits...)
+	} else {
+		insertErr = task.InsertWithContext(c.Request.Context(), insertOmits...)
+	}
+	if insertErr != nil {
 		common.SysError(common.LogText("insert task error: %s", insertErr.Error()))
 		taskErr = service.TaskErrorWrapperLocal(errors.New("failed to persist task"), "task_insert_failed", http.StatusInternalServerError)
 		diagnostics.failed("insert", "database_error", taskErr, false)
@@ -786,6 +806,9 @@ func executeTaskSubmissionWith(
 		return nil, taskErr
 	}
 	durable = true
+	if entry != nil {
+		entry.accepted = true
+	}
 	c.Set(imageLogTaskContextKey, task)
 	c.Set(imageLogRelayInfoContextKey, relayInfo)
 	stage = "settle"
@@ -923,6 +946,9 @@ func presentTaskSubmission(c *gin.Context, outcome *taskSubmissionOutcome) {
 }
 
 func respondTaskSubmissionError(c *gin.Context, taskErr *taskdto.TaskError) {
+	if value, _ := c.Get(taskSubmissionLogKey); value != nil {
+		value.(*taskSubmissionLog).err = taskErr
+	}
 	service.RecordRequestPolicyTermination(c, taskSubmissionAPIError(taskErr))
 	newTaskPluginSubmitDiagnostics(c).presentError(taskErr)
 	// The client of a relayed event stream already has the vendor's events,

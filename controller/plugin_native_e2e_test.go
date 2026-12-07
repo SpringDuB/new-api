@@ -579,10 +579,8 @@ func TestDoubaoNativeVideoUpstreamResponse(t *testing.T) {
 			}
 			c, recorder := newRequest(http.MethodPost, path, path,
 				`{"model":"`+modelName+`","content":[{"type":"text","text":"A lighthouse"}]}`, user.Id)
-			middleware.PrepareTaskPluginRoute()(c)
-			require.False(t, c.IsAborted(), recorder.Body.String())
 			billing := &nativeRouteBilling{userID: user.Id}
-			publicID := model.GenerateTaskID()
+			var publicID string
 			submit := func(c *gin.Context, id string, billing *nativeRouteBilling) *taskSubmissionOutcome {
 				require.Nil(t, middleware.SetupContextForSelectedChannel(c, &channel, modelName))
 				info := &relaycommon.RelayInfo{UserId: user.Id, UserGroup: "default", UsingGroup: "default", UserQuota: user.Quota, TokenGroup: "default",
@@ -594,9 +592,17 @@ func TestDoubaoNativeVideoUpstreamResponse(t *testing.T) {
 				require.False(t, c.Writer.Written())
 				return outcome
 			}
-			outcome := submit(c, publicID, billing)
-			require.Equal(t, []string{"reserve", "settle"}, billing.events)
-			presentTaskSubmission(c, outcome)
+			withTaskSubmissionLog(c, func(c *gin.Context) {
+				pending := model.TaskGetAllUserTask(user.Id, 0, 10, model.SyncTaskQueryParams{Status: string(model.TaskStatusSubmitting)})
+				require.Len(t, pending, 1)
+				publicID = pending[0].TaskID
+				middleware.PrepareTaskPluginRoute()(c)
+				require.False(t, c.IsAborted(), recorder.Body.String())
+				outcome := submit(c, "", billing)
+				require.Equal(t, []string{"reserve", "settle"}, billing.events)
+				presentTaskSubmission(c, outcome)
+			})
+			assert.Equal(t, int64(1), model.TaskCountAllUserTask(user.Id, model.SyncTaskQueryParams{}))
 			assert.Equal(t, http.StatusCreated, recorder.Code)
 			assert.Equal(t, "application/json; charset=utf-8", recorder.Header().Get("Content-Type"))
 			assert.Equal(t, submitBody, recorder.Body.String())
@@ -644,8 +650,12 @@ func TestDoubaoNativeVideoUpstreamResponse(t *testing.T) {
 			middleware.PinTaskPluginEndpoint()(video)
 			middleware.PrepareTaskPluginEndpoint()(video)
 			require.False(t, video.IsAborted(), videoReply.Body.String())
-			videoID := model.GenerateTaskID()
-			presentTaskSubmission(video, submit(video, videoID, &nativeRouteBilling{userID: user.Id}))
+			var videoID string
+			withTaskSubmissionLog(video, func(c *gin.Context) {
+				outcome := submit(c, "", &nativeRouteBilling{userID: user.Id})
+				videoID = outcome.Task.TaskID
+				presentTaskSubmission(c, outcome)
+			})
 			assert.Equal(t, http.StatusOK, videoReply.Code)
 			assert.Contains(t, videoReply.Body.String(), `"id":"`+videoID+`"`)
 			assert.NotContains(t, videoReply.Body.String(), arkID)

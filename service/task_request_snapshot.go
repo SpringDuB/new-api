@@ -271,6 +271,26 @@ func taskSnapshotRedactor(c *gin.Context) taskRequestRedactor {
 	return redactor
 }
 
+// TaskSubmissionLogFailure bounds and redacts the administrator-facing detail.
+func TaskSubmissionLogFailure(c *gin.Context, code, message string) string {
+	redactor := taskSnapshotRedactor(c)
+	detail := strings.TrimSpace(redactor.text(common.MaskSensitiveInfo(message, common.UpstreamAddresses(c)...)))
+	code = strings.TrimSpace(redactor.text(code))
+	if code != "" && detail != "" {
+		detail = code + ": " + detail
+	} else if detail == "" {
+		detail = code
+	}
+	if detail == "" {
+		return "Task submission failed"
+	}
+	const limit = 512
+	if runes := []rune(detail); len(runes) > limit {
+		return string(runes[:limit]) + "…"
+	}
+	return detail
+}
+
 // BuildTaskResponseSnapshot sanitizes the actual downstream response, or an
 // explicitly labelled upstream result for older/asynchronous tasks. No binary
 // or usable signed URL is exposed, and the complete snapshot fits in 64 KiB.

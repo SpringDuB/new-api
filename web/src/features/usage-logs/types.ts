@@ -352,7 +352,7 @@ export interface TaskLog {
   // retrieval is not offered for it.
   result_discarded?: boolean
   fail_reason?: string
-  status: string // NOT_START, SUBMITTED, IN_PROGRESS, SUCCESS, FAILURE, QUEUED, UNKNOWN
+  status: string // SUBMITTING, SUBMIT_FAILED, NOT_START, SUBMITTED, IN_PROGRESS, SUCCESS, FAILURE, QUEUED, UNKNOWN
   admin_info?: {
     request_id?: string
     request_path?: string

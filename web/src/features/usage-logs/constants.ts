@@ -194,6 +194,8 @@ export const TASK_ACTIONS = {
  * Task status
  */
 export const TASK_STATUS = {
+  SUBMITTING: 'SUBMITTING',
+  SUBMIT_FAILED: 'SUBMIT_FAILED',
   NOT_START: 'NOT_START', // 未启动
   SUBMITTED: 'SUBMITTED', // 队列中
   IN_PROGRESS: 'IN_PROGRESS', // 执行中
@@ -319,6 +321,11 @@ export const TASK_ACTION_MAPPINGS: Record<string, StatusMapping> = {
  * Task status mappings
  */
 export const TASK_STATUS_MAPPINGS: Record<string, StatusMapping> = {
+  [TASK_STATUS.SUBMITTING]: { label: 'Submitting', variant: 'blue' },
+  [TASK_STATUS.SUBMIT_FAILED]: {
+    label: 'Task submission failed',
+    variant: 'red',
+  },
   [TASK_STATUS.SUCCESS]: { label: 'Success', variant: 'green' },
   [TASK_STATUS.NOT_START]: { label: 'Not Started', variant: 'neutral' },
   [TASK_STATUS.SUBMITTED]: { label: 'Queued', variant: 'yellow' },

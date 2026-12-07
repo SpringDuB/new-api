@@ -8,6 +8,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -145,16 +146,20 @@ func productionPluginRouteHandlers(generation *jsplugin.RoutingGeneration, group
 			c.Writer.Status(),
 		)
 	}
-	return []gin.HandlerFunc{
-		pinRoute,
-		middleware.NativeRouteCredential(keys...),
-		middleware.TokenAuth(),
-		middleware.SystemPerformanceCheck(),
-		middleware.ModelRequestRateLimit(),
+	handlers := []gin.HandlerFunc{
+		pinRoute, middleware.NativeRouteCredential(keys...), middleware.TokenAuth(),
+		middleware.SystemPerformanceCheck(), middleware.ModelRequestRateLimit(),
+	}
+	if !slices.ContainsFunc(group.Bindings, func(candidate jsplugin.RouteBinding) bool {
+		return candidate.Route.Type != jsplugin.RouteTypeSubmit
+	}) {
+		handlers = append(handlers, controller.TrackTaskSubmission)
+	}
+	return append(handlers,
 		middleware.PrepareTaskPluginRoute(),
 		middleware.Distribute(),
 		controller.RelayTask,
-	}
+	)
 }
 
 func (b *pluginGenerationBuilder) prepare(candidate, current *jsplugin.RoutingGeneration) (jsplugin.PreparedRoutingGeneration, error) {

@@ -43,7 +43,7 @@ func GetTask(c *gin.Context) {
 		videoProxyError(c, http.StatusInternalServerError, "server_error", "Failed to query task")
 		return
 	}
-	if !exists {
+	if !exists || task.IsSubmissionLog() {
 		videoProxyError(c, http.StatusNotFound, "invalid_request_error", "Task not found")
 		return
 	}
@@ -683,7 +683,7 @@ func tasksToDto(tasks []*model.Task, fillUser bool, viewerRole int) []*dto.TaskD
 			}
 		}
 		mediaTask := service.IsGeneratedMediaTask(task.Action)
-		if viewerRole < common.RoleAdminUser && mediaTask {
+		if viewerRole < common.RoleAdminUser && (mediaTask || task.IsSubmissionLog()) {
 			item.Platform = "media"
 			properties := task.Properties
 			properties.UpstreamModelName = ""
@@ -694,6 +694,9 @@ func tasksToDto(tasks []*model.Task, fillUser bool, viewerRole int) []*dto.TaskD
 			if task.Status == model.TaskStatusFailure {
 				item.FailReason = "Media generation failed"
 			}
+		}
+		if task.Status == model.TaskStatusSubmitFailed && viewerRole < common.RoleAdminUser {
+			item.FailReason = taskSubmissionFailedMessage
 		}
 		if mediaTask {
 			if code := service.TaskMediaPolicyFailureCode(task); code != "" {

@@ -16,7 +16,11 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import {
+  focusManager,
+  QueryClient,
+  QueryClientProvider,
+} from '@tanstack/react-query'
 import {
   createMemoryHistory,
   createRootRoute,
@@ -24,7 +28,7 @@ import {
   createRouter,
   RouterProvider,
 } from '@tanstack/react-router'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, expect, it, vi } from 'vitest'
 
@@ -42,6 +46,7 @@ async function renderActivity(
     category?: LogCategory
     admin?: boolean
     search?: string
+    liveTaskStatus?: () => TaskLog['status'] | undefined
   } = {}
 ) {
   const category = options.category ?? 'common'
@@ -90,9 +95,15 @@ async function renderActivity(
   vi.spyOn(api, 'get').mockImplementation(async (url) => {
     let data: unknown = { quota: 0, rpm: 0, tpm: 0 }
     if (/^\/api\/(log|task|image-log)(\/self)?\?/.test(url)) {
+      const status = options.liveTaskStatus
+        ? options.liveTaskStatus()
+        : task.status
+      const items = []
+      if (category === 'common') items.push(commonLog)
+      else if (status) items.push({ ...task, status })
       data = {
-        items: [category === 'common' ? commonLog : task],
-        total: 1,
+        items,
+        total: items.length,
         page: 1,
         page_size: 100,
       }
@@ -155,11 +166,15 @@ async function renderActivity(
       </UsageLogsProvider>
     </QueryClientProvider>
   )
-  await screen.findByText('story-model')
+  await screen.findByText(
+    options.liveTaskStatus ? 'No Logs Found' : 'story-model'
+  )
   return router
 }
 
 afterEach(() => {
+  vi.useRealTimers()
+  focusManager.setFocused(undefined)
   vi.restoreAllMocks()
   useAuthStore.setState(useAuthStore.getInitialState(), true)
   localStorage.clear()
@@ -266,3 +281,25 @@ it.each([false, true])(
     expect(within(dialog).queryByText('Admin Only')).not.toBeInTheDocument()
   }
 )
+
+it('discovers a new submission on an empty task log and updates its failure status', async () => {
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+  focusManager.setFocused(true)
+  let status: TaskLog['status'] | undefined
+  await renderActivity({ category: 'task', liveTaskStatus: () => status })
+
+  status = 'SUBMITTING'
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(15_000)
+  })
+  const record = await screen.findByRole('article', { name: 'Activity record' })
+  expect(within(record).getByText('Submitting')).toBeVisible()
+
+  status = 'SUBMIT_FAILED'
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(5000)
+  })
+  const failed = await screen.findByText('Task submission failed')
+  expect(record).toContainElement(failed)
+  expect(within(record).queryByText('Submitting')).not.toBeInTheDocument()
+})

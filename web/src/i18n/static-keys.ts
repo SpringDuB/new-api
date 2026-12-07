@@ -571,6 +571,7 @@ export const STATIC_I18N_KEYS = [
   'Duration Value',
   'Third-party Payment Config',
   'Submitting...',
+  'Task submission failed',
   'Submit',
   'Update succeeded',
   'Create succeeded',

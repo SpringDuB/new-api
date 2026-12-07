@@ -17,6 +17,7 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/dto"
+	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
 	pluginruntime "github.com/QuantumNous/new-api/pkg/jsplugin"
 	perfmetrics "github.com/QuantumNous/new-api/pkg/perf_metrics"
@@ -966,4 +967,176 @@ func TestVideoSpecialsUpstreamErrorPrivacy(t *testing.T) {
 		assert.Equal(t, 2, strings.Count(wire, "pre_consumed_quota"))
 		assert.Equal(t, 2, strings.Count(wire, "actual_quota"))
 	}
+}
+
+func TestTaskSubmissionLogLifecycle(t *testing.T) {
+	db, dialect := openTaskDialectDatabase(t, &model.Task{}, &model.User{}, &model.Channel{}, &model.Midjourney{})
+	oldConsume, oldBatch := common.LogConsumeEnabled, common.BatchUpdateEnabled
+	common.LogConsumeEnabled, common.BatchUpdateEnabled = false, false
+	t.Cleanup(func() { common.LogConsumeEnabled, common.BatchUpdateEnabled = oldConsume, oldBatch })
+	oldDB, oldMain, oldLog := model.DB, common.MainDatabaseType(), common.LogDatabaseType()
+	model.DB = db
+	common.SetDatabaseTypes(dialect, oldLog)
+	t.Cleanup(func() {
+		model.DB = oldDB
+		common.SetDatabaseTypes(oldMain, oldLog)
+	})
+	oldRetries := common.RetryTimes
+	common.RetryTimes = 1
+	t.Cleanup(func() { common.RetryTimes = oldRetries })
+
+	for _, tc := range []struct {
+		name       string
+		wantStatus string
+		wantHTTP   int
+	}{
+		{"accepted after retry", "NOT_START", http.StatusOK},
+		{"upstream rejects", "SUBMIT_FAILED", http.StatusBadRequest},
+		{"validation rejects", "SUBMIT_FAILED", http.StatusBadRequest},
+		{"disconnected", "SUBMIT_FAILED", http.StatusRequestTimeout},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := taskSubmissionTestContext()
+			ctx, cancel := context.WithCancel(c.Request.Context())
+			defer cancel()
+			c.Request = c.Request.WithContext(ctx)
+			c.Request.Header.Set("Content-Type", "application/json")
+			c.Request.Header.Set("Authorization", "Bearer sk-fixture-secret")
+			c.Set("id", 1)
+			c.Set(common.RequestIdKey, tc.name)
+			c.Set("task_action", "text_to_video")
+			c.Set("resolved_task_model", "seedance-fixture")
+			var pendingID string
+			withTaskSubmissionLog(c, func(c *gin.Context) {
+				rows := model.TaskGetAllUserTask(1, 0, 10, model.SyncTaskQueryParams{Status: "SUBMITTING"})
+				require.Len(t, rows, 1, "task log must be visible while the request is in flight")
+				pendingID = rows[0].TaskID
+				assert.Empty(t, model.TaskGetAllUserTask(2, 0, 10, model.SyncTaskQueryParams{TaskID: pendingID}))
+				assert.False(t, rows[0].ResultRetrievable())
+				assert.False(t, slices.ContainsFunc(model.GetAllUnFinishSyncTasks(10), func(row *model.Task) bool { return row.TaskID == pendingID }))
+				if tc.name == "validation rejects" {
+					c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": gin.H{"message": "duration is required"}})
+					return
+				}
+				info := taskSubmissionRelayInfo(nil)
+				info.PublicTaskID = ""
+				info.Action = "text_to_video"
+				attempts := 0
+				outcome, taskErr := executeTaskSubmissionWith(c, info, func(*gin.Context, *relaycommon.RelayInfo) (*relay.TaskSubmitResult, *dto.TaskError) {
+					attempts++
+					switch tc.name {
+					case "accepted after retry":
+						if attempts == 1 {
+							return nil, &dto.TaskError{Code: "rate_limit", StatusCode: http.StatusTooManyRequests, LocalError: true}
+						}
+					case "upstream rejects":
+						return nil, &dto.TaskError{Code: "invalid_resolution", Message: "unsupported resolution; Bearer sk-fixture-secret", StatusCode: http.StatusBadRequest, LocalError: true}
+					case "disconnected":
+						cancel()
+						return nil, &dto.TaskError{Code: "transport", StatusCode: http.StatusBadGateway}
+					}
+					return &relay.TaskSubmitResult{UpstreamTaskID: "provider-job", Platform: "doubao"}, nil
+				})
+				if taskErr != nil {
+					respondTaskSubmissionError(c, taskErr)
+					return
+				}
+				require.NotNil(t, outcome)
+				assert.Equal(t, 2, attempts)
+				presentTaskSubmission(c, outcome)
+			})
+			assert.Equal(t, tc.wantHTTP, c.Writer.Status())
+			rows := model.TaskGetAllUserTask(1, 0, 10, model.SyncTaskQueryParams{TaskID: pendingID})
+			require.Len(t, rows, 1)
+			assert.Equal(t, tc.wantStatus, string(rows[0].Status))
+			assert.Equal(t, tc.name, rows[0].PrivateData.Execution.RequestID)
+			assert.Equal(t, int64(1), model.TaskCountAllUserTask(1, model.SyncTaskQueryParams{TaskID: pendingID}))
+			if tc.wantStatus == "SUBMIT_FAILED" {
+				consoleRecorder := httptest.NewRecorder()
+				console, _ := gin.CreateTestContext(consoleRecorder)
+				console.Request = httptest.NewRequest(http.MethodGet, "/api/task/"+pendingID+"/response", nil)
+				console.Params = gin.Params{{Key: "task_id", Value: pendingID}}
+				console.Set("id", 1)
+				GetDashboardTaskResponse(console)
+				require.Equal(t, http.StatusOK, consoleRecorder.Code)
+				assert.Contains(t, consoleRecorder.Body.String(), `"status_code":`+fmt.Sprint(tc.wantHTTP))
+				assert.NotContains(t, consoleRecorder.Body.String(), "sk-fixture-secret")
+				publicRecorder := httptest.NewRecorder()
+				public, _ := gin.CreateTestContext(publicRecorder)
+				public.Request = httptest.NewRequest(http.MethodGet, "/v1/tasks/"+pendingID, nil)
+				public.Params = gin.Params{{Key: "key", Value: pendingID}}
+				public.Set("id", 1)
+				GetTask(public)
+				assert.Equal(t, http.StatusNotFound, publicRecorder.Code)
+
+				assert.False(t, rows[0].ResultRetrievable())
+				assert.Zero(t, rows[0].Quota)
+				assert.NotEmpty(t, rows[0].FailReason)
+				assert.NotContains(t, rows[0].FailReason, "sk-fixture-secret")
+				require.NotNil(t, rows[0].PrivateData.SubmissionResponse)
+				assert.Equal(t, tc.wantHTTP, rows[0].PrivateData.SubmissionResponse.StatusCode)
+				assert.False(t, slices.ContainsFunc(model.GetAllUnFinishSyncTasks(10), func(row *model.Task) bool { return row.TaskID == pendingID }))
+				view := tasksToDto(rows, false, common.RoleCommonUser)
+				assert.Equal(t, "Task submission failed", view[0].FailReason)
+			} else {
+				assert.Equal(t, "provider-job", rows[0].GetUpstreamTaskID())
+				assert.True(t, rows[0].ResultRetrievable())
+			}
+		})
+	}
+
+	t.Run("native image validation rejection stays in drawing logs", func(t *testing.T) {
+		const path = "/api/v3/images/generations"
+		generation := pluginruntime.DefaultRegistry.Generation()
+		binding, ok := generation.LookupDeclaredRoute(http.MethodPost, path)
+		require.True(t, ok)
+		router := gin.New()
+		router.Use(func(c *gin.Context) {
+			defer common.CleanupBodyStorage(c)
+			c.Set("id", 2)
+			c.Set(pluginruntime.ContextKeyPinnedRoute, pluginruntime.PinnedRoute{Generation: generation, Plugin: binding.Plugin, Route: binding.Route})
+			c.Next()
+		})
+		router.POST(path, TrackTaskSubmission, middleware.PrepareTaskPluginRoute(), func(c *gin.Context) {
+			t.Error("invalid request reached the upstream submission handler")
+		})
+		recorder := httptest.NewRecorder()
+		request := httptest.NewRequest(http.MethodPost, path, strings.NewReader(`{}`))
+		request.Header.Set("Content-Type", "application/json")
+		router.ServeHTTP(recorder, request)
+		require.Equal(t, http.StatusBadRequest, recorder.Code)
+		assert.Empty(t, model.TaskGetAllUserTask(2, 0, 10, model.SyncTaskQueryParams{}))
+		rows, count, err := model.GetImageLogs(0, 10, model.ImageLogQuery{UserID: 2})
+		require.NoError(t, err)
+		require.Len(t, rows, 1)
+		assert.Equal(t, int64(1), count)
+		assert.Equal(t, model.TaskStatusSubmitFailed, rows[0].Status)
+	})
+
+	t.Run("stale submission follows the polling timeout configuration", func(t *testing.T) {
+		accepted := model.TaskGetAllUserTask(1, 0, 10, model.SyncTaskQueryParams{Status: string(model.TaskStatusNotStart)})
+		require.Len(t, accepted, 1)
+		accepted[0].Status, accepted[0].Progress = model.TaskStatusSuccess, "100%"
+		_, err := accepted[0].UpdateWithStatus(model.TaskStatusNotStart)
+		require.NoError(t, err)
+		stale := &model.Task{TaskID: "abandoned-submission", UserId: 1, Status: model.TaskStatusSubmitting,
+			Progress: "0%", SubmitTime: time.Now().Add(-2 * time.Minute).Unix()}
+		require.NoError(t, stale.Insert())
+		previousTimeout, previousFactory := constant.TaskTimeoutMinutes, service.GetTaskAdaptorFunc
+		t.Cleanup(func() { constant.TaskTimeoutMinutes, service.GetTaskAdaptorFunc = previousTimeout, previousFactory })
+		service.GetTaskAdaptorFunc = func(constant.TaskPlatform) service.TaskPollingAdaptor {
+			t.Error("polling contacted a provider for a provisional submission")
+			return nil
+		}
+		constant.TaskTimeoutMinutes = 0
+		assert.False(t, model.HasUnfinishedSyncTasks())
+		constant.TaskTimeoutMinutes = 1
+		assert.True(t, model.HasUnfinishedSyncTasks())
+		service.RunTaskPollingOnce(context.Background(), nil)
+		rows := model.TaskGetAllUserTask(1, 0, 10, model.SyncTaskQueryParams{TaskID: stale.TaskID})
+		require.Len(t, rows, 1)
+		assert.Equal(t, model.TaskStatusSubmitFailed, rows[0].Status)
+		assert.Zero(t, rows[0].Quota)
+		assert.False(t, model.HasUnfinishedSyncTasks())
+	})
 }

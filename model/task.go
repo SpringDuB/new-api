@@ -36,13 +36,15 @@ func (t TaskStatus) ToVideoStatus() string {
 }
 
 const (
-	TaskStatusNotStart   TaskStatus = "NOT_START"
-	TaskStatusSubmitted             = "SUBMITTED"
-	TaskStatusQueued                = "QUEUED"
-	TaskStatusInProgress            = "IN_PROGRESS"
-	TaskStatusFailure               = "FAILURE"
-	TaskStatusSuccess               = "SUCCESS"
-	TaskStatusUnknown               = "UNKNOWN"
+	TaskStatusNotStart     TaskStatus = "NOT_START"
+	TaskStatusSubmitting   TaskStatus = "SUBMITTING"
+	TaskStatusSubmitFailed TaskStatus = "SUBMIT_FAILED"
+	TaskStatusSubmitted               = "SUBMITTED"
+	TaskStatusQueued                  = "QUEUED"
+	TaskStatusInProgress              = "IN_PROGRESS"
+	TaskStatusFailure                 = "FAILURE"
+	TaskStatusSuccess                 = "SUCCESS"
+	TaskStatusUnknown                 = "UNKNOWN"
 )
 
 // TaskRefundLegacyCutoff separates tasks created before timeout refunds were
@@ -280,7 +282,12 @@ type TaskBillingContext struct {
 // ResultRetrievable reports whether retrieval surfaces (native query routes,
 // protocol retrieve endpoints, artifact projection) may serve this task.
 func (t *Task) ResultRetrievable() bool {
-	return !t.PrivateData.ResultDiscarded
+	return !t.IsSubmissionLog() && !t.PrivateData.ResultDiscarded
+}
+
+// IsSubmissionLog identifies an attempt that has no accepted upstream task.
+func (t *Task) IsSubmissionLog() bool {
+	return t.Status == TaskStatusSubmitting || t.Status == TaskStatusSubmitFailed
 }
 
 // GetUpstreamTaskID 获取上游真实 task ID（用于与 provider 通信）
@@ -472,7 +479,7 @@ func TaskGetAllTasks(startIdx int, num int, queryParams SyncTaskQueryParams) []*
 func GetTimedOutUnfinishedTasks(cutoffUnix int64, limit int) []*Task {
 	var tasks []*Task
 	err := DB.Where("progress != ?", "100%").
-		Where("status NOT IN ?", []string{TaskStatusFailure, TaskStatusSuccess}).
+		Where("status NOT IN ?", []TaskStatus{TaskStatusFailure, TaskStatusSuccess, TaskStatusSubmitFailed}).
 		Where("submit_time < ?", cutoffUnix).
 		Order("submit_time").
 		Limit(limit).
@@ -487,17 +494,13 @@ func GetAllUnFinishSyncTasks(limit int) []*Task {
 	var tasks []*Task
 	var err error
 	// get all tasks progress is not 100%
-	err = DB.Where("progress != ?", "100%").Where("status != ?", TaskStatusFailure).Where("status != ?", TaskStatusSuccess).Where("platform != ?", constant.TaskPlatformAsyncImage).Limit(limit).Order("id").Find(&tasks).Error
+	err = DB.Where("progress != ?", "100%").Where("status NOT IN ?", []TaskStatus{TaskStatusFailure, TaskStatusSuccess, TaskStatusSubmitting, TaskStatusSubmitFailed}).Where("platform != ?", constant.TaskPlatformAsyncImage).Limit(limit).Order("id").Find(&tasks).Error
 	if err != nil {
 		return nil
 	}
 	return tasks
 }
 
-// HasUnfinishedSyncTasks reports whether at least one asynchronous task is
-// still in progress. It is a cheap existence check (LIMIT 1) used to decide
-// whether the async_task_poll system task needs to run; when no task is pending
-// the scheduler skips creating a row entirely.
 func GetPendingAsyncImageTasks(limit int) ([]*Task, error) {
 	if limit <= 0 {
 		limit = 1
@@ -597,14 +600,19 @@ func LinkAsyncImageSourceTask(userID int, taskID, sourceTaskID string) (bool, er
 	return linked, err
 }
 
+// HasUnfinishedSyncTasks reports whether the polling job has tasks to poll or
+// abandoned submissions to expire.
 func HasUnfinishedSyncTasks() bool {
+	terminalOrSubmitting := []TaskStatus{TaskStatusFailure, TaskStatusSuccess, TaskStatusSubmitting, TaskStatusSubmitFailed}
+	query := DB.Model(&Task{}).Where("progress != ?", "100%")
+	if timeout := constant.TaskTimeoutMinutes; timeout > 0 {
+		query = query.Where("(status NOT IN ? OR (status = ? AND submit_time < ?))",
+			terminalOrSubmitting, TaskStatusSubmitting, time.Now().Unix()-int64(timeout)*60)
+	} else {
+		query = query.Where("status NOT IN ?", terminalOrSubmitting)
+	}
 	var id int64
-	err := DB.Model(&Task{}).
-		Where("progress != ?", "100%").
-		Where("status != ?", TaskStatusFailure).
-		Where("status != ?", TaskStatusSuccess).
-		Limit(1).
-		Pluck("id", &id).Error
+	err := query.Limit(1).Pluck("id", &id).Error
 	return err == nil && id != 0
 }
 
@@ -723,6 +731,20 @@ func (Task *Task) InsertWithContext(ctx context.Context, omitColumns ...string) 
 		tx = tx.Omit(omitColumns...)
 	}
 	return tx.Create(Task).Error
+}
+
+// FinishSubmission replaces a provisional row with an accepted task or a
+// terminal submission failure. The row can only leave SUBMITTING once.
+func (t *Task) FinishSubmission(ctx context.Context, omitColumns ...string) error {
+	result := DB.WithContext(ctx).Model(&Task{}).Where("id = ? AND status = ?", t.ID, TaskStatusSubmitting).
+		Select("*").Omit(append(omitColumns, "id")...).Updates(t)
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected != 1 {
+		return gorm.ErrRecordNotFound
+	}
+	return nil
 }
 
 type taskSnapshot struct {

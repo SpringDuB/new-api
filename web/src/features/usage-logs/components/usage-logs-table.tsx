@@ -43,6 +43,7 @@ import {
   DEFAULT_LOGS_DATA,
   LOG_TYPE_ALL_VALUE,
   LOG_TYPE_ENUM,
+  TASK_STATUS,
 } from '../constants'
 import { shouldShowBillingSource } from '../lib/billing-source'
 import { useColumnsByCategory } from '../lib/columns'
@@ -195,6 +196,21 @@ export function UsageLogsTable({ logCategory }: UsageLogsTableProps) {
       }
 
       return result.data || DEFAULT_LOGS_DATA
+    },
+    refetchInterval: (query) => {
+      if (logCategory === 'common') return false
+      const active = query.state.data?.items.some(
+        (row) =>
+          'status' in row &&
+          (row.status === TASK_STATUS.SUBMITTING ||
+            row.status === TASK_STATUS.NOT_START ||
+            row.status === TASK_STATUS.SUBMITTED ||
+            row.status === TASK_STATUS.QUEUED ||
+            row.status === TASK_STATUS.IN_PROGRESS)
+      )
+      if (active) return 5000
+      // Discover newly submitted tasks on the live page, even when it is empty.
+      return pagination.pageIndex === 0 && !searchParams.endTime ? 15000 : false
     },
     placeholderData: (previousData, previousQuery) => {
       if (

@@ -1405,7 +1405,7 @@ func applyOriginTaskIntent(c *gin.Context, intent map[string]any, meta pluginrun
 		if err != nil {
 			return &originTaskIntentError{Code: "origin_task_not_found", Message: "origin task not found or not owned by you", StatusCode: http.StatusInternalServerError}
 		}
-		if !exist || task == nil {
+		if !exist || task == nil || task.IsSubmissionLog() {
 			return &originTaskIntentError{Code: "origin_task_not_found", Message: "origin task not found or not owned by you", StatusCode: http.StatusBadRequest}
 		}
 		if _, allowed := allowedPlatform[task.Platform]; !allowed {

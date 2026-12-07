@@ -93,6 +93,16 @@ func sweepTimedOutTasks(ctx context.Context) {
 	timedOutCount := 0
 
 	for _, task := range tasks {
+		if task.Status == model.TaskStatusSubmitting {
+			task.Status = model.TaskStatusSubmitFailed
+			task.Progress = "100%"
+			task.FinishTime = now
+			task.FailReason = reason
+			if _, err := task.UpdateWithStatus(model.TaskStatusSubmitting); err != nil {
+				logger.LogError(ctx, common.LogText("Failed to expire task submission %s: %v", task.TaskID, err))
+			}
+			continue
+		}
 		isLegacy := task.SubmitTime > 0 && task.SubmitTime < model.TaskRefundLegacyCutoff
 
 		oldStatus := task.Status

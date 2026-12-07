@@ -177,6 +177,10 @@ func beginImageLogCapture(c *gin.Context) func() {
 		}
 		taskValue, _ := c.Get(imageLogTaskContextKey)
 		task, _ := taskValue.(*model.Task)
+		if entry, _ := c.Get(taskSubmissionLogKey); task == nil && entry != nil {
+			// The submission log already owns this failed request.
+			return
+		}
 		intent := imageLogRequestIntent(c) || task != nil && model.IsImageTaskAction(task.Action)
 		if task != nil && (!intent || task.Status != model.TaskStatusSuccess && task.Status != model.TaskStatusFailure) && !(task.Platform == constant.TaskPlatformAsyncImage && task.PrivateData.ImageRequestMode == "asynchronous") {
 			snapshot := service.BuildTaskResponseSnapshot(c, body, writer.Status(), writer.Header().Get("Content-Type"), kind)
@@ -360,7 +364,7 @@ func GetDashboardTaskResponse(c *gin.Context) {
 	}
 	snapshot := task.PrivateData.Response
 	submission := task.PrivateData.SubmissionResponse
-	if (service.IsGeneratedMediaTask(task.Action) || task.Platform == "image") && service.TaskUsesPublicVideoReceipt(task) {
+	if !task.IsSubmissionLog() && (service.IsGeneratedMediaTask(task.Action) || task.Platform == "image") && service.TaskUsesPublicVideoReceipt(task) {
 		// Historical captures can predate the current storage mode.
 		snapshot, submission = nil, nil
 	}
