@@ -113,7 +113,9 @@ func (m Properties) Value() (driver.Value, error) {
 type TaskPrivateData struct {
 	Key            string `json:"key,omitempty"`
 	UpstreamTaskID string `json:"upstream_task_id,omitempty"` // 上游真实 task ID
-	ResultURL      string `json:"result_url,omitempty"`       // 任务成功后的结果 URL（视频地址等）
+	// ArkVideoID is the ID sent back on a built-in Ark native video submission.
+	ArkVideoID string `json:"ark_video_id,omitempty"`
+	ResultURL  string `json:"result_url,omitempty"` // 任务成功后的结果 URL（视频地址等）
 	// Execution records safe, immutable request provenance. It lives next to
 	// other private task state so public task DTOs cannot expose it by accident.
 	Execution *TaskExecutionSnapshot `json:"execution,omitempty"`
@@ -314,7 +316,7 @@ func (p *TaskPrivateData) Scan(val any) error {
 }
 
 func (p TaskPrivateData) Value() (driver.Value, error) {
-	if p.Key == "" && p.UpstreamTaskID == "" && p.ResultURL == "" && p.AsyncImageSourceTaskID == "" && p.AsyncImageClientIP == "" &&
+	if p.Key == "" && p.UpstreamTaskID == "" && p.ArkVideoID == "" && p.ResultURL == "" && p.AsyncImageSourceTaskID == "" && p.AsyncImageClientIP == "" &&
 		p.Execution == nil && p.ClientRequest == nil && p.Response == nil && p.ImageRequestMode == "" && len(p.ImageArtifacts) == 0 && p.ArtifactArchive == nil && p.BillingSource == "" && p.SubscriptionId == 0 &&
 		p.TokenId == 0 && p.NodeName == "" && p.BillingContext == nil &&
 		!p.ResponsesBackground && len(p.PluginState) == 0 && p.PollFailures == 0 &&
@@ -651,6 +653,29 @@ func GetByTaskId(userId int, taskId string) (*Task, bool, error) {
 		return nil, false, err
 	}
 	return task, exist, err
+}
+
+// GetTaskByArkVideoID resolves a vendor receipt only for its owner and only
+// when a native Ark submission exposed that exact ID. Ambiguous IDs fail closed.
+func GetTaskByArkVideoID(userID int, id string) (*Task, error) {
+	if userID <= 0 || id == "" {
+		return nil, nil
+	}
+	lookup := "json_extract(private_data, '$.ark_video_id') = ?"
+	switch {
+	case common.UsingMainDatabase(common.DatabaseTypePostgreSQL):
+		lookup = "(private_data->>'ark_video_id') = ?"
+	case common.UsingMainDatabase(common.DatabaseTypeMySQL):
+		lookup = "CAST(JSON_UNQUOTE(JSON_EXTRACT(private_data, '$.ark_video_id')) AS BINARY) = ?"
+	}
+	var tasks []*Task
+	if err := DB.Where("user_id = ?", userID).Where(lookup, id).Limit(2).Find(&tasks).Error; err != nil {
+		return nil, err
+	}
+	if len(tasks) != 1 || tasks[0].PrivateData.ArkVideoID != id || !tasks[0].ResultRetrievable() {
+		return nil, nil
+	}
+	return tasks[0], nil
 }
 
 func GetByTaskIdsForPlatforms(userID int, platforms []constant.TaskPlatform, taskIDs []string) ([]*Task, error) {

@@ -693,6 +693,12 @@ func executeTaskSubmissionWith(
 		task.PrivateData.ClientRequest, _ = snapshot.(*model.TaskClientRequestSnapshot)
 	}
 	task.PrivateData.UpstreamTaskID = result.UpstreamTaskID
+	if _, ok := result.ClientResponse.(*pluginruntime.ArkVideoReply); ok {
+		task.PrivateData.ArkVideoID = result.UpstreamTaskID
+		if relayInfo.ChannelIsMultiKey {
+			task.PrivateData.Key = relayInfo.ApiKey
+		}
+	}
 	task.PrivateData.LecAPIPoll = result.LecAPIPoll
 	task.PrivateData.LecAPIRetryPayload = result.LecAPIRetryPayload
 	if task.Platform == "lecapi" && service.IsVideoTask(relayInfo.Action) {
@@ -814,6 +820,11 @@ func presentTaskSubmission(c *gin.Context, outcome *taskSubmissionOutcome) {
 	// A native route that relayed the vendor's event stream has answered.
 	if c.Writer.Written() {
 		diagnostics.present(outcome.Task, "native_stream")
+		return
+	}
+	if reply, ok := outcome.Result.ClientResponse.(*pluginruntime.ArkVideoReply); ok {
+		middleware.WriteArkVideoReply(c, reply)
+		diagnostics.present(outcome.Task, "native_upstream_reply")
 		return
 	}
 	otherRatios := outcome.RelayInfo.PriceData.OtherRatios()

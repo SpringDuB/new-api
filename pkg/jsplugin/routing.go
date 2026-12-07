@@ -275,6 +275,25 @@ type PinnedRoute struct {
 	Candidates []RouteBinding
 }
 
+// IsDoubaoNativeVideo matches the built-in Ark video routes, including
+// their /doubao aliases, without affecting host protocols or uploaded plugins.
+func (p PinnedRoute) IsDoubaoNativeVideo() bool {
+	if p.Plugin == nil || !p.Plugin.IsFactory() || p.Plugin.Meta.Key != "doubao" {
+		return false
+	}
+	const path = "/api/v3/contents/generations/tasks"
+	routePath := strings.TrimPrefix(p.Route.Path, "/doubao")
+	return (p.Route.Type == RouteTypeSubmit && p.Route.Method == http.MethodPost && routePath == path) ||
+		(p.Route.Type == RouteTypeQuery && p.Route.Method == http.MethodGet && routePath == path+"/:task_id")
+}
+
+// ArkVideoReply carries the original JSON bytes of an accepted upstream reply.
+type ArkVideoReply struct {
+	Status      int
+	ContentType string
+	Body        []byte
+}
+
 // PinnedEndpoint carries the exact generation and endpoint candidates selected
 // before distribution. Plugin initially names the deterministic request parser;
 // distribution may rebind it to another candidate from the same generation

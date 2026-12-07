@@ -837,8 +837,7 @@ const ERROR_CODES = {
 };
 
 export const native = {
-  // Ark's own body, sent as is for Ark to check. Ark would call callback_url
-  // back with its own task ids, which the gateway does not hand out.
+  // The gateway tracks jobs by polling and does not forward callbacks.
   createTask: function (ctx) {
     if (!ctx.body || ctx.body.kind !== "json") throw new Error("JSON body required");
     const body = ctx.body.value;
@@ -1069,7 +1068,7 @@ export function extractUsageOnSubmit(ctx, body) {
 
 export function buildQueryRequest(ctx) {
   return {
-    url: apiRoot(ctx) + "/api/v3/contents/generations/tasks/" + ctx.taskId,
+    url: apiRoot(ctx) + "/api/v3/contents/generations/tasks/" + encodeURIComponent(ctx.taskId),
     method: "GET",
     headers: { Accept: "application/json", "Content-Type": "application/json", Authorization: "Bearer " + ctx.apiKey },
   };

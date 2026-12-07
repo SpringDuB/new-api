@@ -26,6 +26,7 @@ import (
 	"github.com/QuantumNous/new-api/model"
 	pluginruntime "github.com/QuantumNous/new-api/pkg/jsplugin"
 	taskjsplugin "github.com/QuantumNous/new-api/relay/channel/task/jsplugin"
+	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	relayconstant "github.com/QuantumNous/new-api/relay/constant"
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/service"
@@ -447,6 +448,23 @@ func renderTaskPluginRouteQuery(c *gin.Context, pinned pluginruntime.PinnedRoute
 		abortTaskPluginRouteErrorDetail(c, http.StatusBadRequest, candidates[0].Route.TaskIDParam+" is required")
 		return
 	}
+	userID := common.GetContextKeyInt(c, constant.ContextKeyUserId)
+	for i, candidate := range candidates {
+		arkRoute := pluginruntime.PinnedRoute{Generation: pinned.Generation, Plugin: candidate.Plugin, Route: candidate.Route}
+		if !arkRoute.IsDoubaoNativeVideo() || taskIDs[i] == "" {
+			continue
+		}
+		task, err := model.GetTaskByArkVideoID(userID, taskIDs[i])
+		if err != nil {
+			abortTaskPluginRouteError(c, http.StatusInternalServerError)
+			return
+		}
+		if task != nil {
+			c.Set(pluginruntime.ContextKeyPinnedRoute, arkRoute)
+			queryArkVideo(c, candidate.Plugin, task)
+			return
+		}
+	}
 	ownerIndex := 0
 	if len(candidates) > 1 {
 		ownerIndex = -1
@@ -456,7 +474,7 @@ func renderTaskPluginRouteQuery(c *gin.Context, pinned pluginruntime.PinnedRoute
 				platforms = append(platforms, taskPluginLegacyPlatforms(candidate.Plugin.Meta)...)
 			}
 		}
-		tasks, err := model.GetByTaskIdsForPlatforms(common.GetContextKeyInt(c, constant.ContextKeyUserId), platforms, slices.Compact(slices.Sorted(slices.Values(taskIDs))))
+		tasks, err := model.GetByTaskIdsForPlatforms(userID, platforms, slices.Compact(slices.Sorted(slices.Values(taskIDs))))
 		if err != nil {
 			abortTaskPluginRouteError(c, http.StatusInternalServerError)
 			return
@@ -497,6 +515,66 @@ func renderTaskPluginRouteQuery(c *gin.Context, pinned pluginruntime.PinnedRoute
 		len(candidates),
 	)
 	renderTaskPluginQuery(c, pinned, requestContext, []string{taskIDs[ownerIndex]}, owner.Route.Render, false)
+}
+
+// queryArkVideo fetches the provider reply on the channel that submitted the
+// task. The background poller remains responsible for settlement and archival.
+func queryArkVideo(c *gin.Context, plugin *pluginruntime.LoadedPlugin, task *model.Task) {
+	ch, err := model.CacheGetChannel(task.ChannelId)
+	if err != nil || ch == nil || ch.Status != common.ChannelStatusEnabled {
+		abortTaskPluginRouteError(c, http.StatusBadGateway)
+		return
+	}
+	baseURL := ch.GetBaseURL()
+	if baseURL == "" {
+		baseURL = constant.GetChannelBaseURL(ch.Type)
+	}
+	settings := ch.GetSetting()
+	adaptor := taskjsplugin.New(plugin)
+	adaptor.Init(&relaycommon.RelayInfo{ChannelMeta: &relaycommon.ChannelMeta{
+		ChannelType: ch.Type, ChannelId: ch.Id, ChannelBaseUrl: baseURL, ChannelSetting: settings,
+		HeadersOverride: ch.GetHeaderOverride(),
+	}})
+	timeout := time.Duration(constant.TaskPluginProtocolTimeoutSeconds) * time.Second
+	if timeout <= 0 {
+		timeout = 10 * time.Minute
+	}
+	ctx, cancel := context.WithTimeout(c.Request.Context(), timeout)
+	defer cancel()
+	resp, err := adaptor.FetchTaskWithContext(ctx, baseURL, ch.Key, task, settings.Proxy)
+	if err != nil {
+		abortTaskPluginRouteError(c, http.StatusBadGateway)
+		return
+	}
+	defer resp.Body.Close()
+	switch {
+	case resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusGone:
+		abortTaskPluginRouteError(c, http.StatusNotFound)
+	case resp.StatusCode/100 != 2:
+		abortTaskPluginRouteError(c, http.StatusBadGateway)
+	default:
+		const limit = 1 << 20
+		body, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
+		var validated common.RawMessage
+		if err != nil || len(body) > limit || common.Unmarshal(body, &validated) != nil {
+			abortTaskPluginRouteError(c, http.StatusBadGateway)
+			return
+		}
+		c.Abort()
+		WriteArkVideoReply(c, &pluginruntime.ArkVideoReply{Status: resp.StatusCode, ContentType: resp.Header.Get("Content-Type"), Body: body})
+	}
+}
+
+// WriteArkVideoReply writes validated JSON bytes. Keep the upstream JSON media
+// type without copying unrelated headers or serving active content.
+func WriteArkVideoReply(c *gin.Context, reply *pluginruntime.ArkVideoReply) {
+	contentType := reply.ContentType
+	if mediaType, _, _ := mime.ParseMediaType(contentType); mediaType != "application/json" {
+		contentType = "application/json"
+	}
+	c.Header("Cache-Control", "private, no-store")
+	c.Header("X-Content-Type-Options", "nosniff")
+	c.Data(reply.Status, contentType, reply.Body)
 }
 
 // taskPluginOwnsTasks reports whether every task id names a retrievable task
@@ -1311,6 +1389,19 @@ func applyOriginTaskIntent(c *gin.Context, intent map[string]any, meta pluginrun
 	channelID := 0
 	for _, id := range ids {
 		task, exist, err := model.GetByTaskId(userID, id)
+		if err == nil && !exist {
+			routeValue, _ := c.Get(pluginruntime.ContextKeyPinnedRoute)
+			if route, ok := routeValue.(pluginruntime.PinnedRoute); ok && route.IsDoubaoNativeVideo() {
+				task, err = model.GetTaskByArkVideoID(userID, id)
+				exist = task != nil
+				if exist {
+					// Driver hooks match origin references by the caller's ID.
+					origin := *task
+					origin.TaskID = id
+					task = &origin
+				}
+			}
+		}
 		if err != nil {
 			return &originTaskIntentError{Code: "origin_task_not_found", Message: "origin task not found or not owned by you", StatusCode: http.StatusInternalServerError}
 		}

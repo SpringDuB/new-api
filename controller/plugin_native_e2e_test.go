@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -25,6 +27,8 @@ import (
 	"github.com/glebarez/sqlite"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gorm.io/driver/mysql"
+	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 )
 
@@ -444,6 +448,221 @@ func TestDoubaoPrivateImageStreamSettlement(t *testing.T) {
 			} else {
 				assert.Empty(t, consumeLogs)
 			}
+		})
+	}
+}
+
+func TestDoubaoNativeVideoUpstreamResponse(t *testing.T) {
+	const (
+		path       = "/api/v3/contents/generations/tasks"
+		arkID      = "cgt-ark-123"
+		modelName  = "doubao-seedance-1-0-pro-250528"
+		submitBody = "{\n  \"id\": \"" + arkID + "\", \"extra\": 9007199254740993\n}\n"
+		queryBody  = "{\n  \"id\": \"" + arkID + "\", \"status\": \"succeeded\", \"content\": {\"video_url\": \"https://cdn.example/result.mp4?signature=ark\"}, \"extra\": 9007199254740993\n}\n"
+	)
+	gin.SetMode(gin.TestMode)
+	configureMediaDeliveryTestOSS(t, "video/mp4")
+	allowPrivateTaskMediaTest(t)
+	service.InitHttpClient()
+	var queryCalls atomic.Int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		assert.Equal(t, "Bearer ark-key", r.Header.Get("Authorization"))
+		switch {
+		case r.Method == http.MethodPost && r.URL.Path == path:
+			var request struct {
+				Content []struct {
+					Type  string `json:"type"`
+					Draft struct {
+						ID string `json:"id"`
+					} `json:"draft_task"`
+				} `json:"content"`
+			}
+			if !assert.NoError(t, common.DecodeJson(r.Body, &request)) {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			w.WriteHeader(http.StatusCreated)
+			for _, item := range request.Content {
+				if item.Type == "draft_task" {
+					assert.Equal(t, arkID, item.Draft.ID)
+					_, _ = io.WriteString(w, `{"id":"cgt-final-456"}`)
+					return
+				}
+			}
+			_, _ = io.WriteString(w, submitBody)
+		case r.Method == http.MethodGet && r.URL.Path == path+"/"+arkID:
+			queryCalls.Add(1)
+			_, _ = io.WriteString(w, queryBody)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(upstream.Close)
+
+	previousDB, previousLogDB := model.DB, model.LOG_DB
+	previousRedis, previousMemory := common.RedisEnabled, common.MemoryCacheEnabled
+	previousPrices := ratio_setting.ModelPrice2JSONString()
+	t.Cleanup(func() {
+		model.DB, model.LOG_DB = previousDB, previousLogDB
+		common.RedisEnabled, common.MemoryCacheEnabled = previousRedis, previousMemory
+		require.NoError(t, ratio_setting.UpdateModelPriceByJSONString(previousPrices))
+	})
+	common.RedisEnabled, common.MemoryCacheEnabled = false, false
+	require.NoError(t, ratio_setting.UpdateModelPriceByJSONString(`{"`+modelName+`":0.02}`))
+
+	for _, dialect := range []common.DatabaseType{common.DatabaseTypeSQLite, common.DatabaseTypeMySQL, common.DatabaseTypePostgreSQL} {
+		t.Run(string(dialect), func(t *testing.T) {
+			var driver gorm.Dialector
+			switch dialect {
+			case common.DatabaseTypeSQLite:
+				driver = sqlite.Open(":memory:")
+			case common.DatabaseTypeMySQL:
+				dsn := os.Getenv("TEST_MYSQL_DSN")
+				if dsn == "" {
+					t.Skip("TEST_MYSQL_DSN is not configured")
+				}
+				driver = mysql.Open(dsn)
+			case common.DatabaseTypePostgreSQL:
+				dsn := os.Getenv("TEST_POSTGRES_DSN")
+				if dsn == "" {
+					t.Skip("TEST_POSTGRES_DSN is not configured")
+				}
+				driver = postgres.Open(dsn)
+			}
+			database, err := gorm.Open(driver, &gorm.Config{})
+			require.NoError(t, err)
+			sqlDB, err := database.DB()
+			require.NoError(t, err)
+			t.Cleanup(func() { assert.NoError(t, sqlDB.Close()) })
+			sqlDB.SetMaxOpenConns(1)
+			versionQuery := "SELECT VERSION()"
+			if dialect == common.DatabaseTypeSQLite {
+				versionQuery = "SELECT sqlite_version()"
+			}
+			var version string
+			require.NoError(t, database.Raw(versionQuery).Scan(&version).Error)
+			t.Log(version)
+			require.NoError(t, database.AutoMigrate(&model.User{}, &model.Channel{}, &model.Task{}, &model.Log{}))
+			model.DB, model.LOG_DB = database, database
+			previousMain, previousLog := common.MainDatabaseType(), common.LogDatabaseType()
+			common.SetDatabaseTypes(dialect, dialect)
+			t.Cleanup(func() { common.SetDatabaseTypes(previousMain, previousLog) })
+			user := model.User{Username: "ark-native-" + common.GetRandomString(8), AffCode: common.GetRandomString(8), Group: "default", Quota: 1_000_000}
+			require.NoError(t, database.Create(&user).Error)
+			t.Cleanup(func() {
+				assert.NoError(t, database.Where("user_id = ?", user.Id).Delete(&model.Task{}).Error)
+				assert.NoError(t, database.Where("user_id = ?", user.Id).Delete(&model.Log{}).Error)
+				assert.NoError(t, database.Unscoped().Delete(&user).Error)
+			})
+			channel := model.Channel{Type: constant.ChannelTypeDoubaoVideo, Name: "ark-native", Key: "ark-key", BaseURL: &upstream.URL,
+				Status: common.ChannelStatusEnabled, Models: modelName, Group: "default"}
+			require.NoError(t, database.Create(&channel).Error)
+			t.Cleanup(func() { assert.NoError(t, database.Delete(&channel).Error) })
+			generation := pluginruntime.DefaultRegistry.Generation()
+			require.NotNil(t, generation)
+
+			newRequest := func(method, route, requestPath, body string, userID int) (*gin.Context, *httptest.ResponseRecorder) {
+				binding, found := generation.LookupDeclaredRoute(method, route)
+				require.True(t, found)
+				recorder := httptest.NewRecorder()
+				c, _ := gin.CreateTestContext(recorder)
+				c.Request = httptest.NewRequest(method, requestPath, strings.NewReader(body))
+				c.Request.Header.Set("Content-Type", "application/json")
+				c.Set(pluginruntime.ContextKeyPinnedRoute, pluginruntime.PinnedRoute{Generation: generation, Plugin: binding.Plugin, Route: binding.Route})
+				common.SetContextKey(c, constant.ContextKeyUserId, userID)
+				common.SetContextKey(c, constant.ContextKeyUserGroup, "default")
+				common.SetContextKey(c, constant.ContextKeyUsingGroup, "default")
+				common.SetContextKey(c, constant.ContextKeyTokenGroup, "default")
+				common.SetContextKey(c, constant.ContextKeyUserQuota, user.Quota)
+				return c, recorder
+			}
+			c, recorder := newRequest(http.MethodPost, path, path,
+				`{"model":"`+modelName+`","content":[{"type":"text","text":"A lighthouse"}]}`, user.Id)
+			middleware.PrepareTaskPluginRoute()(c)
+			require.False(t, c.IsAborted(), recorder.Body.String())
+			billing := &nativeRouteBilling{userID: user.Id}
+			publicID := model.GenerateTaskID()
+			submit := func(c *gin.Context, id string, billing *nativeRouteBilling) *taskSubmissionOutcome {
+				require.Nil(t, middleware.SetupContextForSelectedChannel(c, &channel, modelName))
+				info := &relaycommon.RelayInfo{UserId: user.Id, UserGroup: "default", UsingGroup: "default", UserQuota: user.Quota, TokenGroup: "default",
+					OriginModelName: modelName, Billing: billing,
+					TaskRelayInfo: &relaycommon.TaskRelayInfo{Action: c.GetString("task_action"), PublicTaskID: id, LockedChannel: &channel}}
+				require.Nil(t, relay.ApplyChannelPin(c, info))
+				outcome, taskErr := executeTaskSubmissionWith(c, info, relay.RelayTaskSubmit)
+				require.Nil(t, taskErr)
+				require.False(t, c.Writer.Written())
+				return outcome
+			}
+			outcome := submit(c, publicID, billing)
+			require.Equal(t, []string{"reserve", "settle"}, billing.events)
+			presentTaskSubmission(c, outcome)
+			assert.Equal(t, http.StatusCreated, recorder.Code)
+			assert.Equal(t, "application/json; charset=utf-8", recorder.Header().Get("Content-Type"))
+			assert.Equal(t, submitBody, recorder.Body.String())
+
+			var persisted model.Task
+			require.NoError(t, database.Where("task_id = ?", publicID).First(&persisted).Error)
+			assert.Equal(t, arkID, persisted.GetUpstreamTaskID())
+			before := queryCalls.Load()
+			for _, candidate := range []struct {
+				prefix         string
+				userID, status int
+			}{
+				{"", user.Id, http.StatusOK}, {"/doubao", user.Id, http.StatusOK}, {"", user.Id + 1, http.StatusNotFound},
+			} {
+				query, reply := newRequest(http.MethodGet, candidate.prefix+path+"/:task_id", candidate.prefix+path+"/"+arkID, "", candidate.userID)
+				query.Params = gin.Params{{Key: fmt.Sprintf("s%d", 5+strings.Count(candidate.prefix, "/")), Value: arkID}}
+				middleware.PrepareTaskPluginRoute()(query)
+				require.True(t, query.IsAborted())
+				assert.Equal(t, candidate.status, reply.Code, reply.Body.String())
+				if candidate.status == http.StatusOK {
+					assert.Equal(t, queryBody, reply.Body.String())
+				}
+			}
+			assert.Equal(t, before+2, queryCalls.Load())
+
+			// A draft reference uses the upstream ID returned to the client,
+			// while origin affinity still pins the owner task's channel.
+			draft, draftReply := newRequest(http.MethodPost, "/doubao"+path, "/doubao"+path,
+				`{"model":"`+modelName+`","content":[{"type":"draft_task","draft_task":{"id":"`+arkID+`"}}]}`, user.Id)
+			middleware.PrepareTaskPluginRoute()(draft)
+			require.False(t, draft.IsAborted(), draftReply.Body.String())
+			pin, found, _ := service.GetChannelConstraints(draft).ResolvedPin()
+			require.True(t, found)
+			assert.Equal(t, channel.Id, pin.ChannelId)
+			presentTaskSubmission(draft, submit(draft, model.GenerateTaskID(), &nativeRouteBilling{userID: user.Id}))
+			assert.Equal(t, http.StatusCreated, draftReply.Code)
+			assert.Equal(t, `{"id":"cgt-final-456"}`, draftReply.Body.String())
+
+			// The same upstream receipt remains wrapped on the OpenAI route.
+			videoReply := httptest.NewRecorder()
+			video, _ := gin.CreateTestContext(videoReply)
+			video.Request = httptest.NewRequest(http.MethodPost, "/v1/videos", strings.NewReader(`{"model":"`+modelName+`","prompt":"A lighthouse"}`))
+			video.Request.Header.Set("Content-Type", "application/json")
+			common.SetContextKey(video, constant.ContextKeyUserId, user.Id)
+			middleware.PinTaskPluginEndpoint()(video)
+			middleware.PrepareTaskPluginEndpoint()(video)
+			require.False(t, video.IsAborted(), videoReply.Body.String())
+			videoID := model.GenerateTaskID()
+			presentTaskSubmission(video, submit(video, videoID, &nativeRouteBilling{userID: user.Id}))
+			assert.Equal(t, http.StatusOK, videoReply.Code)
+			assert.Contains(t, videoReply.Body.String(), `"id":"`+videoID+`"`)
+			assert.NotContains(t, videoReply.Body.String(), arkID)
+
+			// The OpenAI task sharing the vendor ID does not make the native
+			// receipt ambiguous. A second exposed receipt for the owner does.
+			native, err := model.GetTaskByArkVideoID(user.Id, arkID)
+			require.NoError(t, err)
+			require.NotNil(t, native)
+			assert.Equal(t, publicID, native.TaskID)
+			duplicate := model.Task{UserId: user.Id, TaskID: model.GenerateTaskID(), ChannelId: channel.Id, Platform: persisted.Platform, PrivateData: persisted.PrivateData}
+			require.NoError(t, duplicate.Insert())
+			query, reply := newRequest(http.MethodGet, path+"/:task_id", path+"/"+arkID, "", user.Id)
+			query.Params = gin.Params{{Key: "s5", Value: arkID}}
+			middleware.PrepareTaskPluginRoute()(query)
+			assert.Equal(t, http.StatusNotFound, reply.Code)
+			assert.Equal(t, before+2, queryCalls.Load())
 		})
 	}
 }
