@@ -43,6 +43,8 @@ const imageEditForm = [
   `prompt=${editPrompt}`,
 ]
 const videoTask = { id: taskId, object: 'video' }
+const arkVideoPath = `/doubao${ARK_VIDEO_PATH}` as const
+const arkTaskId = 'task_rCDBZITr6Q5IVeMKtRyfEU0wvgUmUPHv'
 const arkModel = 'doubao-seedance-2-0-260128'
 const arkEditModel = 'doubao-seedance-2-5-260628'
 const arkPrompt = {
@@ -62,17 +64,32 @@ const arkFirstFrame = {
   image_url: { url: 'https://example.com/first.png' },
 }
 const arkSucceeded = {
-  id: taskId,
-  model: arkModel,
-  status: 'succeeded',
   content: {
-    video_url: 'https://example.com/result.mp4',
-    last_frame_url: 'https://example.com/last-frame.jpg',
+    video_url:
+      'https://ark-acg-beijing.tos-cn-beijing.volces.com/doubao-seedance-2-5/cgt-20261207004713-w6x57.mp4?[REDACTED]',
   },
-  resolution: '720p',
-  ratio: '16:9',
+  created_at: 1796575630,
+  'doubao-id': 'cgt-20261207004711-ot7cg',
+  draft: false,
   duration: 5,
-  usage: { completion_tokens: 108000, total_tokens: 108000 },
+  execution_expires_after: 172800,
+  framespersecond: 24,
+  generate_audio: true,
+  group_ratio: 0.41,
+  id: arkTaskId,
+  model: 'doubao-seedance-2-5-260628',
+  output_format: 'mp4',
+  priority: 9,
+  ratio: '9:16',
+  resolution: '720p',
+  seed: 73970,
+  service_tier: 'default',
+  status: 'succeeded',
+  updated_at: 1796575983,
+  usage: {
+    completion_tokens: 104166,
+    total_tokens: 104166,
+  },
 }
 const imageTask = { id: taskId, object: 'image.task', created_at: 1710000000 }
 const videoContentHeaders = 'Content-Type: video/mp4\nContent-Length: 7340032'
@@ -422,10 +439,10 @@ export function getMediaReferenceSections(t: TFunction): ReferenceSection[] {
           id: 'ark-video-create',
           title: t('Generate video with Volcengine Ark'),
           summary: t(
-            'Submit an asynchronous Seedance task with your gateway API key and a model enabled on an Ark channel. The /doubao prefix routes the request directly to the Doubao plugin.'
+            'Submit an asynchronous Seedance task with your gateway API key and a model enabled on an Ark channel. The /doubao prefix routes the request directly to the Doubao plugin. The path without /doubao also works.'
           ),
           method: 'POST',
-          path: ARK_VIDEO_PATH,
+          path: arkVideoPath,
           auth: 'bearer',
           catalog: 'ark-video',
           fields: [
@@ -434,7 +451,7 @@ export function getMediaReferenceSections(t: TFunction): ReferenceSection[] {
               type: 'string',
               required: true,
               description: t(
-                'Use a Seedance model ID or alias enabled on this gateway.'
+                'Use a Seedance model enabled on this gateway and accepted by the upstream channel. The submitted model value is forwarded as provided.'
               ),
             },
             {
@@ -552,13 +569,13 @@ export function getMediaReferenceSections(t: TFunction): ReferenceSection[] {
               type: 'boolean',
               required: false,
               description: t(
-                'Create a 480p Seedance 2.5 draft. To create a final video, submit content with type: draft_task and put the successful draft’s gateway ID in draft_task.id.'
+                'Create a 480p Seedance 2.5 draft. To create a final video, submit content with type: draft_task and put the successfully generated draft’s Ark ID in draft_task.id.'
               ),
             },
           ],
-          response: { id: taskId },
+          response: { id: arkTaskId },
           responseNote: t(
-            'HTTP 200 means the task was submitted. Save the gateway id and poll the query endpoint. callback_url is unsupported.'
+            'The gateway forwards the request JSON as received. Save the upstream response id for polling.'
           ),
           relatedIds: ['ark-video-status', 'video-create'],
           examples: [
@@ -681,15 +698,25 @@ export function getMediaReferenceSections(t: TFunction): ReferenceSection[] {
           id: 'ark-video-status',
           title: t('Check an Ark video task'),
           summary: t(
-            'Use the id returned by the gateway to track the task and retrieve download links.'
+            'Use the Ark id returned by the native create endpoint and a gateway API key for the same account.'
           ),
           method: 'GET',
-          path: `${ARK_VIDEO_PATH}/{task_id}`,
-          examplePath: `${ARK_VIDEO_PATH}/${taskId}`,
+          path: `${arkVideoPath}/{task_id}`,
+          examplePath: `${arkVideoPath}/${arkTaskId}`,
           auth: 'bearer',
-          fields: [taskIdField],
+          fields: [
+            {
+              ...taskIdField,
+              description: t(
+                'Use the exact id from the native Ark create response, regardless of its prefix.'
+              ),
+            },
+          ],
           response: arkSucceeded,
           responseNote: [
+            t(
+              'The gateway forwards the upstream JSON and HTTP status, including error responses and extra fields such as doubao-id and group_ratio. This also applies with OSS delivery enabled.'
+            ),
             t(
               'Poll every few seconds while status is queued or running. Stop at succeeded, failed, expired, or cancelled. On failure, check error.code and error.message when present.'
             ),
@@ -697,7 +724,7 @@ export function getMediaReferenceSections(t: TFunction): ReferenceSection[] {
               'On success, download content.video_url. If requested, the last frame appears at content.last_frame_url. Original Ark download URLs expire after 24 hours.'
             ),
             t(
-              'With OSS delivery enabled, the gateway returns object: video. Poll while queued or in_progress. At completed, read the top-level url. Stop at failed.'
+              'Tasks created before native passthrough can still be queried with their original gateway task ID. With OSS delivery enabled, those tasks may return object: video with a top-level url at completed.'
             ),
           ].join('\n\n'),
           relatedIds: ['ark-video-create'],
@@ -715,7 +742,7 @@ export function getMediaReferenceSections(t: TFunction): ReferenceSection[] {
               description: t(
                 'The task has been submitted. Poll the same URL again.'
               ),
-              response: { id: taskId, status: 'queued' },
+              response: { id: arkTaskId, status: 'queued' },
             },
             {
               id: 'running',
@@ -723,7 +750,7 @@ export function getMediaReferenceSections(t: TFunction): ReferenceSection[] {
               description: t(
                 'The task is still running. Poll the same URL again.'
               ),
-              response: { id: taskId, model: arkModel, status: 'running' },
+              response: { id: arkTaskId, model: arkModel, status: 'running' },
             },
             {
               id: 'failed',
@@ -732,25 +759,9 @@ export function getMediaReferenceSections(t: TFunction): ReferenceSection[] {
                 'Stop polling and inspect error.code and error.message.'
               ),
               response: {
-                id: taskId,
+                id: arkTaskId,
                 status: 'failed',
                 error: { code: 'InternalServiceError', message: 'task failed' },
-              },
-            },
-            {
-              id: 'oss-completed',
-              title: t('Completed with OSS delivery'),
-              description: t(
-                'Download the video from the top-level url. Link expiry depends on the gateway configuration.'
-              ),
-              response: {
-                ...videoTask,
-                model: arkModel,
-                status: 'completed',
-                progress: 100,
-                created_at: 1710000000,
-                completed_at: 1710000060,
-                url: 'https://storage.example.com/result.mp4',
               },
             },
           ],

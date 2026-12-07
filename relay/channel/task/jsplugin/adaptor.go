@@ -368,12 +368,25 @@ func (a *TaskAdaptor) BuildRequestURL(info *relaycommon.RelayInfo) (string, erro
 	return a.submit.URL, pluginruntime.ValidateRequestURL(a.submit.URL, info.ChannelBaseUrl, a.plugin.Meta.AllowedHosts)
 }
 
-func (a *TaskAdaptor) BuildRequestHeader(_ *gin.Context, req *http.Request, _ *relaycommon.RelayInfo) error {
+func (a *TaskAdaptor) isNativeArkVideo(c *gin.Context) bool {
+	if c == nil {
+		return false
+	}
+	value, _ := c.Get(pluginruntime.ContextKeyPinnedRoute)
+	pinned, _ := value.(pluginruntime.PinnedRoute)
+	return pinned.Plugin == a.plugin && pinned.IsDoubaoNativeVideo()
+}
+
+func (a *TaskAdaptor) BuildRequestHeader(c *gin.Context, req *http.Request, _ *relaycommon.RelayInfo) error {
 	if a.submit == nil {
 		return fmt.Errorf("plugin submit request was not built")
 	}
 	for name, value := range a.submit.Headers {
 		req.Header.Set(name, value)
+	}
+	if a.isNativeArkVideo(c) {
+		req.URL.RawQuery, req.URL.ForceQuery = c.Request.URL.RawQuery, c.Request.URL.ForceQuery
+		req.Header.Set("Content-Type", c.GetHeader("Content-Type"))
 	}
 	// Only the host knows the boundary of the rebuilt multipart body.
 	if a.submit.BodyType == "multipart" {
@@ -386,6 +399,14 @@ func (a *TaskAdaptor) BuildRequestBody(c *gin.Context, info *relaycommon.RelayIn
 	descriptor, err := a.buildSubmit(c, info)
 	if err != nil {
 		return nil, err
+	}
+	if a.isNativeArkVideo(c) {
+		prepared, _ := c.Get(pluginruntime.ContextKeyRouteRequest)
+		request, _ := prepared.(pluginruntime.RouteRequestContext)
+		if len(request.BodyText) == 0 {
+			return nil, errors.New("missing native Ark video request body")
+		}
+		return bytes.NewReader(request.BodyText), nil
 	}
 	if descriptor.BodyType == "multipart" {
 		if a.submitBody != nil {
@@ -917,10 +938,8 @@ func (a *TaskAdaptor) ParseResponse(c *gin.Context, resp *http.Response, info *r
 	logger.LogDebug(c, "task_plugin subsystem=adaptor event=parse_submit_complete plugin=%q status=%d task_data_bytes=%d immediate=%t elapsed_ms=%d",
 		a.plugin.Meta.Key, resp.StatusCode, len(taskData), parsed.Immediate != nil, time.Since(started).Milliseconds())
 	if parsed.Immediate == nil {
-		routeValue, _ := c.Get(pluginruntime.ContextKeyPinnedRoute)
-		route, _ := routeValue.(pluginruntime.PinnedRoute)
-		if len(rawJSON) > 0 && resp.StatusCode/100 == 2 && route.Plugin == a.plugin && route.IsDoubaoNativeVideo() {
-			response.ClientResponse = &pluginruntime.ArkVideoReply{
+		if len(rawJSON) > 0 && resp.StatusCode/100 == 2 && a.isNativeArkVideo(c) {
+			response.ClientResponse = &dto.TaskUpstreamReply{
 				Status: resp.StatusCode, ContentType: resp.Header.Get("Content-Type"), Body: rawJSON,
 			}
 		}
@@ -1007,10 +1026,10 @@ func (a *TaskAdaptor) FetchBatchTasks(baseURL, key string, tasks []*model.Task, 
 }
 
 func (a *TaskAdaptor) FetchTask(baseURL, key string, task *model.Task, proxy string) (*http.Response, error) {
-	return a.FetchTaskWithContext(context.Background(), baseURL, key, task, proxy)
+	return a.FetchTaskWithContext(context.Background(), baseURL, key, task, proxy, nil)
 }
 
-func (a *TaskAdaptor) FetchTaskWithContext(requestContext context.Context, baseURL, key string, task *model.Task, proxy string) (*http.Response, error) {
+func (a *TaskAdaptor) FetchTaskWithContext(requestContext context.Context, baseURL, key string, task *model.Task, proxy string, clientURL *url.URL) (*http.Response, error) {
 	if task != nil && task.PrivateData.Key != "" {
 		key = task.PrivateData.Key
 	}
@@ -1021,6 +1040,14 @@ func (a *TaskAdaptor) FetchTaskWithContext(requestContext context.Context, baseU
 	descriptor, err := a.requestDescriptor(pluginruntime.WithFetcher(requestContext, a.hookFetcher(baseURL, proxy)), "buildQueryRequest", ctx)
 	if err != nil {
 		return nil, err
+	}
+	if clientURL != nil {
+		upstreamURL, err := url.Parse(descriptor.URL)
+		if err != nil {
+			return nil, err
+		}
+		upstreamURL.RawQuery, upstreamURL.ForceQuery = clientURL.RawQuery, clientURL.ForceQuery
+		descriptor.URL = upstreamURL.String()
 	}
 	return a.doFetchDescriptor(requestContext, baseURL, key, proxy, descriptor)
 }

@@ -454,11 +454,13 @@ func TestDoubaoPrivateImageStreamSettlement(t *testing.T) {
 
 func TestDoubaoNativeVideoUpstreamResponse(t *testing.T) {
 	const (
-		path       = "/api/v3/contents/generations/tasks"
-		arkID      = "cgt-ark-123"
-		modelName  = "doubao-seedance-1-0-pro-250528"
-		submitBody = "{\n  \"id\": \"" + arkID + "\", \"extra\": 9007199254740993\n}\n"
-		queryBody  = "{\n  \"id\": \"" + arkID + "\", \"status\": \"succeeded\", \"content\": {\"video_url\": \"https://cdn.example/result.mp4?signature=ark\"}, \"extra\": 9007199254740993\n}\n"
+		path          = "/api/v3/contents/generations/tasks"
+		arkID         = "task_vendor_opaque_id"
+		modelName     = "doubao-seedance-1-0-pro-250528"
+		submitBody    = "{\n  \"id\": \"" + arkID + "\", \"extra\": 9007199254740993\n}\n"
+		queryBody     = "{\n  \"id\": \"" + arkID + "\", \"doubao-id\": \"cgt-ark-123\", \"group_ratio\": 0.41, \"status\": \"succeeded\", \"content\": {\"video_url\": \"https://cdn.example/result.mp4?signature=ark\"}, \"extra\": 9007199254740993\n}\n"
+		requestBody   = "{\n  \"model\": \"" + modelName + "\", \"content\": [{\"type\":\"text\",\"text\":\"中文提示词\"}], \"generate_audio\": false, \"callback_url\": \"https://client.example/hook\", \"extra\": 9007199254740993\n}\n"
+		upstreamError = "{\n  \"error\": {\"code\": \"InvalidParameter\", \"message\": \"provider detail\"}, \"request_id\": \"upstream-req\"\n}\n"
 	)
 	gin.SetMode(gin.TestMode)
 	configureMediaDeliveryTestOSS(t, "video/mp4")
@@ -470,6 +472,20 @@ func TestDoubaoNativeVideoUpstreamResponse(t *testing.T) {
 		assert.Equal(t, "Bearer ark-key", r.Header.Get("Authorization"))
 		switch {
 		case r.Method == http.MethodPost && r.URL.Path == path:
+			raw, err := io.ReadAll(r.Body)
+			if !assert.NoError(t, err) {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			switch r.URL.RawQuery {
+			case "reject=1":
+				assert.Equal(t, requestBody, string(raw))
+				w.WriteHeader(http.StatusUnprocessableEntity)
+				_, _ = io.WriteString(w, upstreamError)
+				return
+			case "opaque=%2b%20":
+				assert.Equal(t, requestBody, string(raw))
+			}
 			var request struct {
 				Content []struct {
 					Type  string `json:"type"`
@@ -478,7 +494,7 @@ func TestDoubaoNativeVideoUpstreamResponse(t *testing.T) {
 					} `json:"draft_task"`
 				} `json:"content"`
 			}
-			if !assert.NoError(t, common.DecodeJson(r.Body, &request)) {
+			if !assert.NoError(t, common.Unmarshal(raw, &request)) {
 				w.WriteHeader(http.StatusBadRequest)
 				return
 			}
@@ -492,8 +508,15 @@ func TestDoubaoNativeVideoUpstreamResponse(t *testing.T) {
 			}
 			_, _ = io.WriteString(w, submitBody)
 		case r.Method == http.MethodGet && r.URL.Path == path+"/"+arkID:
-			queryCalls.Add(1)
-			_, _ = io.WriteString(w, queryBody)
+			switch r.URL.RawQuery {
+			case "reject=1":
+				w.WriteHeader(http.StatusTooManyRequests)
+				_, _ = io.WriteString(w, upstreamError)
+			default:
+				assert.Equal(t, "opaque=%2b%20", r.URL.RawQuery)
+				queryCalls.Add(1)
+				_, _ = io.WriteString(w, queryBody)
+			}
 		default:
 			http.NotFound(w, r)
 		}
@@ -577,8 +600,7 @@ func TestDoubaoNativeVideoUpstreamResponse(t *testing.T) {
 				common.SetContextKey(c, constant.ContextKeyUserQuota, user.Quota)
 				return c, recorder
 			}
-			c, recorder := newRequest(http.MethodPost, path, path,
-				`{"model":"`+modelName+`","content":[{"type":"text","text":"A lighthouse"}]}`, user.Id)
+			c, recorder := newRequest(http.MethodPost, path, path+"?opaque=%2b%20", requestBody, user.Id)
 			billing := &nativeRouteBilling{userID: user.Id}
 			var publicID string
 			submit := func(c *gin.Context, id string, billing *nativeRouteBilling) *taskSubmissionOutcome {
@@ -617,7 +639,7 @@ func TestDoubaoNativeVideoUpstreamResponse(t *testing.T) {
 			}{
 				{"", user.Id, http.StatusOK}, {"/doubao", user.Id, http.StatusOK}, {"", user.Id + 1, http.StatusNotFound},
 			} {
-				query, reply := newRequest(http.MethodGet, candidate.prefix+path+"/:task_id", candidate.prefix+path+"/"+arkID, "", candidate.userID)
+				query, reply := newRequest(http.MethodGet, candidate.prefix+path+"/:task_id", candidate.prefix+path+"/"+arkID+"?opaque=%2b%20", "", candidate.userID)
 				query.Params = gin.Params{{Key: fmt.Sprintf("s%d", 5+strings.Count(candidate.prefix, "/")), Value: arkID}}
 				middleware.PrepareTaskPluginRoute()(query)
 				require.True(t, query.IsAborted())
@@ -627,6 +649,25 @@ func TestDoubaoNativeVideoUpstreamResponse(t *testing.T) {
 				}
 			}
 			assert.Equal(t, before+2, queryCalls.Load())
+
+			failedQuery, failedQueryReply := newRequest(http.MethodGet, path+"/:task_id", path+"/"+arkID+"?reject=1", "", user.Id)
+			failedQuery.Params = gin.Params{{Key: "s5", Value: arkID}}
+			middleware.PrepareTaskPluginRoute()(failedQuery)
+			assert.Equal(t, http.StatusTooManyRequests, failedQueryReply.Code)
+			assert.Equal(t, upstreamError, failedQueryReply.Body.String())
+
+			failedSubmit, failedSubmitReply := newRequest(http.MethodPost, path, path+"?reject=1", requestBody, user.Id)
+			middleware.PrepareTaskPluginRoute()(failedSubmit)
+			require.False(t, failedSubmit.IsAborted())
+			require.Nil(t, middleware.SetupContextForSelectedChannel(failedSubmit, &channel, modelName))
+			failedInfo := &relaycommon.RelayInfo{UserId: user.Id, UserGroup: "default", UsingGroup: "default", UserQuota: user.Quota,
+				TokenGroup: "default", OriginModelName: modelName, Billing: &nativeRouteBilling{userID: user.Id},
+				TaskRelayInfo: &relaycommon.TaskRelayInfo{Action: failedSubmit.GetString("task_action"), LockedChannel: &channel}}
+			_, taskErr := executeTaskSubmissionWith(failedSubmit, failedInfo, relay.RelayTaskSubmit)
+			require.NotNil(t, taskErr)
+			respondTaskSubmissionError(failedSubmit, taskErr)
+			assert.Equal(t, http.StatusUnprocessableEntity, failedSubmitReply.Code)
+			assert.Equal(t, upstreamError, failedSubmitReply.Body.String())
 
 			// A draft reference uses the upstream ID returned to the client,
 			// while origin affinity still pins the owner task's channel.

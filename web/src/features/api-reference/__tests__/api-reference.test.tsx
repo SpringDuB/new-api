@@ -567,7 +567,7 @@ it('documents native Ark requests and polling even without a published catalog m
   await user.click(screen.getByRole('tab', { name: 'First and last frames' }))
   await user.click(screen.getByRole('button', { name: 'Copy request' }))
   const curl = await navigator.clipboard.readText()
-  expect(curl).toContain('/api/v3/contents/generations/tasks')
+  expect(curl).toContain('/doubao/api/v3/contents/generations/tasks')
   expect(JSON.parse(curl.split("--data '")[1].slice(0, -1))).toMatchObject({
     content: [
       { type: 'text' },
@@ -584,7 +584,13 @@ it('documents native Ark requests and polling even without a published catalog m
     ],
     return_last_frame: true,
   })
-  expect(screen.getByText(/callback_url is unsupported/)).toBeVisible()
+  expect(
+    screen.getByText(/forwards the request JSON as received/)
+  ).toBeVisible()
+  await user.click(screen.getByRole('tab', { name: 'Response' }))
+  await user.click(screen.getByRole('button', { name: 'Copy response' }))
+  const { id } = JSON.parse(await navigator.clipboard.readText())
+  expect(id).toBe('task_rCDBZITr6Q5IVeMKtRyfEU0wvgUmUPHv')
 
   await user.click(
     within(screen.getByRole('region', { name: 'Related endpoints' })).getByRole(
@@ -593,23 +599,43 @@ it('documents native Ark requests and polling even without a published catalog m
     )
   )
   expect(router.state.location.href).toBe('/docs?endpoint=ark-video-status')
+  await user.click(screen.getByRole('tab', { name: 'Request' }))
+  await user.click(screen.getByRole('button', { name: 'Copy request' }))
+  expect(await navigator.clipboard.readText()).toContain(
+    `/doubao/api/v3/contents/generations/tasks/${id}`
+  )
+  expect(
+    screen.getByText(/also applies with OSS delivery enabled/)
+  ).toBeVisible()
+  await user.click(screen.getByRole('tab', { name: 'Response' }))
   await user.click(screen.getByRole('button', { name: 'Copy response' }))
-  expect(JSON.parse(await navigator.clipboard.readText())).toMatchObject({
-    id: 'task_example',
-    status: 'succeeded',
+  expect(JSON.parse(await navigator.clipboard.readText())).toEqual({
     content: {
-      video_url: expect.any(String),
-      last_frame_url: expect.any(String),
+      video_url:
+        'https://ark-acg-beijing.tos-cn-beijing.volces.com/doubao-seedance-2-5/cgt-20261207004713-w6x57.mp4?[REDACTED]',
     },
+    created_at: 1796575630,
+    'doubao-id': 'cgt-20261207004711-ot7cg',
+    draft: false,
+    duration: 5,
+    execution_expires_after: 172800,
+    framespersecond: 24,
+    generate_audio: true,
+    group_ratio: 0.41,
+    id,
+    model: 'doubao-seedance-2-5-260628',
+    output_format: 'mp4',
+    priority: 9,
+    ratio: '9:16',
+    resolution: '720p',
+    seed: 73970,
+    service_tier: 'default',
+    status: 'succeeded',
+    updated_at: 1796575983,
+    usage: { completion_tokens: 104166, total_tokens: 104166 },
   })
 
-  await user.click(
-    screen.getByRole('tab', { name: 'Completed with OSS delivery' })
-  )
-  await user.click(screen.getByRole('button', { name: 'Copy response' }))
-  expect(JSON.parse(await navigator.clipboard.readText())).toMatchObject({
-    object: 'video',
-    status: 'completed',
-    url: expect.any(String),
-  })
+  expect(
+    screen.getByText(/Tasks created before native passthrough/)
+  ).toBeVisible()
 })

@@ -706,7 +706,7 @@ func executeTaskSubmissionWith(
 		task.PrivateData.ClientRequest, _ = snapshot.(*model.TaskClientRequestSnapshot)
 	}
 	task.PrivateData.UpstreamTaskID = result.UpstreamTaskID
-	if _, ok := result.ClientResponse.(*pluginruntime.ArkVideoReply); ok {
+	if _, ok := result.ClientResponse.(*taskdto.TaskUpstreamReply); ok {
 		task.PrivateData.ArkVideoID = result.UpstreamTaskID
 		if relayInfo.ChannelIsMultiKey {
 			task.PrivateData.Key = relayInfo.ApiKey
@@ -845,7 +845,7 @@ func presentTaskSubmission(c *gin.Context, outcome *taskSubmissionOutcome) {
 		diagnostics.present(outcome.Task, "native_stream")
 		return
 	}
-	if reply, ok := outcome.Result.ClientResponse.(*pluginruntime.ArkVideoReply); ok {
+	if reply, ok := outcome.Result.ClientResponse.(*taskdto.TaskUpstreamReply); ok {
 		middleware.WriteArkVideoReply(c, reply)
 		diagnostics.present(outcome.Task, "native_upstream_reply")
 		return
@@ -954,6 +954,10 @@ func respondTaskSubmissionError(c *gin.Context, taskErr *taskdto.TaskError) {
 	// The client of a relayed event stream already has the vendor's events,
 	// including any error event; nothing can follow them.
 	if c.Writer.Written() {
+		return
+	}
+	if taskErr.UpstreamReply != nil {
+		middleware.WriteArkVideoReply(c, taskErr.UpstreamReply)
 		return
 	}
 	if c.GetBool(pluginruntime.ContextKeyPrivateSubmitStream) || service.IsGeneratedMediaTask(c.GetString("task_action")) {

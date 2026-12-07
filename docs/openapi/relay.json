@@ -838,7 +838,7 @@
     "/doubao/api/v3/contents/generations/tasks": {
       "post": {
         "summary": "创建火山方舟视频生成任务",
-        "description": "通过 `doubao` 任务插件提交异步视频生成任务。请先在网关启用该插件，为渠道配置 Seedance 模型，并确认 API 令牌有权调用该模型。请求发往网关，使用网关 API 令牌。`POST /api/v3/contents/generations/tasks` 也可调用，带 `/doubao` 的路径会定向到该插件。\n\n请求体为方舟格式的 JSON。用 `content` 数组传入提示词和素材，输出参数放在请求顶层。HTTP 200 表示任务已提交，请保存响应中的 `id` 用于轮询。网关不支持 `callback_url`。\n\n| 场景 | `content` 写法 |\n| --- | --- |\n| 文生视频 | 一个 `type: text` 元素，提示词放在 `text` 中 |\n| 首帧图生视频 | 一个 `image_url` 元素，`role` 为 `first_frame` 或省略 |\n| 首尾帧图生视频 | 两个 `image_url` 元素，分别用 `first_frame` 与 `last_frame` |\n| 全模态参考生视频 | 按需组合 `reference_image`、`reference_video`、`reference_audio`，可加文本说明各素材的用途 |\n\n首帧、首尾帧和全模态参考模式互斥。Seedance 2.0 系列使用参考音频时须同时提供图像或视频，Seedance 2.5 系列支持单独提供参考音频。示例中的素材 URL 请替换成火山方舟可以读取的实际地址。\n\n| 模型 | 内置模型的输出分辨率 | 全模态参考上限（图 / 视频 / 音频） |\n| --- | --- | --- |\n| Seedance 2.0 | 480p、720p、1080p、4k | 9 / 3 / 3 |\n| Seedance 2.0 Fast、Mini | 480p、720p | 9 / 3 / 3 |\n| Seedance 2.5 | 480p、720p、1080p、4k | 30 / 10 / 10 |\n| Seedance 2.5 Flash | 480p、720p | 10 / 5 / 5 |\n\n渠道或模型别名可能仅开放部分档位。参考视频支持 MP4 或 MOV，参考音频支持 WAV 或 MP3。参考视频和参考音频分别计算总时长，Seedance 2.0 系列各最多 15 秒，2.5 系列各最多 30 秒。更多素材限制及参数组合见 [方舟创建任务文档](https://docs.volcengine.com/docs/ark/create-video-generation-task-api?lang=zh)。\n\n使用方舟 SDK 时，可将 SDK 的 `base_url` 设为 `https://你的网关域名/doubao/api/v3`，将 `api_key` 设为网关 API 令牌，然后调用 `content_generation.tasks.create()` 和 `content_generation.tasks.get(task_id=...)`。\n\n下面的 cURL 示例使用 `NEW_API_BASE_URL` 和 `NEW_API_KEY` 环境变量，分别为网关地址和网关 API 令牌。\n\n```bash\ncurl \"$NEW_API_BASE_URL/doubao/api/v3/contents/generations/tasks\" \\\n  -H \"Authorization: Bearer $NEW_API_KEY\" \\\n  -H \"Content-Type: application/json\" \\\n  --data-binary @- <<'JSON'\n    {\n      \"model\": \"doubao-seedance-2-0-260128\",\n      \"content\": [{\"type\": \"text\", \"text\": \"一艘纸船沿溪流漂过石桥，镜头缓慢跟拍。\"}],\n      \"resolution\": \"720p\",\n      \"ratio\": \"16:9\",\n      \"duration\": 5\n    }\nJSON\n```",
+        "description": "通过 `doubao` 任务插件提交异步视频生成任务。请先在网关启用该插件，为渠道配置 Seedance 模型，并确认 API 令牌有权调用该模型。请求发往网关，使用网关 API 令牌。`POST /api/v3/contents/generations/tasks` 也可调用，带 `/doubao` 的路径会定向到该插件。\n\n请求体为方舟格式的 JSON。用 `content` 数组传入提示词和素材，输出参数放在请求顶层。网关原样转发请求的 JSON 和查询参数，请使用上游渠道可识别的模型名。网关原样返回上游的 JSON 响应和 HTTP 状态码。请保存响应中的 `id` 用于轮询。\n\n| 场景 | `content` 写法 |\n| --- | --- |\n| 文生视频 | 一个 `type: text` 元素，提示词放在 `text` 中 |\n| 首帧图生视频 | 一个 `image_url` 元素，`role` 为 `first_frame` 或省略 |\n| 首尾帧图生视频 | 两个 `image_url` 元素，分别用 `first_frame` 与 `last_frame` |\n| 全模态参考生视频 | 按需组合 `reference_image`、`reference_video`、`reference_audio`，可加文本说明各素材的用途 |\n\n首帧、首尾帧和全模态参考模式互斥。Seedance 2.0 系列使用参考音频时须同时提供图像或视频，Seedance 2.5 系列支持单独提供参考音频。示例中的素材 URL 请替换成火山方舟可以读取的实际地址。\n\n| 模型 | 内置模型的输出分辨率 | 全模态参考上限（图 / 视频 / 音频） |\n| --- | --- | --- |\n| Seedance 2.0 | 480p、720p、1080p、4k | 9 / 3 / 3 |\n| Seedance 2.0 Fast、Mini | 480p、720p | 9 / 3 / 3 |\n| Seedance 2.5 | 480p、720p、1080p、4k | 30 / 10 / 10 |\n| Seedance 2.5 Flash | 480p、720p | 10 / 5 / 5 |\n\n渠道或模型别名可能仅开放部分档位。参考视频支持 MP4 或 MOV，参考音频支持 WAV 或 MP3。参考视频和参考音频分别计算总时长，Seedance 2.0 系列各最多 15 秒，2.5 系列各最多 30 秒。更多素材限制及参数组合见 [方舟创建任务文档](https://docs.volcengine.com/docs/ark/create-video-generation-task-api?lang=zh)。\n\n使用方舟 SDK 时，可将 SDK 的 `base_url` 设为 `https://你的网关域名/doubao/api/v3`，将 `api_key` 设为网关 API 令牌，然后调用 `content_generation.tasks.create()` 和 `content_generation.tasks.get(task_id=...)`。\n\n下面的 cURL 示例使用 `NEW_API_BASE_URL` 和 `NEW_API_KEY` 环境变量，分别为网关地址和网关 API 令牌。\n\n```bash\ncurl \"$NEW_API_BASE_URL/doubao/api/v3/contents/generations/tasks\" \\\n  -H \"Authorization: Bearer $NEW_API_KEY\" \\\n  -H \"Content-Type: application/json\" \\\n  --data-binary @- <<'JSON'\n    {\n      \"model\": \"doubao-seedance-2-0-260128\",\n      \"content\": [{\"type\": \"text\", \"text\": \"一艘纸船沿溪流漂过石桥，镜头缓慢跟拍。\"}],\n      \"resolution\": \"720p\",\n      \"ratio\": \"16:9\",\n      \"duration\": 5\n    }\nJSON\n```",
         "operationId": "createArkVideoTask",
         "tags": [
           "视频生成/火山方舟（Seedance）"
@@ -995,14 +995,14 @@
                   }
                 },
                 "fromDraft": {
-                  "summary": "用网关返回的样片 ID 生成正式视频",
+                  "summary": "用方舟返回的样片 ID 生成正式视频",
                   "value": {
                     "model": "doubao-seedance-2-5-260628",
                     "content": [
                       {
                         "type": "draft_task",
                         "draft_task": {
-                          "id": "task_ark_draft_example"
+                          "id": "cgt-draft-example"
                         }
                       }
                     ]
@@ -1013,8 +1013,8 @@
           }
         },
         "responses": {
-          "200": {
-            "description": "任务已提交，响应中的 `id` 是网关任务 ID",
+          "2XX": {
+            "description": "任务已提交，返回方舟响应体和 HTTP 状态码",
             "content": {
               "application/json": {
                 "schema": {
@@ -1024,7 +1024,7 @@
                   "submitted": {
                     "summary": "提交成功",
                     "value": {
-                      "id": "task_ark_example"
+                      "id": "task_rCDBZITr6Q5IVeMKtRyfEU0wvgUmUPHv"
                     }
                   }
                 }
@@ -1101,6 +1101,12 @@
                 }
               }
             }
+          },
+          "4XX": {
+            "description": "上游返回的 4xx JSON 错误响应原样转发，网关也会返回自己的请求错误。"
+          },
+          "5XX": {
+            "description": "上游返回的 5xx JSON 错误响应原样转发，网关也会报告连接或响应校验失败。"
           }
         },
         "security": [
@@ -1113,7 +1119,7 @@
     "/doubao/api/v3/contents/generations/tasks/{task_id}": {
       "get": {
         "summary": "查询火山方舟视频生成任务",
-        "description": "使用创建任务返回的网关 `id` 查询任务，将其填入下方示例的 `TASK_ID`。`GET /api/v3/contents/generations/tasks/{task_id}` 也是可用路径，带 `/doubao` 的路径会定向到该插件。\n\n| 方舟格式 `status` | 客户端处理 |\n| --- | --- |\n| `queued`、`running` | 间隔数秒继续查询，并设置轮询超时 |\n| `succeeded` | 读取 `content.video_url`。如果创建时设置了 `return_last_frame: true`，可读取返回的 `content.last_frame_url` |\n| `failed`、`expired`、`cancelled` | 停止轮询，读取返回的 `error.code` 和 `error.message`（如有） |\n\n在配置 `TASK_ARTIFACT_STORE_MODE=oss` 的网关上，查询返回 `object: \"video\"` 的网关视频对象。此时 `queued` 和 `in_progress` 表示仍在处理，`completed` 时从顶层 `url` 下载，`failed` 时读取顶层 `error`。\n\n获取链接后请及时下载或转存。方舟原始下载链接有效期为 24 小时，Seedance 2.5 系列的原始视频链接最多可下载 100 次。网关对象存储链接的有效期取决于部署配置。参见 [方舟查询任务文档](https://docs.volcengine.com/docs/ark/get-video-generation-task-api?lang=zh)。\n\n```bash\ncurl \"$NEW_API_BASE_URL/doubao/api/v3/contents/generations/tasks/$TASK_ID\" \\\n  -H \"Authorization: Bearer $NEW_API_KEY\"\n```",
+        "description": "使用同一网关账号的 API 令牌查询任务。将原生创建接口返回的 `id` 原样填入下方示例的 `TASK_ID`。`id` 由所选上游决定。网关原样转发查询参数，并返回上游的 JSON 和 HTTP 状态码，包括错误响应及 `doubao-id`、`group_ratio` 等上游扩展字段。原生查询在启用 OSS 交付时也保留上游响应。`GET /api/v3/contents/generations/tasks/{task_id}` 也是可用路径，带 `/doubao` 的路径会定向到该插件。\n\n| 方舟格式 `status` | 客户端处理 |\n| --- | --- |\n| `queued`、`running` | 间隔数秒继续查询，并设置轮询超时 |\n| `succeeded` | 读取 `content.video_url`。如果创建时设置了 `return_last_frame: true`，可读取返回的 `content.last_frame_url` |\n| `failed`、`expired`、`cancelled` | 停止轮询，读取返回的 `error.code` 和 `error.message`（如有） |\n\n原生透传改动之前创建的任务，可继续使用原先返回的网关任务 ID 查询。开启 `TASK_ARTIFACT_STORE_MODE=oss` 时，这些历史任务可能返回 `object: \"video\"` 的网关视频对象。此时 `queued` 和 `in_progress` 表示仍在处理，`completed` 时从顶层 `url` 下载，`failed` 时读取顶层 `error`。\n\n获取链接后请及时下载或转存。方舟原始下载链接有效期为 24 小时，Seedance 2.5 系列的原始视频链接最多可下载 100 次。历史任务的网关对象存储链接有效期取决于部署配置。参见 [方舟查询任务文档](https://docs.volcengine.com/docs/ark/get-video-generation-task-api?lang=zh)。\n\n```bash\ncurl \"$NEW_API_BASE_URL/doubao/api/v3/contents/generations/tasks/$TASK_ID\" \\\n  -H \"Authorization: Bearer $NEW_API_KEY\"\n```",
         "operationId": "getArkVideoTask",
         "tags": [
           "视频生成/火山方舟（Seedance）"
@@ -1122,17 +1128,17 @@
           {
             "name": "task_id",
             "in": "path",
-            "description": "创建任务返回的网关 `id`。",
+            "description": "原生创建响应中的 `id`，保持原值。历史任务可继续使用创建时返回的网关任务 ID。",
             "required": true,
             "schema": {
               "type": "string"
             },
-            "example": "task_ark_example"
+            "example": "task_rCDBZITr6Q5IVeMKtRyfEU0wvgUmUPHv"
           }
         ],
         "responses": {
-          "200": {
-            "description": "任务已找到，任务状态与生成结果见响应体",
+          "2XX": {
+            "description": "原生任务返回方舟响应体和 HTTP 状态码。历史任务使用兼容格式。",
             "content": {
               "application/json": {
                 "schema": {
@@ -1149,33 +1155,44 @@
                   "queued": {
                     "summary": "排队中",
                     "value": {
-                      "id": "task_ark_example",
+                      "id": "task_rCDBZITr6Q5IVeMKtRyfEU0wvgUmUPHv",
                       "status": "queued"
                     }
                   },
                   "succeeded": {
-                    "summary": "方舟格式，生成成功",
+                    "summary": "生成成功，上游原样响应（下载签名已脱敏）",
                     "value": {
-                      "id": "task_ark_example",
-                      "model": "doubao-seedance-2-0-260128",
-                      "status": "succeeded",
                       "content": {
-                        "video_url": "https://media.example.com/generated.mp4",
-                        "last_frame_url": "https://media.example.com/generated-last.jpg"
+                        "video_url": "https://ark-acg-beijing.tos-cn-beijing.volces.com/doubao-seedance-2-5/cgt-20261207004713-w6x57.mp4?[REDACTED]"
                       },
-                      "resolution": "720p",
-                      "ratio": "16:9",
+                      "created_at": 1796575630,
+                      "doubao-id": "cgt-20261207004711-ot7cg",
+                      "draft": false,
                       "duration": 5,
+                      "execution_expires_after": 172800,
+                      "framespersecond": 24,
+                      "generate_audio": true,
+                      "group_ratio": 0.41,
+                      "id": "task_rCDBZITr6Q5IVeMKtRyfEU0wvgUmUPHv",
+                      "model": "doubao-seedance-2-5-260628",
+                      "output_format": "mp4",
+                      "priority": 9,
+                      "ratio": "9:16",
+                      "resolution": "720p",
+                      "seed": 73970,
+                      "service_tier": "default",
+                      "status": "succeeded",
+                      "updated_at": 1796575983,
                       "usage": {
-                        "completion_tokens": 108000,
-                        "total_tokens": 108000
+                        "completion_tokens": 104166,
+                        "total_tokens": 104166
                       }
                     }
                   },
                   "failed": {
                     "summary": "方舟格式，生成失败",
                     "value": {
-                      "id": "task_ark_example",
+                      "id": "task_rCDBZITr6Q5IVeMKtRyfEU0wvgUmUPHv",
                       "status": "failed",
                       "error": {
                         "code": "InternalServiceError",
@@ -1184,7 +1201,7 @@
                     }
                   },
                   "storedCompleted": {
-                    "summary": "网关对象存储格式，生成成功",
+                    "summary": "历史任务的网关对象存储格式，生成成功",
                     "value": {
                       "id": "task_ark_example",
                       "object": "video",
@@ -1197,7 +1214,7 @@
                     }
                   },
                   "storedQueued": {
-                    "summary": "网关对象存储格式，排队中",
+                    "summary": "历史任务的网关对象存储格式，排队中",
                     "value": {
                       "id": "task_ark_example",
                       "object": "video",
@@ -1232,7 +1249,7 @@
             }
           },
           "502": {
-            "description": "网关暂时无法提供已生成的视频",
+            "description": "无法取得有效的方舟查询响应，或网关暂时无法交付旧任务产物",
             "content": {
               "application/json": {
                 "schema": {
@@ -1240,6 +1257,12 @@
                 }
               }
             }
+          },
+          "4XX": {
+            "description": "上游返回的 4xx JSON 错误响应原样转发，网关也会返回自己的请求错误。"
+          },
+          "5XX": {
+            "description": "上游返回的 5xx JSON 错误响应原样转发，网关也会报告连接或响应校验失败。"
           }
         },
         "security": [
@@ -2978,7 +3001,7 @@
             "properties": {
               "id": {
                 "type": "string",
-                "description": "由当前用户在此网关提交的 Seedance 2.5 样片任务 `id`。 请使用已生成成功且仍在有效期内的样片。",
+                "description": "当前用户通过此网关提交样片时收到的方舟任务 ID。请使用已成功生成且仍在有效期内的样片。",
                 "minLength": 1
               }
             }
@@ -2993,9 +3016,10 @@
         "properties": {
           "id": {
             "type": "string",
-            "description": "网关任务 ID，供查询接口使用。"
+            "description": "上游创建响应中的任务 ID，原样用于后续查询。"
           }
-        }
+        },
+        "description": "方舟创建任务的成功响应，保留上游返回的字段。"
       },
       "ArkVideoTaskStatus": {
         "type": "object",
@@ -3006,7 +3030,7 @@
         "properties": {
           "id": {
             "type": "string",
-            "description": "网关任务 ID。"
+            "description": "上游查询响应中的任务 ID，原样返回。历史任务可返回创建时的网关任务 ID。"
           },
           "status": {
             "type": "string",
@@ -3119,7 +3143,8 @@
               ]
             }
           }
-        }
+        },
+        "description": "上游原生查询响应，保留未列出的扩展字段。历史网关 ID 也可能返回兼容的方舟格式。"
       },
       "ArkStoredVideoTaskStatus": {
         "type": "object",
@@ -3194,7 +3219,8 @@
               }
             }
           }
-        }
+        },
+        "description": "仅适用于由网关对象存储交付的历史任务。"
       },
       "ArkVideoRequestError": {
         "type": "object",

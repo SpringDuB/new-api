@@ -3,6 +3,7 @@ package jsplugin
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"maps"
 	"net/http"
 	"regexp"
@@ -12,7 +13,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
+	taskdto "github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/gin-gonic/gin"
 )
@@ -287,11 +290,18 @@ func (p PinnedRoute) IsDoubaoNativeVideo() bool {
 		(p.Route.Type == RouteTypeQuery && p.Route.Method == http.MethodGet && routePath == path+"/:task_id")
 }
 
-// ArkVideoReply carries the original JSON bytes of an accepted upstream reply.
-type ArkVideoReply struct {
-	Status      int
-	ContentType string
-	Body        []byte
+// ReadArkVideoReply validates the upstream JSON without re-encoding its bytes.
+func ReadArkVideoReply(resp *http.Response) (*taskdto.TaskUpstreamReply, error) {
+	const limit = 1 << 20
+	body, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
+	if err != nil {
+		return nil, err
+	}
+	var validated common.RawMessage
+	if len(body) > limit || (len(body) != 0 && common.Unmarshal(body, &validated) != nil) {
+		return nil, fmt.Errorf("invalid Ark video response")
+	}
+	return &taskdto.TaskUpstreamReply{Status: resp.StatusCode, ContentType: resp.Header.Get("Content-Type"), Body: body}, nil
 }
 
 // PinnedEndpoint carries the exact generation and endpoint candidates selected

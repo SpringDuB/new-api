@@ -98,7 +98,7 @@ func TestMJAPITokenPricingAndSettlement(t *testing.T) {
 			assert.Equal(t, "https://mjapi.top"+path, submit.URL)
 			assert.Equal(t, "Bearer fixture", submit.Headers["Authorization"])
 			assert.Equal(t, tc.model, submit.Body["model"])
-			assert.Equal(t, mapped, submit.RewriteModel)
+			assert.Empty(t, submit.RewriteModel)
 			assert.Equal(t, ref, submit.Body["content"].([]any)[1])
 			query := map[string]any{"taskId": "vendor_1", "model": tc.model, "upstreamModel": mapped, "baseUrl": "https://mjapi.top", "apiKey": "fixture"}
 			var poll struct{ URL string }
@@ -170,7 +170,7 @@ func TestMJAPIArkFlashNativeRoundTrip(t *testing.T) {
 			}
 			assert.Equal(t, name, payload["model"])
 			assert.Equal(t, false, payload["watermark"])
-			assert.Equal(t, "720p", payload["resolution"])
+			assert.NotContains(t, payload, "resolution")
 			_, _ = io.WriteString(w, `{"id":"ark_private"}`)
 		case "GET " + path + "/ark_private":
 			_, _ = io.WriteString(w, `{"id":"ark_private","status":"succeeded","content":{"video_url":"https://cdn.example/clip.mp4"},"usage":{"total_tokens":85000,"completion_tokens":70000}}`)

@@ -541,33 +541,28 @@ func queryArkVideo(c *gin.Context, plugin *pluginruntime.LoadedPlugin, task *mod
 	}
 	ctx, cancel := context.WithTimeout(c.Request.Context(), timeout)
 	defer cancel()
-	resp, err := adaptor.FetchTaskWithContext(ctx, baseURL, ch.Key, task, settings.Proxy)
+	resp, err := adaptor.FetchTaskWithContext(ctx, baseURL, ch.Key, task, settings.Proxy, c.Request.URL)
 	if err != nil {
 		abortTaskPluginRouteError(c, http.StatusBadGateway)
 		return
 	}
 	defer resp.Body.Close()
-	switch {
-	case resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusGone:
-		abortTaskPluginRouteError(c, http.StatusNotFound)
-	case resp.StatusCode/100 != 2:
+	if resp.StatusCode/100 != 2 && (resp.StatusCode < 400 || resp.StatusCode > 599) {
 		abortTaskPluginRouteError(c, http.StatusBadGateway)
-	default:
-		const limit = 1 << 20
-		body, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
-		var validated common.RawMessage
-		if err != nil || len(body) > limit || common.Unmarshal(body, &validated) != nil {
-			abortTaskPluginRouteError(c, http.StatusBadGateway)
-			return
-		}
-		c.Abort()
-		WriteArkVideoReply(c, &pluginruntime.ArkVideoReply{Status: resp.StatusCode, ContentType: resp.Header.Get("Content-Type"), Body: body})
+		return
 	}
+	reply, err := pluginruntime.ReadArkVideoReply(resp)
+	if err != nil {
+		abortTaskPluginRouteError(c, http.StatusBadGateway)
+		return
+	}
+	c.Abort()
+	WriteArkVideoReply(c, reply)
 }
 
 // WriteArkVideoReply writes validated JSON bytes. Keep the upstream JSON media
 // type without copying unrelated headers or serving active content.
-func WriteArkVideoReply(c *gin.Context, reply *pluginruntime.ArkVideoReply) {
+func WriteArkVideoReply(c *gin.Context, reply *dto.TaskUpstreamReply) {
 	contentType := reply.ContentType
 	if mediaType, _, _ := mime.ParseMediaType(contentType); mediaType != "application/json" {
 		contentType = "application/json"

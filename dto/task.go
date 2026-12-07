@@ -6,7 +6,8 @@ import (
 
 type TaskError struct {
 	// UpstreamSubmit distinguishes send/read/response failures from admission and pricing rejections.
-	UpstreamSubmit bool `json:"-"`
+	UpstreamSubmit bool               `json:"-"`
+	UpstreamReply  *TaskUpstreamReply `json:"-"`
 	// NoRetry prevents duplicate upstream work when acceptance is known or ambiguous.
 	NoRetry    bool   `json:"-"`
 	Code       string `json:"code"`
@@ -15,6 +16,13 @@ type TaskError struct {
 	StatusCode int    `json:"-"`
 	LocalError bool   `json:"-"`
 	Error      error  `json:"-"`
+}
+
+// TaskUpstreamReply holds an upstream response for direct delivery to the caller.
+type TaskUpstreamReply struct {
+	Status      int
+	ContentType string
+	Body        []byte
 }
 
 type TaskData interface {

@@ -1067,7 +1067,7 @@ func TestDoubaoNativeOfficialBodies(t *testing.T) {
 			map[string]any{"type": "image_url", "image_url": map[string]any{"url": "https://cdn.example/a.png"}, "role": "first_frame"},
 			map[string]any{"type": "text", "text": "turns around"},
 		}
-		body := map[string]any{"model": seedance, "content": content, "duration": float64(6), "ratio": "16:9"}
+		body := map[string]any{"model": seedance, "content": content, "duration": float64(6), "ratio": "16:9", "callback_url": "https://client.example/hook"}
 		intent, err := call([]string{"native", "createTask"}, jsonBody(body))
 		require.NoError(t, err)
 		assert.Equal(t, "image_to_video", intent["action"])
@@ -1098,7 +1098,6 @@ func TestDoubaoNativeOfficialBodies(t *testing.T) {
 		wantErr string
 	}{
 		{"the model names the price", map[string]any{"content": []any{map[string]any{"type": "text", "text": "a cat"}}}, "model is required"},
-		{"callbacks carry Ark's task ids", map[string]any{"model": seedance, "content": []any{map[string]any{"type": "text", "text": "a cat"}}, "callback_url": "https://client.example/hook"}, "callback_url is not supported"},
 		{"content is required", map[string]any{"model": seedance}, "content is required"},
 		{"content needs an item", map[string]any{"model": seedance, "content": []any{nil}}, "content is required"},
 		{"content is an array", map[string]any{"model": seedance, "content": "a cat"}, "content must be an array"},

@@ -229,9 +229,14 @@ func RelayTaskSubmit(c *gin.Context, info *relaycommon.RelayInfo) (_ *TaskSubmit
 	// map before validation. The empty-name CoverTaskActionToModelName
 	// synthesis happens after validate and cannot move; skip the late block
 	// when early mapping ran so a chain is never applied twice.
+	routeValue, _ := c.Get(jsplugin.ContextKeyPinnedRoute)
+	pinnedRoute, _ := routeValue.(jsplugin.PinnedRoute)
+	nativeArkVideo := pinnedRoute.IsDoubaoNativeVideo()
 	mappedBeforeValidate := info.OriginModelName != ""
 	if mappedBeforeValidate {
 		info.UpstreamModelName = info.OriginModelName
+		// Ark passthrough keeps the mapping for price selection. The adaptor
+		// forwards the original JSON, including its original model field.
 		if err := helper.ModelMappedHelper(c, info, nil); err != nil {
 			return nil, service.TaskErrorWrapperLocal(err, "model_mapping_failed", http.StatusBadRequest)
 		}
@@ -389,6 +394,18 @@ func RelayTaskSubmit(c *gin.Context, info *relaycommon.RelayInfo) (_ *TaskSubmit
 	// Any 2xx is a successful submission: task APIs commonly answer 201 Created
 	// or 202 Accepted, and parseSubmitResponse receives the exact status code.
 	if resp.StatusCode/100 != 2 {
+		if nativeArkVideo && resp.StatusCode >= 400 && resp.StatusCode <= 599 {
+			reply, err := jsplugin.ReadArkVideoReply(resp)
+			if err != nil {
+				failure := service.TaskErrorWrapperLocal(err, "plugin_submit_response_invalid", http.StatusBadGateway)
+				failure.NoRetry = true
+				return nil, failure
+			}
+			return nil, &dto.TaskError{
+				Code: "fail_to_fetch_task", Message: http.StatusText(reply.Status), StatusCode: reply.Status,
+				UpstreamReply: reply, NoRetry: true,
+			}
+		}
 		responseBody, _ := io.ReadAll(resp.Body)
 		return nil, service.TaskErrorWrapper(fmt.Errorf("%s", string(responseBody)), "fail_to_fetch_task", resp.StatusCode, common.UpstreamAddresses(c)...)
 	}

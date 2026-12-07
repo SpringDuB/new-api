@@ -495,8 +495,8 @@ function estimateTokens(seconds, resolution) {
   return (seconds * dims[0] * dims[1] * 24) / 1024;
 }
 
-// Both quota reservation and submission use the same normalized Ark order. Native
-// SDK callers retain Ark content roles, asset:// references and optional controls.
+// Validate the fields used for billing and shape requests from the host protocols.
+// Native Ark video requests use their original body for transport.
 function arkVideoOrder(ctx, profile) {
   const req = ctx.requestBody;
   if (profile.wire && Object.hasOwn(arkListRates, ctx.model) && ctx.model !== profile.wire) throw new Error("Model mapping is outside this price tier");
@@ -521,7 +521,7 @@ function arkVideoOrder(ctx, profile) {
     if (req.aspect_ratio || req.ratio) body.ratio = req.aspect_ratio || req.ratio;
   }
   if (!Array.isArray(body.content) || !body.content.length) throw new Error("content is required");
-  if (profile.wire && body.duration === undefined && body.frames === undefined) body.duration = 4;
+  if (!req.vendorBody && profile.wire && body.duration === undefined && body.frames === undefined) body.duration = 4;
   if (body.duration !== undefined && (!Number.isInteger(body.duration) || (body.duration !== -1 && (body.duration < 4 || body.duration > profile.maxDuration)))) throw new Error("Unsupported video duration");
   if (body.frames !== undefined && (body.duration !== undefined || !Number.isSafeInteger(body.frames) || body.frames <= 0 || body.frames > profile.maxDuration * 24 + 1)) throw new Error("Unsupported video frame count");
   const counts = [0, 0, 0];
@@ -837,14 +837,12 @@ const ERROR_CODES = {
 };
 
 export const native = {
-  // The gateway tracks jobs by polling and does not forward callbacks.
   createTask: function (ctx) {
     if (!ctx.body || ctx.body.kind !== "json") throw new Error("JSON body required");
     const body = ctx.body.value;
     if (!body || typeof body !== "object" || Array.isArray(body)) throw new Error("request body must be an object");
     const model = trimmed(body.model);
     if (!model) throw new Error("model is required");
-    if (body.callback_url !== undefined && body.callback_url !== null) throw new Error("callback_url is not supported; query the task instead");
     if (body.content !== undefined && !Array.isArray(body.content)) throw new Error("content must be an array");
     if (!(body.content || []).some((item) => item && typeof item === "object" && !Array.isArray(item))) throw new Error("content is required");
     const hasReference = body.content.some((item) => item && typeof item === "object" && item.type !== "text");
@@ -908,10 +906,19 @@ export function buildSubmitRequest(ctx) {
   const req = ctx.requestBody;
   // Reject output tiers the model does not offer before any quota is reserved.
   const offer = videoProfile(ctx);
-  if (req.vendorBody || offer.maxRefs) {
-    if (!offer.maxRefs) videoResolution(ctx);
-    const mapped = ctx.upstreamModel || req.model || req.vendorBody?.model;
-    const sent = offer.maxRefs ? arkVideoOrder(ctx, offer) : Object.assign({}, req.vendorBody, { model: mapped });
+  if (req.vendorBody) {
+    if (offer.maxRefs) arkVideoOrder(ctx, offer);
+    else videoResolution(ctx);
+    return {
+      url: apiRoot(ctx) + "/api/v3/contents/generations/tasks",
+      method: "POST",
+      headers: { "Content-Type": "application/json", Accept: "application/json", Authorization: "Bearer " + ctx.apiKey },
+      body: req.vendorBody,
+    };
+  }
+  if (offer.maxRefs) {
+    const mapped = ctx.upstreamModel || req.model;
+    const sent = arkVideoOrder(ctx, offer);
     sent.content = rewriteDraftTaskContent(sent.content, ctx.originTasks);
     return {
       url: apiRoot(ctx) + "/api/v3/contents/generations/tasks",
