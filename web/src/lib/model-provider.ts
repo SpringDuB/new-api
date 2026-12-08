@@ -137,6 +137,7 @@ const MODEL_PROVIDER_RULES: readonly ModelProviderRule[] = [
     name: 'Doubao',
     icon: 'Doubao.Color',
     keywords: ['doubao', 'volcengine', 'seedance', 'seedream', 'seed-1-'],
+    fallbackPattern: /^sd2(?:5)?-(?:[a-z0-9]+-)*per-(?:video|second)(?:-|$)/,
   },
   {
     name: 'Zhipu',

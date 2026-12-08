@@ -4864,6 +4864,7 @@
     "Password settings have changed. Reload the page and try again.": "密码设置已变化，请刷新页面后重试。",
     "Passwords do not match": "密码不匹配",
     "Passwords don't match.": "两次输入的密码不一致。",
+    "Past {{days}} days": "近 {{days}} 天",
     "Past 24 hours": "近 24 小时",
     "Paste Connection Info": "粘贴连接信息",
     "Paste JavaScript source here...": "在此粘贴 JavaScript 源码...",

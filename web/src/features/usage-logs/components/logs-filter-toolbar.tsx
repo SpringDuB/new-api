@@ -46,6 +46,7 @@ interface LogsFilterToolbarProps<TData> {
   table: Table<TData>
   primaryFilters: ReactNode
   advancedFilters?: ReactNode
+  compactFilters?: boolean
   compactMobile?: boolean
   mobilePinnedFilters?: ReactNode
   mobileFilters?: ReactNode
@@ -114,10 +115,43 @@ export function LogsFilterToolbar<TData>(props: LogsFilterToolbarProps<TData>) {
     setMobileFiltersOpen(false)
   }
 
+  const filterLabel = t(props.compactFilters ? 'More filters' : 'Filter')
+  const resetButton = (
+    <Button
+      type='button'
+      variant={props.compactFilters ? 'ghost' : 'outline'}
+      onClick={props.onReset}
+      disabled={!props.hasActiveFilters}
+    >
+      {t('Reset')}
+    </Button>
+  )
+  const searchButton = (
+    <Button
+      type='button'
+      onClick={props.onSearch}
+      disabled={props.searchLoading}
+      aria-busy={props.searchLoading}
+    >
+      {props.searchLoading && (
+        <Loader2 aria-hidden='true' className='animate-spin' />
+      )}
+      {t('Search')}
+    </Button>
+  )
+  const viewActions = (
+    <>
+      {props.actionStart}
+      {props.actionEnd}
+      <DataTableViewOptions table={props.table} />
+      {props.viewToggle}
+    </>
+  )
+
   const advancedToggle = hasAdvancedFilters ? (
     <Button
       type='button'
-      variant='ghost'
+      variant={props.compactFilters ? 'outline' : 'ghost'}
       onClick={() => setAdvancedOpen((open) => !open)}
       aria-expanded={advancedOpen}
       className={cn(
@@ -128,7 +162,7 @@ export function LogsFilterToolbar<TData>(props: LogsFilterToolbarProps<TData>) {
       )}
     >
       <SlidersHorizontal aria-hidden='true' className='size-3.5' />
-      {t('Filter')}
+      {filterLabel}
       {activeAdvancedCount > 0 && (
         <Badge className='ml-0.5 size-5 justify-center p-0 text-[10px]'>
           {activeAdvancedCount}
@@ -151,50 +185,55 @@ export function LogsFilterToolbar<TData>(props: LogsFilterToolbarProps<TData>) {
           className={cn('stolas-activity-filters', props.className)}
           actions={
             <>
-              {props.actionStart}
-              <DrawerTrigger asChild>
-                <Button
-                  type='button'
-                  variant='ghost'
-                  aria-label={t('Filter')}
-                  className={cn(
-                    'text-muted-foreground hover:text-foreground gap-1 px-2',
-                    props.compactMobile && 'min-h-9 gap-1.5',
-                    activeMobileFilterCount > 0 &&
-                      'text-primary hover:text-primary'
-                  )}
-                >
-                  {t('Filter')}
-                  {activeMobileFilterCount > 0 && (
-                    <Badge
-                      className={cn(
-                        !props.compactMobile &&
-                          'ml-0.5 size-5 justify-center p-0 text-[10px]'
-                      )}
-                    >
-                      {activeMobileFilterCount}
-                    </Badge>
-                  )}
-                </Button>
-              </DrawerTrigger>
-              <Button
-                type='button'
-                onClick={props.onSearch}
-                disabled={props.searchLoading}
-                aria-busy={props.searchLoading}
-              >
-                {props.searchLoading && <Loader2 className='animate-spin' />}
-                {t('Search')}
-              </Button>
-              {props.actionEnd}
-              <DataTableViewOptions table={props.table} />
-              {props.viewToggle}
+              {!props.compactFilters && props.actionStart}
+              {(!props.compactFilters || hasAdvancedFilters) && (
+                <DrawerTrigger asChild>
+                  <Button
+                    type='button'
+                    variant='ghost'
+                    aria-label={filterLabel}
+                    className={cn(
+                      'text-muted-foreground hover:text-foreground gap-1 px-2',
+                      props.compactMobile && 'min-h-9 gap-1.5',
+                      activeMobileFilterCount > 0 &&
+                        'text-primary hover:text-primary'
+                    )}
+                  >
+                    {props.compactFilters && (
+                      <SlidersHorizontal
+                        aria-hidden='true'
+                        className='size-3.5'
+                      />
+                    )}
+                    {filterLabel}
+                    {activeMobileFilterCount > 0 && (
+                      <Badge
+                        className={cn(
+                          !props.compactMobile &&
+                            'ml-0.5 size-5 justify-center p-0 text-[10px]'
+                        )}
+                      >
+                        {activeMobileFilterCount}
+                      </Badge>
+                    )}
+                  </Button>
+                </DrawerTrigger>
+              )}
+              {props.compactFilters && props.hasActiveFilters && resetButton}
+              {searchButton}
+              {!props.compactFilters && (
+                <>
+                  {props.actionEnd}
+                  <DataTableViewOptions table={props.table} />
+                  {props.viewToggle}
+                </>
+              )}
             </>
           }
         >
           {props.compactMobile ? (
             <div className='flex min-w-0 flex-col gap-2.5'>
-              {props.stats}
+              {!props.compactFilters && props.stats}
               <div className='w-full min-w-0 [&_button]:min-h-9'>
                 {props.mobilePinnedFilters}
               </div>
@@ -207,10 +246,19 @@ export function LogsFilterToolbar<TData>(props: LogsFilterToolbarProps<TData>) {
           )}
         </DataTableMobileFilterPanel>
 
+        {props.compactFilters && (
+          <div className='stolas-activity-log-tools stolas-activity-log-tools-mobile'>
+            {props.stats}
+            <div className='stolas-activity-log-view-actions'>
+              {viewActions}
+            </div>
+          </div>
+        )}
+
         <DrawerContent className='max-h-[85dvh] p-0'>
           <div className='mx-auto flex w-full max-w-md flex-1 flex-col overflow-hidden'>
             <DrawerHeader className='border-border/70 border-b px-4 py-3 text-left'>
-              <DrawerTitle>{t('Filter')}</DrawerTitle>
+              <DrawerTitle>{filterLabel}</DrawerTitle>
               <DrawerDescription>
                 {t('Adjust filters, then search to refresh the logs.')}
               </DrawerDescription>
@@ -248,35 +296,33 @@ export function LogsFilterToolbar<TData>(props: LogsFilterToolbarProps<TData>) {
   }
 
   return (
-    <div className={cn('stolas-activity-filters', props.className)}>
+    <div
+      className={cn(
+        'stolas-activity-filters',
+        props.compactFilters && 'stolas-activity-filters-compact',
+        props.className
+      )}
+    >
       <div className='stolas-activity-quick-row'>
         <div className='stolas-activity-quick-fields'>
           {props.primaryFilters}
         </div>
         <div className='stolas-activity-filter-actions'>
-          {props.actionStart}
+          {!props.compactFilters && props.actionStart}
           {advancedToggle}
-          <Button
-            type='button'
-            variant='outline'
-            onClick={props.onReset}
-            disabled={!props.hasActiveFilters}
-          >
-            {t('Reset')}
-          </Button>
-          <Button
-            type='button'
-            onClick={props.onSearch}
-            disabled={props.searchLoading}
-            aria-busy={props.searchLoading}
-          >
-            {props.searchLoading && <Loader2 className='animate-spin' />}
-            {t('Search')}
-          </Button>
-          {props.actionEnd}
-          <DataTableViewOptions table={props.table} />
-          {props.viewToggle}
+          {resetButton}
+          {searchButton}
+          {!props.compactFilters && (
+            <>
+              {props.actionEnd}
+              <DataTableViewOptions table={props.table} />
+              {props.viewToggle}
+            </>
+          )}
         </div>
+        {props.compactFilters && !props.stats && (
+          <div className='stolas-activity-log-view-actions'>{viewActions}</div>
+        )}
       </div>
       {advancedOpen && props.advancedFilters && (
         <div className='stolas-activity-expanded-filters'>
@@ -284,7 +330,19 @@ export function LogsFilterToolbar<TData>(props: LogsFilterToolbarProps<TData>) {
         </div>
       )}
       {props.stats && (
-        <div className='stolas-activity-stats-row'>{props.stats}</div>
+        <div
+          className={cn(
+            'stolas-activity-stats-row',
+            props.compactFilters && 'stolas-activity-log-tools'
+          )}
+        >
+          {props.stats}
+          {props.compactFilters && (
+            <div className='stolas-activity-log-view-actions'>
+              {viewActions}
+            </div>
+          )}
+        </div>
       )}
     </div>
   )

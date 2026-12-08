@@ -19,6 +19,7 @@ For commercial licensing, please contact support@quantumnous.com
 import { useQuery } from '@tanstack/react-query'
 import { getRouteApi } from '@tanstack/react-router'
 import type { ColumnDef } from '@tanstack/react-table'
+import { useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import {
@@ -28,6 +29,7 @@ import {
   useDataTable,
   useDataTableViewMode,
 } from '@/components/data-table'
+import { usePricingData } from '@/features/pricing/hooks/use-pricing-data'
 import {
   getAdminPlans,
   getSelfSubscriptionFull,
@@ -56,7 +58,11 @@ import {
   UsageLogActivityRecord,
   UsageLogsMobileList,
 } from './usage-logs-mobile-card'
-import { useLogsViewScope, type LogsViewAccess } from './usage-logs-provider'
+import {
+  LogModelCatalogContext,
+  useLogsViewScope,
+  type LogsViewAccess,
+} from './usage-logs-provider'
 
 const compactColumn: DataTableColumnClassName = (_column, region) =>
   region === 'cell' ? 'h-10 py-1 whitespace-nowrap' : undefined
@@ -102,6 +108,11 @@ export function UsageLogsTable({ logCategory }: UsageLogsTableProps) {
     canManageScope,
   } = useLogsViewScope()
   const isCommon = logCategory === 'common'
+  const { catalogModels } = usePricingData()
+  const modelCatalog = useMemo(
+    () => new Map(catalogModels.map((model) => [model.model_name, model])),
+    [catalogModels]
+  )
   const [viewMode, setViewMode] = useDataTableViewMode({
     storageKey: isCommon
       ? `usage-logs:common:${viewAccess}:view-mode`
@@ -271,69 +282,71 @@ export function UsageLogsTable({ logCategory }: UsageLogsTableProps) {
   )
 
   return (
-    <DataTablePage
-      className='stolas-activity'
-      table={table}
-      enableCardView={isCommon}
-      hideMobile={!isCommon}
-      viewMode={isCommon ? viewMode : 'table'}
-      onViewModeChange={setViewMode}
-      cardGridClassName='stolas-activity-list grid grid-cols-1 gap-0'
-      renderCard={(row) => (
-        <UsageLogActivityRecord row={row} logCategory={logCategory} />
-      )}
-      compactPagination={isMobile && isCommon}
-      columns={columns as ColumnDef<Record<string, unknown>>[]}
-      isLoading={isLoadingData}
-      isFetching={isFetching}
-      emptyTitle={t('No Logs Found')}
-      emptyDescription={t(
-        'No usage logs available. Logs will appear here once API calls are made.'
-      )}
-      skeletonKeyPrefix='usage-log-skeleton'
-      applyHeaderSize
-      getColumnClassName={compactColumn}
-      tableClassName={cn(
-        '[&_[data-slot=table-body]>tr]:h-10 [&_[data-slot=table]]:text-[13px] [&_[data-slot=table]_td]:text-[13px] [&_[data-slot=table]_td_*]:text-[13px] [&_[data-slot=table]_th]:text-[13px] [&_[data-slot=table]_th_*]:text-[13px]'
-      )}
-      mobile={
-        isCommon && viewMode === 'card' ? (
-          <UsageLogsMobileList
-            table={table}
-            isLoading={isLoadingData}
-            logCategory={logCategory}
-          />
-        ) : undefined
-      }
-      toolbar={
-        isCommon ? (
-          <CommonLogsFilterBar
-            table={table}
-            viewToggle={viewToggle}
-            maxRangeDays={maxRangeDays}
-            waitingForRangeLimit={waitingForRangeLimit}
-          />
-        ) : (
-          <TaskLogsFilterBar table={table} logCategory={logCategory} />
-        )
-      }
-      getRowClassName={(row) => {
-        const logType = (row.original as Record<string, unknown>).type as
-          | number
-          | undefined
-        let tintClass =
-          isCommon && logType != null ? (logTypeRowTint[logType] ?? '') : ''
-        if (isCommon && isAdmin) {
-          const other = parseLogOther(
-            ((row.original as Record<string, unknown>).other as string) ?? ''
-          )
-          if (other?.admin_info?.quota_saturation) {
-            tintClass = quotaSaturationRowTint
-          }
+    <LogModelCatalogContext.Provider value={modelCatalog}>
+      <DataTablePage
+        className='stolas-activity'
+        table={table}
+        enableCardView={isCommon}
+        hideMobile={!isCommon}
+        viewMode={isCommon ? viewMode : 'table'}
+        onViewModeChange={setViewMode}
+        cardGridClassName='stolas-activity-list grid grid-cols-1 gap-0'
+        renderCard={(row) => (
+          <UsageLogActivityRecord row={row} logCategory={logCategory} />
+        )}
+        compactPagination={isMobile && isCommon}
+        columns={columns as ColumnDef<Record<string, unknown>>[]}
+        isLoading={isLoadingData}
+        isFetching={isFetching}
+        emptyTitle={t('No Logs Found')}
+        emptyDescription={t(
+          'No usage logs available. Logs will appear here once API calls are made.'
+        )}
+        skeletonKeyPrefix='usage-log-skeleton'
+        applyHeaderSize
+        getColumnClassName={compactColumn}
+        tableClassName={cn(
+          '[&_[data-slot=table-body]>tr]:h-10 [&_[data-slot=table]]:text-[13px] [&_[data-slot=table]_td]:text-[13px] [&_[data-slot=table]_td_*]:text-[13px] [&_[data-slot=table]_th]:text-[13px] [&_[data-slot=table]_th_*]:text-[13px]'
+        )}
+        mobile={
+          isCommon && viewMode === 'card' ? (
+            <UsageLogsMobileList
+              table={table}
+              isLoading={isLoadingData}
+              logCategory={logCategory}
+            />
+          ) : undefined
         }
+        toolbar={
+          isCommon ? (
+            <CommonLogsFilterBar
+              table={table}
+              viewToggle={viewToggle}
+              maxRangeDays={maxRangeDays}
+              waitingForRangeLimit={waitingForRangeLimit}
+            />
+          ) : (
+            <TaskLogsFilterBar table={table} logCategory={logCategory} />
+          )
+        }
+        getRowClassName={(row) => {
+          const logType = (row.original as Record<string, unknown>).type as
+            | number
+            | undefined
+          let tintClass =
+            isCommon && logType != null ? (logTypeRowTint[logType] ?? '') : ''
+          if (isCommon && isAdmin) {
+            const other = parseLogOther(
+              ((row.original as Record<string, unknown>).other as string) ?? ''
+            )
+            if (other?.admin_info?.quota_saturation) {
+              tintClass = quotaSaturationRowTint
+            }
+          }
 
-        return cn('transition-colors', tintClass)
-      }}
-    />
+          return cn('transition-colors', tintClass)
+        }}
+      />
+    </LogModelCatalogContext.Provider>
   )
 }

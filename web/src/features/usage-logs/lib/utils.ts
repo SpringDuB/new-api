@@ -73,10 +73,15 @@ export function isPerCallBilling(modelPrice?: number): boolean {
   return (modelPrice ?? 0) > 0
 }
 
+export const DEFAULT_LOG_RANGE_DAYS = 15
+
 /** Most recent 15 days, subject to the server's log range limit. */
-export function getDefaultTimeRange(maxDays = 15): { start: Date; end: Date } {
+export function getDefaultTimeRange(maxDays = DEFAULT_LOG_RANGE_DAYS): {
+  start: Date
+  end: Date
+} {
   const end = new Date()
-  const days = Math.min(15, maxDays)
+  const days = Math.min(DEFAULT_LOG_RANGE_DAYS, maxDays)
   const start = new Date(end.getTime() - days * 24 * 60 * 60 * 1000)
   return { start, end }
 }

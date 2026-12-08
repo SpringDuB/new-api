@@ -47,6 +47,7 @@ async function renderActivity(
     admin?: boolean
     maxRangeDays?: number
     search?: string
+    catalogIcon?: boolean
     liveTaskStatus?: () => TaskLog['status'] | undefined
   } = {}
 ) {
@@ -94,6 +95,23 @@ async function renderActivity(
     image_artifacts_available: true,
   }
   vi.spyOn(api, 'get').mockImplementation(async (url) => {
+    if (url === '/api/pricing') {
+      return {
+        data: {
+          success: true,
+          data: options.catalogIcon
+            ? [
+                {
+                  model_name: 'story-model',
+                  icon: 'Doubao.Color',
+                  vendor_id: 1,
+                },
+              ]
+            : [],
+          vendors: [{ id: 1, name: 'Doubao' }],
+        },
+      }
+    }
     let data: unknown = { quota: 0, rpm: 0, tpm: 0 }
     if (/^\/api\/(log|task|image-log)(\/self)?\?/.test(url)) {
       const status = options.liveTaskStatus
@@ -203,6 +221,38 @@ it.each([false, true])(
   }
 )
 
+it.each(['common', 'task', 'drawing'] as const)(
+  'shows the catalog icon for a model alias in %s logs',
+  async (category) => {
+    await renderActivity({ category, catalogIcon: true })
+    expect(await screen.findByLabelText('Doubao')).toBeVisible()
+  }
+)
+
+it.each(['common', 'task', 'drawing'] as const)(
+  'applies a date preset immediately and can return to the rolling range in %s logs',
+  async (category) => {
+    const router = await renderActivity({ category, search: '?pageSize=20' })
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('button', { name: /Past 15 days/ }))
+    await user.click(screen.getByRole('button', { name: 'Today' }))
+    await waitFor(() =>
+      expect(router.state.location.search).toMatchObject({
+        startTime: expect.any(Number),
+        endTime: expect.any(Number),
+        pageSize: 20,
+      })
+    )
+    await user.click(screen.getByRole('button', { name: /^\d{4}-\d{2}/ }))
+    await user.click(screen.getByRole('button', { name: 'Past 15 days' }))
+    await waitFor(() =>
+      expect(router.state.location.search).not.toHaveProperty('startTime')
+    )
+    expect(router.state.location.search).not.toHaveProperty('endTime')
+    expect(router.state.location.search).toHaveProperty('pageSize', 20)
+  }
+)
+
 it('masks administrator task amounts and removes privileged fields after switching to personal scope', async () => {
   await renderActivity({ category: 'task', admin: true })
   const record = screen.getByRole('row', { name: /story-task/ })
@@ -249,7 +299,7 @@ it('keeps secondary filters collapsed until requested and preserves drafts acros
   expect(
     screen.queryByRole('combobox', { name: 'Group' })
   ).not.toBeInTheDocument()
-  const toggle = screen.getByRole('button', { name: /^Filter/ })
+  const toggle = screen.getByRole('button', { name: /^More filters/ })
   expect(toggle).toHaveAttribute('aria-expanded', 'false')
   await userEvent.click(toggle)
   await userEvent.type(screen.getByPlaceholderText('Token Name'), 'draft-key')

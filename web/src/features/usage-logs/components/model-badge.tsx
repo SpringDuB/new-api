@@ -17,6 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { AlertTriangle, Box, Route } from 'lucide-react'
+import { useContext } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { CopyButton } from '@/components/copy-button'
@@ -34,6 +35,7 @@ import { cn } from '@/lib/utils'
 import { isResponseModelMismatch } from '../lib/response-model'
 import type { LogOtherData } from '../types'
 import { DetailRow } from './dialogs/log-detail-layout'
+import { LogModelCatalogContext } from './usage-logs-provider'
 
 interface ModelBadgeProps {
   modelName: string
@@ -47,18 +49,24 @@ interface ModelBadgeProps {
 }
 
 function ModelBadgeContent(props: ModelBadgeProps & { copyable: boolean }) {
+  const catalog = useContext(LogModelCatalogContext)
+  const model = catalog?.get(props.modelName)
   const provider = resolveModelProvider(props.modelName)
+  const iconKey =
+    model?.icon?.trim() || model?.vendor_icon?.trim() || provider?.icon
+  const iconLabel =
+    model?.vendor_name || provider?.label || provider?.name || props.modelName
 
   return (
     <StatusBadge
       copyText={props.modelName}
       copyable={props.copyable}
       size='sm'
-      showDot={!provider?.icon}
-      autoColor={provider?.icon ? undefined : props.modelName}
+      showDot={!iconKey}
+      autoColor={iconKey ? undefined : props.modelName}
       className={cn(
         'border-border/60 bg-muted/30 h-6 max-w-none gap-1.5 rounded-md border px-2 [font-family:var(--font-body)]',
-        provider?.icon && 'text-foreground',
+        iconKey && 'text-foreground',
         props.truncateText && 'max-w-full',
         props.wrapText && 'h-auto min-h-6 max-w-full py-px whitespace-normal',
         props.className
@@ -72,16 +80,16 @@ function ModelBadgeContent(props: ModelBadgeProps & { copyable: boolean }) {
             : 'max-w-none'
         )}
       >
-        {provider?.icon && (
+        {iconKey && (
           <span
             className='flex h-[18px] w-[18px] shrink-0 items-center justify-center'
-            title={provider.label ?? provider.name}
-            aria-label={provider.label ?? provider.name}
+            title={iconLabel}
+            aria-label={iconLabel}
           >
-            {getLobeIcon(provider.icon, 18)}
+            {getLobeIcon(iconKey, 18)}
           </span>
         )}
-        {!provider?.icon && props.showFallbackIcon && (
+        {!iconKey && props.showFallbackIcon && (
           <Box
             className='text-muted-foreground size-[18px] shrink-0'
             aria-hidden='true'

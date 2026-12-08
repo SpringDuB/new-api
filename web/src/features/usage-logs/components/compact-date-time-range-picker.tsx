@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { CalendarDays } from 'lucide-react'
+import { CalendarDays, ChevronDown } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -35,6 +35,8 @@ interface CompactDateTimeRangePickerProps {
   end?: Date
   onChange: (range: { start?: Date; end?: Date }) => void
   className?: string
+  rollingRangeDays?: number
+  isRollingRange?: boolean
 }
 
 function toInputValue(date?: Date): string {
@@ -52,6 +54,8 @@ export function CompactDateTimeRangePicker({
   end,
   onChange,
   className,
+  rollingRangeDays,
+  isRollingRange,
 }: CompactDateTimeRangePickerProps) {
   const { t } = useTranslation()
   const [open, setOpen] = useState(false)
@@ -72,6 +76,20 @@ export function CompactDateTimeRangePicker({
     }
     return label
   }, [start, end, label])
+
+  const compact = rollingRangeDays != null
+  const rollingLabel = t('Past {{days}} days', { days: rollingRangeDays })
+  const sameYear = start && end && dayjs(start).isSame(end, 'year')
+  const dateFormat = sameYear ? 'MM/DD HH:mm' : 'YYYY-MM-DD HH:mm'
+  let compactLabel = label
+  if (isRollingRange) {
+    compactLabel = rollingLabel
+  } else if (compact && (start || end)) {
+    const shortStart = start ? dayjs(start).format(dateFormat) : '–'
+    const shortEnd = end ? dayjs(end).format(dateFormat) : '–'
+    compactLabel = `${shortStart} ~ ${shortEnd}`
+  }
+  const invalidRange = Boolean(draftStart && draftEnd && draftStart > draftEnd)
 
   const handleOpenChange = (nextOpen: boolean) => {
     if (nextOpen) {
@@ -127,7 +145,8 @@ export function CompactDateTimeRangePicker({
           <Button
             type='button'
             variant='outline'
-            aria-label={label}
+            aria-label={isRollingRange ? `${rollingLabel} (${label})` : label}
+            title={compact ? label : undefined}
             className={cn(
               'w-full justify-start gap-2 px-2.5 text-sm leading-5 font-normal tabular-nums',
               !start && !end && 'text-muted-foreground',
@@ -137,10 +156,22 @@ export function CompactDateTimeRangePicker({
         }
       >
         <CalendarDays className='text-muted-foreground size-4 shrink-0' />
-        <span className='hidden truncate sm:block'>{label}</span>
-        <span className='min-w-0 [overflow-wrap:anywhere] whitespace-normal sm:hidden'>
-          {mobileLabel}
-        </span>
+        {compact ? (
+          <>
+            <span className='min-w-0 truncate'>{compactLabel}</span>
+            <ChevronDown
+              aria-hidden='true'
+              className='text-muted-foreground ml-auto size-3.5 shrink-0'
+            />
+          </>
+        ) : (
+          <>
+            <span className='hidden truncate sm:block'>{label}</span>
+            <span className='min-w-0 [overflow-wrap:anywhere] whitespace-normal sm:hidden'>
+              {mobileLabel}
+            </span>
+          </>
+        )}
       </PopoverTrigger>
       <PopoverContent
         align='start'
@@ -180,55 +211,62 @@ export function CompactDateTimeRangePicker({
           </div>
 
           <div className='flex flex-wrap gap-1.5'>
-            <Button
-              type='button'
-              variant='secondary'
-              size='sm'
-              className='h-7 flex-1 px-2 text-xs'
-              onClick={() => applyPreset('today')}
-            >
-              {t('Today')}
-            </Button>
-            <Button
-              type='button'
-              variant='secondary'
-              size='sm'
-              className='h-7 flex-1 px-2 text-xs'
-              onClick={() => applyPreset('7d')}
-            >
-              {t('7 Days')}
-            </Button>
-            <Button
-              type='button'
-              variant='secondary'
-              size='sm'
-              className='h-7 flex-1 px-2 text-xs'
-              onClick={() => applyPreset('week')}
-            >
-              {t('This week')}
-            </Button>
-            <Button
-              type='button'
-              variant='secondary'
-              size='sm'
-              className='h-7 flex-1 px-2 text-xs'
-              onClick={() => applyPreset('30d')}
-            >
-              {t('30 Days')}
-            </Button>
-            <Button
-              type='button'
-              variant='secondary'
-              size='sm'
-              className='h-7 flex-1 px-2 text-xs'
-              onClick={() => applyPreset('month')}
-            >
-              {t('Current month')}
-            </Button>
+            {(
+              [
+                ['today', 'Today'],
+                ...(rollingRangeDays == null || rollingRangeDays >= 7
+                  ? [['7d', '7 Days'] as const]
+                  : []),
+                ...(!compact
+                  ? ([
+                      ['week', 'This week'],
+                      ['30d', '30 Days'],
+                      ['month', 'Current month'],
+                    ] as const)
+                  : []),
+              ] as const
+            ).map(([preset, text]) => (
+              <Button
+                key={preset}
+                type='button'
+                variant='secondary'
+                size='sm'
+                className='h-7 flex-1 px-2 text-xs'
+                onClick={() => applyPreset(preset)}
+              >
+                {t(text)}
+              </Button>
+            ))}
+            {compact && (
+              <Button
+                type='button'
+                variant={isRollingRange ? 'default' : 'secondary'}
+                size='sm'
+                className='h-7 flex-1 px-2 text-xs'
+                onClick={() => {
+                  onChange({})
+                  setOpen(false)
+                }}
+              >
+                {rollingLabel}
+              </Button>
+            )}
           </div>
 
+          {invalidRange && (
+            <p role='alert' className='text-destructive text-xs'>
+              {t('End time must be after start time')}
+            </p>
+          )}
+
           <div className='flex justify-end'>
-            <Button size='sm' className='h-8' onClick={applyDraft}>
+            <Button
+              type='button'
+              size='sm'
+              className='h-8'
+              disabled={invalidRange}
+              onClick={applyDraft}
+            >
               {t('Confirm')}
             </Button>
           </div>

@@ -4864,6 +4864,7 @@
     "Password settings have changed. Reload the page and try again.": "Настройки пароля изменились. Перезагрузите страницу и повторите попытку.",
     "Passwords do not match": "Пароли не совпадают",
     "Passwords don't match.": "Пароли не совпадают.",
+    "Past {{days}} days": "За {{days}} дн.",
     "Past 24 hours": "За последние 24 часа",
     "Paste Connection Info": "Вставить данные подключения",
     "Paste JavaScript source here...": "Вставьте исходный код JavaScript...",

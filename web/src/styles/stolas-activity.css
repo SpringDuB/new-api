@@ -55,6 +55,51 @@ For commercial licensing, please contact support@quantumnous.com
   margin-inline-start: auto;
 }
 
+.stolas-activity-filters-compact .stolas-activity-quick-fields {
+  flex: 0 1 28rem;
+  flex-wrap: nowrap;
+  min-width: min(100%, 24rem);
+}
+
+.stolas-activity-filters-compact .stolas-activity-quick-fields > :first-child {
+  flex: 0 1 auto;
+  min-width: 9.5rem;
+  max-width: 15rem;
+}
+
+.stolas-activity-filters-compact .stolas-activity-quick-fields > :nth-child(2) {
+  flex: 1 1 12rem;
+  min-width: 6rem;
+}
+
+.stolas-activity-filters-compact .stolas-activity-quick-fields > :nth-child(3) {
+  flex: 0 1 8rem;
+  min-width: 6rem;
+}
+
+.stolas-activity-filters-compact .stolas-activity-filter-actions {
+  flex: 0 0 auto;
+  max-width: 100%;
+  margin-inline-start: 0;
+}
+
+.stolas-activity-log-tools,
+.stolas-activity-log-view-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.stolas-activity-log-view-actions {
+  margin-inline-start: auto;
+}
+
+.stolas-activity-log-tools-mobile {
+  padding-block: 0.375rem;
+  border-bottom: 1px solid var(--border);
+}
+
 .stolas-activity-expanded-filters {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
@@ -302,5 +347,9 @@ For commercial licensing, please contact support@quantumnous.com
 
   .stolas-activity-filter-actions {
     width: 100%;
+  }
+
+  .stolas-activity-filters-compact .stolas-activity-filter-actions {
+    width: auto;
   }
 }

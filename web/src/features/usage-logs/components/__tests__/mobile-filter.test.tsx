@@ -107,7 +107,7 @@ async function renderMobileFilter() {
       <RouterProvider router={router} />
     </QueryClientProvider>
   )
-  await screen.findByRole('button', { name: 'Filter' })
+  await screen.findByRole('button', { name: 'More filters' })
   return router
 }
 afterEach(async () => {
@@ -127,7 +127,7 @@ afterEach(async () => {
 it('applies the selected mobile date range directly and resets pagination while retaining filters', async () => {
   const router = await renderMobileFilter()
   const user = userEvent.setup()
-  await user.click(screen.getByRole('button', { name: /^\d{4}-\d{2}/ }))
+  await user.click(screen.getByRole('button', { name: /Past 15 days/ }))
   fireEvent.change(screen.getByLabelText('Start Time'), {
     target: { value: '2026-09-07T09:30' },
   })
@@ -149,23 +149,23 @@ it('applies the selected mobile date range directly and resets pagination while 
 it('applies mobile drawer filters only when Search is pressed', async () => {
   const router = await renderMobileFilter()
   const user = userEvent.setup()
-  await user.click(screen.getByRole('button', { name: 'Filter' }))
-  const dialog = await screen.findByRole('dialog', { name: 'Filter' })
+  await user.click(screen.getByRole('button', { name: 'More filters' }))
+  const dialog = await screen.findByRole('dialog', { name: 'More filters' })
   await user.type(
-    within(dialog).getByPlaceholderText('Model Name'),
-    'gemini-3.7-flash'
+    within(dialog).getByRole('textbox', { name: 'Token Name' }),
+    'production-key'
   )
-  expect(router.state.location.search).not.toHaveProperty('model')
+  expect(router.state.location.search).not.toHaveProperty('token')
   await user.click(within(dialog).getByRole('button', { name: 'Search' }))
   await waitFor(() =>
     expect(router.state.location.search).toMatchObject({
       page: 1,
-      model: 'gemini-3.7-flash',
+      token: 'production-key',
     })
   )
   await waitFor(() =>
     expect(
-      screen.queryByRole('dialog', { name: 'Filter' })
+      screen.queryByRole('dialog', { name: 'More filters' })
     ).not.toBeInTheDocument()
   )
 })
@@ -173,14 +173,16 @@ it('applies mobile drawer filters only when Search is pressed', async () => {
 it('keeps all quick actions visible without opening a menu', async () => {
   await renderMobileFilter()
   const user = userEvent.setup()
-  for (const name of ['Hide', 'Filter', 'Search', 'Export', 'View']) {
+  expect(screen.getByRole('textbox', { name: 'Model Name' })).toBeVisible()
+  expect(screen.getByRole('combobox', { name: 'Type' })).toBeVisible()
+  for (const name of ['Hide', 'More filters', 'Search', 'Export', 'View']) {
     expect(screen.getByRole('button', { name })).toBeVisible()
   }
   expect(screen.queryByRole('button', { name: 'More' })).not.toBeInTheDocument()
   await user.click(screen.getByRole('button', { name: 'Hide' }))
   expect(screen.getByRole('button', { name: 'Show' })).toBeVisible()
   screen.getByRole('button', { name: 'Show' }).focus()
-  for (const name of ['Filter', 'Search', 'Export', 'View']) {
+  for (const name of ['Export', 'View']) {
     await user.tab()
     expect(screen.getByRole('button', { name })).toHaveFocus()
   }
@@ -257,7 +259,7 @@ it('collapses only date and statistics while keeping the right-hand quick action
   const user = userEvent.setup()
   const date =
     screen
-      .getByRole('button', { name: /^\d{4}-\d{2}/ })
+      .getByRole('button', { name: /Past 15 days/ })
       .getAttribute('aria-label') ?? ''
   expect(await screen.findByText('Usage')).toBeVisible()
   await user.click(screen.getByRole('button', { name: 'Collapse' }))
@@ -266,9 +268,9 @@ it('collapses only date and statistics while keeping the right-hand quick action
     'false'
   )
   expect(screen.queryByRole('button', { name: date })).not.toBeInTheDocument()
-  expect(screen.queryByText('Usage')).not.toBeInTheDocument()
+  expect(screen.getByText('Usage')).toBeVisible()
   const actions = screen.getByRole('group', { name: 'Actions' })
-  for (const name of ['Hide', 'Filter', 'Search', 'Export', 'View']) {
+  for (const name of ['More filters', 'Search']) {
     expect(within(actions).getByRole('button', { name })).toBeVisible()
   }
   expect(

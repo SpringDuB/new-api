@@ -40,13 +40,12 @@ import {
   TooltipTrigger,
 } from '@/components/ui/tooltip'
 import { getGroups } from '@/features/users/api'
-import { useMediaQuery } from '@/hooks'
 import { getUserGroups } from '@/lib/api'
 import { requireServerSuccess } from '@/lib/server-error-message'
 
 import { LOG_TYPE_ALL_VALUE, LOG_TYPE_FILTERS } from '../constants'
 import { buildSearchParams } from '../lib/filter'
-import { getDefaultTimeRange } from '../lib/utils'
+import { DEFAULT_LOG_RANGE_DAYS, getDefaultTimeRange } from '../lib/utils'
 import type { CommonLogFilters } from '../types'
 import { CommonLogsStats } from './common-logs-stats'
 import { CompactDateTimeRangePicker } from './compact-date-time-range-picker'
@@ -123,13 +122,12 @@ export function CommonLogsFilterBar<TData>(
   props: CommonLogsFilterBarProps<TData>
 ) {
   const { t } = useTranslation()
-  const isMobile = useMediaQuery('(max-width: 640px)')
   const navigate = useNavigate()
   const queryClient = useQueryClient()
   const searchParams = route.useSearch()
   const { isAdminView: isAdmin } = useLogsViewScope()
   const { sensitiveVisible, setSensitiveVisible } = useUsageLogsContext()
-  const fetchingLogs = useIsFetching({ queryKey: ['logs'] })
+  const fetchingLogs = useIsFetching({ queryKey: ['logs', 'common'] })
   const { data: adminGroups } = useQuery({
     queryKey: ['groups'],
     queryFn: async () => requireServerSuccess(await getGroups()),
@@ -227,12 +225,13 @@ export function CommonLogsFilterBar<TData>(
           ...filterParams,
           type: [logType],
           page: 1,
+          pageSize: searchParams.pageSize,
         },
       })
-      queryClient.invalidateQueries({ queryKey: ['logs'] })
+      queryClient.invalidateQueries({ queryKey: ['logs', 'common'] })
       queryClient.invalidateQueries({ queryKey: ['usage-logs-stats'] })
     },
-    [filters, logType, navigate, queryClient]
+    [filters, logType, navigate, queryClient, searchParams.pageSize]
   )
 
   const handleReset = useCallback(() => {
@@ -249,11 +248,12 @@ export function CommonLogsFilterBar<TData>(
       search: {
         page: 1,
         ...resetSearch,
+        pageSize: searchParams.pageSize,
       },
     })
-    queryClient.invalidateQueries({ queryKey: ['logs'] })
+    queryClient.invalidateQueries({ queryKey: ['logs', 'common'] })
     queryClient.invalidateQueries({ queryKey: ['usage-logs-stats'] })
-  }, [navigate, queryClient])
+  }, [navigate, queryClient, searchParams.pageSize])
 
   const handleKeyDown = useCallback(
     (e: React.KeyboardEvent) => {
@@ -262,33 +262,21 @@ export function CommonLogsFilterBar<TData>(
     [handleApply]
   )
 
-  const hasExpandedFilters =
-    !!filters.token ||
-    !!filters.username ||
-    !!filters.channel ||
-    !!filters.requestId ||
-    !!filters.upstreamRequestId
-
   const hasTypeFilter = logType !== LOG_TYPE_ALL_VALUE
   const hasCustomRange = filters.startTime != null || filters.endTime != null
-  const hasActiveFilters =
-    hasCustomRange ||
-    searchParams.startTime != null ||
-    searchParams.endTime != null ||
-    !!filters.model ||
-    !!filters.group ||
-    hasTypeFilter ||
-    hasExpandedFilters
-
   const expandedFilterCount = [
     filters.group,
-    hasTypeFilter,
     filters.token,
     isAdmin ? filters.username : undefined,
     isAdmin ? filters.channel : undefined,
     filters.requestId,
     filters.upstreamRequestId,
   ].filter(Boolean).length
+  const hasActiveFilters =
+    hasCustomRange ||
+    !!filters.model ||
+    hasTypeFilter ||
+    expandedFilterCount > 0
   const sensitiveInputClass = sensitiveVisible
     ? undefined
     : '[-webkit-text-security:disc]'
@@ -341,19 +329,21 @@ export function CommonLogsFilterBar<TData>(
       <CompactDateTimeRangePicker
         start={filters.startTime ?? defaultRange?.start}
         end={filters.endTime ?? defaultRange?.end}
-        onChange={({ start, end }) => {
-          handleChange('startTime', start)
-          handleChange('endTime', end)
-          if (isMobile) {
-            handleApply({ ...filters, startTime: start, endTime: end })
-          }
-        }}
+        rollingRangeDays={Math.min(
+          DEFAULT_LOG_RANGE_DAYS,
+          props.maxRangeDays ?? DEFAULT_LOG_RANGE_DAYS
+        )}
+        isRollingRange={!hasCustomRange}
+        onChange={({ start, end }) =>
+          handleApply({ ...filters, startTime: start, endTime: end })
+        }
       />
     </LogsFilterField>
   )
   const modelFilter = (
     <LogsFilterField>
       <LogsFilterInput
+        aria-label={t('Model Name')}
         placeholder={t('Model Name')}
         value={filters.model || ''}
         onChange={(e) => handleChange('model', e.target.value)}
@@ -454,6 +444,7 @@ export function CommonLogsFilterBar<TData>(
     <>
       <LogsFilterField>
         <LogsFilterInput
+          aria-label={t('Token Name')}
           placeholder={t('Token Name')}
           className={sensitiveInputClass}
           value={filters.token || ''}
@@ -464,6 +455,7 @@ export function CommonLogsFilterBar<TData>(
       {isAdmin && (
         <LogsFilterField>
           <LogsFilterInput
+            aria-label={t('Username')}
             placeholder={t('Username')}
             className={sensitiveInputClass}
             value={filters.username || ''}
@@ -475,6 +467,7 @@ export function CommonLogsFilterBar<TData>(
       {isAdmin && (
         <LogsFilterField>
           <LogsFilterInput
+            aria-label={t('Channel ID')}
             placeholder={t('Channel ID')}
             value={filters.channel || ''}
             onChange={(e) => handleChange('channel', e.target.value)}
@@ -484,6 +477,7 @@ export function CommonLogsFilterBar<TData>(
       )}
       <LogsFilterField>
         <LogsFilterInput
+          aria-label={t('Request ID')}
           placeholder={t('Request ID')}
           value={filters.requestId || ''}
           onChange={(e) => handleChange('requestId', e.target.value)}
@@ -492,6 +486,7 @@ export function CommonLogsFilterBar<TData>(
       </LogsFilterField>
       <LogsFilterField>
         <LogsFilterInput
+          aria-label={t('Upstream Request ID')}
           placeholder={t('Upstream Request ID')}
           value={filters.upstreamRequestId || ''}
           onChange={(e) => handleChange('upstreamRequestId', e.target.value)}
@@ -505,6 +500,7 @@ export function CommonLogsFilterBar<TData>(
     <LogsFilterToolbar
       table={props.table}
       compactMobile
+      compactFilters
       stats={statsBar}
       actionStart={sensitiveToggle}
       actionEnd={<ExportLogsDialog />}
@@ -513,30 +509,29 @@ export function CommonLogsFilterBar<TData>(
         <>
           {dateRangeFilter}
           {modelFilter}
+          {typeFilter}
         </>
       }
       advancedFilters={
         <>
           {groupFilter}
-          {typeFilter}
           {advancedFilters}
         </>
       }
-      mobilePinnedFilters={dateRangeFilter}
+      mobilePinnedFilters={
+        <div className='grid min-w-0 grid-cols-[minmax(0,1fr)_auto] gap-2 [&>:first-child]:col-span-2'>
+          {dateRangeFilter}
+          {modelFilter}
+          {typeFilter}
+        </div>
+      }
       mobileFilters={
         <>
-          {modelFilter}
           {groupFilter}
-          {typeFilter}
           {advancedFilters}
         </>
       }
-      mobileFilterCount={
-        [filters.model].filter(Boolean).length + expandedFilterCount
-      }
-      hasAdvancedActiveFilters={
-        hasExpandedFilters || !!filters.group || hasTypeFilter
-      }
+      hasAdvancedActiveFilters={expandedFilterCount > 0}
       advancedFilterCount={expandedFilterCount}
       hasActiveFilters={hasActiveFilters}
       onSearch={() => handleApply()}

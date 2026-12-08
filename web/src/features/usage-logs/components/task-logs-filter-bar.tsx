@@ -23,7 +23,7 @@ import { useState, useEffect, useCallback } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { buildSearchParams } from '../lib/filter'
-import { getDefaultTimeRange } from '../lib/utils'
+import { DEFAULT_LOG_RANGE_DAYS, getDefaultTimeRange } from '../lib/utils'
 import type { DrawingLogFilters, LogCategory, TaskLogFilters } from '../types'
 import { CompactDateTimeRangePicker } from './compact-date-time-range-picker'
 import {
@@ -70,7 +70,7 @@ export function TaskLogsFilterBar<TData>(props: TaskLogsFilterBarProps<TData>) {
   const queryClient = useQueryClient()
   const searchParams = route.useSearch()
   const { isAdminView: isAdmin } = useLogsViewScope()
-  const fetchingLogs = useIsFetching({ queryKey: ['logs'] })
+  const fetchingLogs = useIsFetching({ queryKey: ['logs', props.logCategory] })
 
   const [filters, setFilters] = useState<TaskLogsFilters>({})
 
@@ -115,29 +115,23 @@ export function TaskLogsFilterBar<TData>(props: TaskLogsFilterBarProps<TData>) {
     []
   )
 
-  const handleApply = useCallback(() => {
-    const filterParams = buildSearchParams(filters, props.logCategory)
-    navigate({
-      to: '/usage-logs/$section',
-      params: { section: props.logCategory },
-      search: {
-        ...filterParams,
-        page: 1,
-      },
-    })
-    queryClient.invalidateQueries({ queryKey: ['logs'] })
-  }, [filters, navigate, props.logCategory, queryClient])
+  const handleApply = useCallback(
+    (nextFilters: TaskLogsFilters = filters) => {
+      const filterParams = buildSearchParams(nextFilters, props.logCategory)
+      navigate({
+        to: '/usage-logs/$section',
+        params: { section: props.logCategory },
+        search: { ...filterParams, page: 1, pageSize: searchParams.pageSize },
+      })
+      queryClient.invalidateQueries({ queryKey: ['logs', props.logCategory] })
+    },
+    [filters, navigate, props.logCategory, queryClient, searchParams.pageSize]
+  )
 
-  const handleReset = useCallback(() => {
+  const handleReset = () => {
     setFilters({})
-
-    navigate({
-      to: '/usage-logs/$section',
-      params: { section: props.logCategory },
-      search: { page: 1 },
-    })
-    queryClient.invalidateQueries({ queryKey: ['logs'] })
-  }, [navigate, props.logCategory, queryClient])
+    handleApply({})
+  }
 
   const handleKeyDown = useCallback(
     (e: React.KeyboardEvent) => {
@@ -168,10 +162,11 @@ export function TaskLogsFilterBar<TData>(props: TaskLogsFilterBarProps<TData>) {
       <CompactDateTimeRangePicker
         start={filters.startTime ?? defaultRange?.start}
         end={filters.endTime ?? defaultRange?.end}
-        onChange={({ start, end }) => {
-          handleChange('startTime', start)
-          handleChange('endTime', end)
-        }}
+        rollingRangeDays={DEFAULT_LOG_RANGE_DAYS}
+        isRollingRange={!hasCustomRange}
+        onChange={({ start, end }) =>
+          handleApply({ ...filters, startTime: start, endTime: end })
+        }
       />
     </LogsFilterField>
   )
@@ -189,6 +184,7 @@ export function TaskLogsFilterBar<TData>(props: TaskLogsFilterBarProps<TData>) {
   const channelFilter = isAdmin ? (
     <LogsFilterField>
       <LogsFilterInput
+        aria-label={t('Channel ID')}
         placeholder={t('Channel ID')}
         value={filters.channel || ''}
         onChange={(e) => handleChange('channel', e.target.value)}
@@ -200,6 +196,8 @@ export function TaskLogsFilterBar<TData>(props: TaskLogsFilterBarProps<TData>) {
   return (
     <LogsFilterToolbar
       table={props.table}
+      compactFilters
+      compactMobile
       primaryFilters={
         <>
           {dateRangeFilter}
@@ -209,16 +207,15 @@ export function TaskLogsFilterBar<TData>(props: TaskLogsFilterBarProps<TData>) {
       advancedFilters={channelFilter}
       hasAdvancedActiveFilters={!!filters.channel}
       advancedFilterCount={filters.channel ? 1 : 0}
-      mobilePinnedFilters={dateRangeFilter}
-      mobileFilters={
-        <>
+      mobilePinnedFilters={
+        <div className='grid gap-2'>
+          {dateRangeFilter}
           {taskIdFilter}
-          {channelFilter}
-        </>
+        </div>
       }
-      mobileFilterCount={[filterValue, filters.channel].filter(Boolean).length}
+      mobileFilters={channelFilter}
       hasActiveFilters={hasActiveFilters}
-      onSearch={handleApply}
+      onSearch={() => handleApply()}
       searchLoading={fetchingLogs > 0}
       onReset={handleReset}
     />

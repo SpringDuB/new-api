@@ -139,6 +139,9 @@ const providers = [
     category: 'Doubao',
     models: [
       'doubao-pro',
+      'sd2-mini-720p-per-video-0.96',
+      'sd25-720p-per-video-3',
+      'sd25-all-resolutions-per-second',
       'doubao',
       'volcengine/custom',
       'seedance-1',

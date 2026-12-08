@@ -100,11 +100,11 @@ async function renderFilter(
   )
   if (window.matchMedia('(max-width: 640px)').matches) {
     await userEvent.click(
-      await screen.findByRole('button', { name: /^Filter/ })
+      await screen.findByRole('button', { name: /^More filters/ })
     )
   } else {
     await userEvent.click(
-      await screen.findByRole('button', { name: /^Filter/ })
+      await screen.findByRole('button', { name: /^More filters/ })
     )
   }
   await screen.findByRole('combobox', { name: 'Group' })
