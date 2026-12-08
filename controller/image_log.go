@@ -364,8 +364,9 @@ func GetDashboardTaskResponse(c *gin.Context) {
 	}
 	snapshot := task.PrivateData.Response
 	submission := task.PrivateData.SubmissionResponse
-	if !task.IsSubmissionLog() && (service.IsGeneratedMediaTask(task.Action) || task.Platform == "image") && service.TaskUsesPublicVideoReceipt(task) {
-		// Historical captures can predate the current storage mode.
+	if task.PrivateData.ArkVideoID == "" && !task.IsSubmissionLog() && (service.IsGeneratedMediaTask(task.Action) || task.Platform == "image") && service.TaskUsesPublicVideoReceipt(task) {
+		// Historical captures can predate the current storage mode. Native
+		// Ark tasks use the upstream receipt in every storage mode.
 		snapshot, submission = nil, nil
 	}
 	source := "client_response"

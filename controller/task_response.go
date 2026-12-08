@@ -17,9 +17,8 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-// buildDashboardTaskQueryResponse presents current state through the same
-// protocol/native renderers used for client retrieval. It never submits work
-// or substitutes the persisted upstream response for a missing presenter.
+// buildDashboardTaskQueryResponse presents saved task state in the format of
+// its client query route, without making an upstream request.
 func buildDashboardTaskQueryResponse(c *gin.Context, task *model.Task) (*model.TaskResponseSnapshot, string, error) {
 	if !task.ResultRetrievable() {
 		return nil, "", nil
@@ -47,6 +46,23 @@ func buildDashboardTaskQueryResponse(c *gin.Context, task *model.Task) (*model.T
 		}
 	}
 	switch requestPath {
+	case "/api/v3/contents/generations/tasks", "/doubao/api/v3/contents/generations/tasks":
+		arkID := task.PrivateData.ArkVideoID
+		if arkID == "" {
+			break
+		}
+		// Native Ark queries use the vendor receipt. Until polling saves a
+		// result, Data still holds the submission reply, which has no status.
+		var poll struct {
+			ID     string `json:"id"`
+			Status string `json:"status"`
+		}
+		if common.Unmarshal(task.Data, &poll) != nil || poll.ID != arkID || poll.Status == "" {
+			return nil, "", nil
+		}
+		queryPath = requestPath + "/" + url.PathEscape(arkID)
+		body = task.Data
+		status = 0 // The poll body is stored without the HTTP status.
 	case "/v1/videos":
 		if nativeVideo {
 			break

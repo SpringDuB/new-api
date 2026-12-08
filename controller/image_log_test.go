@@ -461,6 +461,61 @@ func TestDashboardVideoResponseSuppressesHistoricalUpstreamDataWithOSS(t *testin
 	assert.NotContains(t, recorder.Body.String(), "provider-canary")
 }
 
+func TestDashboardTaskResponseUsesArkVideoPollResult(t *testing.T) {
+	task := setupGenericTaskTest(t)
+	configureMediaDeliveryTestOSS(t, "video/mp4")
+	task.Platform = "doubao"
+	task.Action = constant.TaskActionTextToVideo
+	task.PrivateData.ArkVideoID = "task_vendor-id"
+	task.PrivateData.UpstreamTaskID = "task_vendor-id"
+	task.PrivateData.Key = "private-channel-canary"
+	const submit = `{"id":"task_vendor-id"}`
+	task.PrivateData.SubmissionResponse = &model.TaskResponseSnapshot{StatusCode: http.StatusCreated, BodyKind: "json", Body: []byte(submit)}
+	const poll = `{"id":"task_vendor-id","status":"succeeded","doubao-id":"cgt-example","group_ratio":0.41,"content":{"video_url":"https://cdn.example/video.mp4?signature=private-signature"},"metadata":"private-channel-canary"}`
+	const preview = `{"id":"task_vendor-id","status":"succeeded","doubao-id":"cgt-example","group_ratio":0.41,"content":{"video_url":"https://cdn.example/video.mp4?[REDACTED]"},"metadata":"[REDACTED]"}`
+	const nativePath = "/api/v3/contents/generations/tasks"
+	for _, tc := range []struct {
+		name, path, body string
+		status           model.TaskStatus
+		queryPath        string
+	}{
+		{"unprefixed", nativePath, poll, model.TaskStatusSuccess, nativePath + "/task_vendor-id"},
+		{"prefixed", "/doubao" + nativePath, poll, model.TaskStatusSuccess, "/doubao" + nativePath + "/task_vendor-id"},
+		{"before first poll", nativePath, submit, model.TaskStatusSubmitted, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			task.Status = tc.status
+			task.PrivateData.Execution = &model.TaskExecutionSnapshot{RequestPath: tc.path}
+			task.Data = []byte(tc.body)
+			require.NoError(t, model.DB.Save(task).Error)
+			c, recorder := imageLogReadContext("/api/task/"+task.TaskID+"/response", task.TaskID, task.UserId, common.RoleCommonUser)
+			GetDashboardTaskResponse(c)
+			require.Equal(t, http.StatusOK, recorder.Code)
+			var result struct {
+				Data struct {
+					Source     string
+					QueryPath  string `json:"query_path"`
+					Snapshot   *model.TaskResponseSnapshot
+					Submission *model.TaskResponseSnapshot `json:"submission_snapshot"`
+				}
+			}
+			require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &result))
+			assert.Equal(t, "current_platform_result", result.Data.Source)
+			assert.Equal(t, tc.queryPath, result.Data.QueryPath)
+			require.NotNil(t, result.Data.Submission)
+			assert.JSONEq(t, submit, string(result.Data.Submission.Body))
+			if tc.queryPath == "" {
+				assert.Nil(t, result.Data.Snapshot)
+				return
+			}
+			require.NotNil(t, result.Data.Snapshot)
+			assert.Zero(t, result.Data.Snapshot.StatusCode)
+			assert.Zero(t, result.Data.Snapshot.CapturedAt)
+			assert.JSONEq(t, preview, string(result.Data.Snapshot.Body))
+		})
+	}
+}
+
 func TestDashboardTaskResponseNeverSubstitutesUpstreamForMissingPlatformResponse(t *testing.T) {
 	task := setupGenericTaskTest(t)
 	task.SetData(map[string]any{"raw": "upstream-canary"})
