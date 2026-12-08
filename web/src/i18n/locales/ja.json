@@ -6435,7 +6435,7 @@
     "Subject names": "被写体名",
     "Submission response": "送信時の応答",
     "Submit": "送信",
-    "Submit an asynchronous Seedance task with your gateway API key and a model enabled on an Ark channel. The /doubao prefix routes the request directly to the Doubao plugin. The path without /doubao also works.": "ゲートウェイの API キーと Ark チャネルで有効なモデルを使い、Seedance の非同期タスクを送信します。/doubao プレフィックスを付けると Doubao プラグインに直接ルーティングされます。プレフィックスなしのパスも利用できます。",
+    "Submit an asynchronous Seedance task with your gateway API key and a model enabled on an Ark channel.": "ゲートウェイの API キーと Ark チャネルで有効なモデルを使い、Seedance の非同期タスクを送信します。",
     "Submit an asynchronous video job to a compatible model and channel.": "対応するモデルとチャンネルに非同期の動画ジョブを送信します。",
     "Submit an image task": "画像タスクを送信",
     "Submit directly": "直接送信",

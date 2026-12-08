@@ -43,7 +43,6 @@ const imageEditForm = [
   `prompt=${editPrompt}`,
 ]
 const videoTask = { id: taskId, object: 'video' }
-const arkVideoPath = `/doubao${ARK_VIDEO_PATH}` as const
 const arkTaskId = 'task_rCDBZITr6Q5IVeMKtRyfEU0wvgUmUPHv'
 const arkModel = 'doubao-seedance-2-0-260128'
 const arkEditModel = 'doubao-seedance-2-5-260628'
@@ -439,10 +438,10 @@ export function getMediaReferenceSections(t: TFunction): ReferenceSection[] {
           id: 'ark-video-create',
           title: t('Generate video with Volcengine Ark'),
           summary: t(
-            'Submit an asynchronous Seedance task with your gateway API key and a model enabled on an Ark channel. The /doubao prefix routes the request directly to the Doubao plugin. The path without /doubao also works.'
+            'Submit an asynchronous Seedance task with your gateway API key and a model enabled on an Ark channel.'
           ),
           method: 'POST',
-          path: arkVideoPath,
+          path: ARK_VIDEO_PATH,
           auth: 'bearer',
           catalog: 'ark-video',
           fields: [
@@ -701,8 +700,8 @@ export function getMediaReferenceSections(t: TFunction): ReferenceSection[] {
             'Use the Ark id returned by the native create endpoint and a gateway API key for the same account.'
           ),
           method: 'GET',
-          path: `${arkVideoPath}/{task_id}`,
-          examplePath: `${arkVideoPath}/${arkTaskId}`,
+          path: `${ARK_VIDEO_PATH}/{task_id}`,
+          examplePath: `${ARK_VIDEO_PATH}/${arkTaskId}`,
           auth: 'bearer',
           fields: [
             {

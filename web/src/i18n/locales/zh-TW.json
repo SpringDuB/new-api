@@ -6435,7 +6435,7 @@
     "Subject names": "主體名稱",
     "Submission response": "提交回應",
     "Submit": "提交",
-    "Submit an asynchronous Seedance task with your gateway API key and a model enabled on an Ark channel. The /doubao prefix routes the request directly to the Doubao plugin. The path without /doubao also works.": "使用閘道 API 權杖和方舟通道已啟用的模型，提交非同步 Seedance 任務。帶有 /doubao 前綴的路徑會直接路由至豆包外掛，也可使用無前綴的路徑。",
+    "Submit an asynchronous Seedance task with your gateway API key and a model enabled on an Ark channel.": "使用閘道 API 金鑰和方舟渠道已啟用的模型提交非同步 Seedance 任務。",
     "Submit an asynchronous video job to a compatible model and channel.": "向相容的模型和管道提交非同步影片工作。",
     "Submit an image task": "提交圖片任務",
     "Submit directly": "直接提交",

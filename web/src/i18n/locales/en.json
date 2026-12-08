@@ -6435,7 +6435,7 @@
     "Subject names": "Subject names",
     "Submission response": "Submission response",
     "Submit": "Submit",
-    "Submit an asynchronous Seedance task with your gateway API key and a model enabled on an Ark channel. The /doubao prefix routes the request directly to the Doubao plugin. The path without /doubao also works.": "Submit an asynchronous Seedance task with your gateway API key and a model enabled on an Ark channel. The /doubao prefix routes the request directly to the Doubao plugin. The path without /doubao also works.",
+    "Submit an asynchronous Seedance task with your gateway API key and a model enabled on an Ark channel.": "Submit an asynchronous Seedance task with your gateway API key and a model enabled on an Ark channel.",
     "Submit an asynchronous video job to a compatible model and channel.": "Submit an asynchronous video job to a compatible model and channel.",
     "Submit an image task": "Submit an image task",
     "Submit directly": "Submit directly",

@@ -6435,7 +6435,7 @@
     "Subject names": "Tên chủ thể",
     "Submission response": "Phản hồi khi gửi",
     "Submit": "Gửi",
-    "Submit an asynchronous Seedance task with your gateway API key and a model enabled on an Ark channel. The /doubao prefix routes the request directly to the Doubao plugin. The path without /doubao also works.": "Gửi tác vụ Seedance không đồng bộ bằng khóa API cổng và mô hình đã bật trên một kênh Ark. Tiền tố /doubao chuyển thẳng yêu cầu đến plugin Doubao. Đường dẫn không có /doubao cũng dùng được.",
+    "Submit an asynchronous Seedance task with your gateway API key and a model enabled on an Ark channel.": "Gửi tác vụ Seedance bất đồng bộ bằng khóa API của cổng và mô hình đã bật trên kênh Ark.",
     "Submit an asynchronous video job to a compatible model and channel.": "Gửi tác vụ tạo video không đồng bộ đến một mô hình và kênh tương thích.",
     "Submit an image task": "Gửi tác vụ tạo ảnh",
     "Submit directly": "Gửi trực tiếp",

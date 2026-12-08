@@ -567,7 +567,8 @@ it('documents native Ark requests and polling even without a published catalog m
   await user.click(screen.getByRole('tab', { name: 'First and last frames' }))
   await user.click(screen.getByRole('button', { name: 'Copy request' }))
   const curl = await navigator.clipboard.readText()
-  expect(curl).toContain('/doubao/api/v3/contents/generations/tasks')
+  expect(curl).toContain('/api/v3/contents/generations/tasks')
+  expect(curl).not.toContain('/doubao/api/v3')
   expect(JSON.parse(curl.split("--data '")[1].slice(0, -1))).toMatchObject({
     content: [
       { type: 'text' },
@@ -601,9 +602,9 @@ it('documents native Ark requests and polling even without a published catalog m
   expect(router.state.location.href).toBe('/docs?endpoint=ark-video-status')
   await user.click(screen.getByRole('tab', { name: 'Request' }))
   await user.click(screen.getByRole('button', { name: 'Copy request' }))
-  expect(await navigator.clipboard.readText()).toContain(
-    `/doubao/api/v3/contents/generations/tasks/${id}`
-  )
+  const statusCurl = await navigator.clipboard.readText()
+  expect(statusCurl).toContain(`/api/v3/contents/generations/tasks/${id}`)
+  expect(statusCurl).not.toContain('/doubao/api/v3')
   expect(
     screen.getByText(/also applies with OSS delivery enabled/)
   ).toBeVisible()
