@@ -677,6 +677,8 @@ func TestCatalogVideoSpecsOnlyQuoteEffectivePrices(t *testing.T) {
 	require.NoError(t, err)
 	ark, ok := jsplugin.DefaultRegistry.Get("doubao")
 	require.True(t, ok)
+	g7, ok := jsplugin.DefaultRegistry.Get("g7zy")
+	require.True(t, ok)
 	for _, tc := range []struct {
 		model, resolution, unit string
 		price                   float64
@@ -687,10 +689,17 @@ func TestCatalogVideoSpecsOnlyQuoteEffectivePrices(t *testing.T) {
 		{"doubao-seedance-2-5-260628", "1080p", "video_tokens", 77},
 		{"ap-minimax-h3", "720p", "request", 1},
 		{"ms-minimax-h3-upscale", "2K", "second", 0.1},
+		{"sd25-full-per-video", "720p", "request", 3.5},
+		{"sd25-full-per-video", "1080p", "request", 5},
+		{"sd25-full-per-video", "2k", "request", 6},
+		{"sd25-full-per-video", "4k", "request", 7.5},
 	} {
 		provider := plugin
-		if tc.model == "doubao-seedance-2-5-260628" {
+		switch tc.model {
+		case "doubao-seedance-2-5-260628":
 			provider = ark
+		case "sd25-full-per-video":
+			provider = g7
 		}
 		defaults, ok := provider.Meta.DefaultsForModel(tc.model)
 		require.True(t, ok)

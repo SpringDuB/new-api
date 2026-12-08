@@ -1,11 +1,11 @@
-// Video capabilities from the authenticated /v1/models catalog on 2026-12-06.
+// Video capabilities from the authenticated /v1/models catalog on 2026-12-08.
 // Use resolutions and prices for the integration key when the public catalog
 // lists multiple tiers for the same wire model.
 // Per-video default prices use the same 1:1 CNY setup as the LecAPI catalog.
 // @begin price-book.js
 // A versioned, data-only override for flat Seedance video offers. The admin editor
 // replaces only this JSON literal. Keep technical capability profiles in the driver.
-const offerBook = /*@offer-book*/{"version":"1.8.0","changes":[]}/*@end-offer-book*/;
+const offerBook = /*@offer-book*/{"version":"1.9.0","changes":[]}/*@end-offer-book*/;
 const offerRows = [];
 const offerOverrides = new Map(offerBook.changes.map(change => [change.wire + "\n" + change.resolution, change]));
 // Separate launch prices for each Seedance 2.0 variant, in CNY fen.
@@ -50,11 +50,19 @@ function seedanceTierName(title, resolution, label) {
 
 export function listPricingOffers() { return offerRows; }
 // @end price-book.js
-const seedanceTemplates = ["seedance_v2.5", "seedance_v2.5_full"];
+const fullWire = "seedance_v2.5_full";
+const fullModel = "sd25-full-per-video";
+// G7 shares this wire ID with the 720p Flash group. The full-strength
+// channel opts into a distinct public model with independent prices.
+const fullPrices = { "720p": 3.5, "1080p": 5, "2k": 6, "4k": 7.5 };
+const fullResolutions = Object.keys(fullPrices);
+const resolutionHeights = { "720p": 720, "1080p": 1080, "2k": 1440, "4k": 2160 };
+const legacyFlashWire = "seedance_v2.5";
+const seedanceTemplates = [fullWire, legacyFlashWire];
 const flashWire = "jw-seedance2.5-flash";
 const fastWire = "seedance_v2.0_fast";
 const specialOffers = [
-  ...seedanceTemplates.map(wire => seedanceOffer(wire, "720p", "sd25-flash", 190, 230, true)),
+  seedanceOffer(fullWire, "720p", "sd25-flash", 190, 230, true),
   seedanceOffer(flashWire, "1080p", "sd25-flash", 270),
   seedanceOffer(fastWire, "720p", "sd2-fast", 50),
 ];
@@ -72,7 +80,12 @@ for (const offer of specialOffers) {
   if (!specialRoutes.has(offer.model)) specialRoutes.set(offer.model, []);
   specialRoutes.get(offer.model).push(offer);
 }
-const MODELS = {};
+const MODELS = {
+  [fullModel]: {
+    name: "Seedance 2.5 Full", min: 5, max: 30, seconds: 30, resolution: "720p",
+    media: [30, 10, 10], maxMedia: 30, videoSeconds: 30, audioOnly: true,
+  },
+};
 for (const [id, [offer]] of specialRoutes) {
   if (offer.wire === fastWire) {
     MODELS[id] = { name: "Seedance 2.0 Fast", price: offer.price, min: 4, max: 15, seconds: 15, resolution: offer.resolution, media: [9, 0, 0], videoSeconds: 0 };
@@ -87,31 +100,31 @@ for (const [id, [offer]] of specialRoutes) {
 }
 
 const SEEDANCE_RATIOS = ["16:9", "9:16", "1:1", "4:3", "3:4", "21:9"];
-const RATIOS = ["auto", ...SEEDANCE_RATIOS];
+const requestsUsage = { type: "number", unit: "count", description: { en: "Video generation unit price", zh: "视频生成单价" }, unitLabel: { en: "video", zh: "条" } };
 const modelDefaults = {};
 for (const [id, spec] of Object.entries(MODELS)) {
   const [images, videos, audios] = spec.media;
   const limits = { maxima: spec.media, total: spec.maxMedia ?? (images + videos + audios), videoTotalSeconds: spec.videoSeconds };
-  const combinations = audios ? [
+  const combinations = audios && !spec.audioOnly ? [
     { ...limits, minima: [0, 0, 0], maxima: [images, videos, 0] },
     { ...limits, minima: [1, 0, 1] },
     { ...limits, minima: [0, 1, 1] },
   ] : [{ ...limits, minima: [0, 0, 0] }];
-  const ratios = specialRoutes.has(id) ? SEEDANCE_RATIOS : RATIOS;
-  const defaultRatio = specialRoutes.has(id) ? "16:9" : "auto";
+  const full = id === fullModel;
+  const resolutions = full ? fullResolutions : [spec.resolution];
   const en = [spec.name.split(" · ")[0] + " video generation"];
   const zh = ["生成 " + spec.name.split(" · ")[0] + " 视频"];
   en.push("duration: " + spec.min + "–" + spec.max + " seconds, default " + spec.seconds);
   zh.push("duration：支持 " + spec.min + "–" + spec.max + " 秒，默认 " + spec.seconds + " 秒");
-  en.push("resolution: options: " + spec.resolution + ", default " + spec.resolution, "aspect_ratio: options: " + ratios.join(" / ") + ", default " + defaultRatio);
-  zh.push("resolution：可选 " + spec.resolution + "，默认 " + spec.resolution, "aspect_ratio：可选 " + ratios.join(" / ") + "，默认 " + defaultRatio);
+  en.push("resolution: options: " + resolutions.join(" / ") + ", default " + spec.resolution, "aspect_ratio: options: " + SEEDANCE_RATIOS.join(" / ") + ", default 16:9");
+  zh.push("resolution：可选 " + resolutions.join(" / ") + "，默认 " + spec.resolution, "aspect_ratio：可选 " + SEEDANCE_RATIOS.join(" / ") + "，默认 16:9");
   en.push("images: up to " + images + " images");
   zh.push("images：最多 " + images + " 张参考图");
   if (videos) {
     en.push("videos: up to " + videos + " clips, " + spec.videoSeconds + " seconds combined");
     zh.push("videos：最多 " + videos + " 段参考视频，合计最长 " + spec.videoSeconds + " 秒");
-    en.push("audios: up to " + audios + " clips, " + spec.videoSeconds + " seconds combined, requires an image or video");
-    zh.push("audios：最多 " + audios + " 段参考音频，合计最长 " + spec.videoSeconds + " 秒，须搭配图片或视频");
+    en.push("audios: up to " + audios + " clips, " + spec.videoSeconds + " seconds combined" + (spec.audioOnly ? "" : ", requires an image or video"));
+    zh.push("audios：最多 " + audios + " 段参考音频，合计最长 " + spec.videoSeconds + " 秒" + (spec.audioOnly ? "" : "，须搭配图片或视频"));
   }
   if (spec.maxAudioVideo !== undefined) {
     en.push("reference video and audio clips: up to " + spec.maxAudioVideo + " combined");
@@ -123,14 +136,17 @@ for (const [id, spec] of Object.entries(MODELS)) {
   }
   en.push("documents: up to 4 TXT or MD files, 16 KiB each");
   zh.push("documents：最多 4 份 TXT 或 MD 文本，每份最多 16 KiB");
-  const label = id === "sd25-flash-720p-per-video-2.3" ? "特惠低价" : specialRoutes.get(id)[0].label;
+  const label = id === "sd25-flash-720p-per-video-2.3" ? "特惠低价" : specialRoutes.get(id)?.[0].label;
   modelDefaults[id] = {
-    displayName: seedanceTierName(spec.name, spec.resolution, label),
+    displayName: full ? "Seedance 2.5 满血版" : seedanceTierName(spec.name, spec.resolution, label),
     vendor: "ByteDance", icon: "Doubao.Color",
     description: { en: en.join("; "), zh: zh.join("；") },
-    tags: ["video", "image", ...(videos ? ["audio"] : []), "per_request", spec.resolution],
-    billingExpr: 'tier("' + spec.resolution + '", u("requests") * ' + spec.price + ')',
-    videoSpecs: [{ resolution: spec.resolution, preferred: true, combinations }],
+    tags: ["video", "image", ...(videos ? ["audio"] : []), "per_request", ...resolutions],
+    billingExpr: resolutions.map((resolution, index) => {
+      const tier = `tier("${resolution}", u("requests") * ${full ? fullPrices[resolution] : spec.price})`;
+      return index === resolutions.length - 1 ? tier : `u("resolution") == "${resolution}" ? ${tier}`;
+    }).join(" : "),
+    videoSpecs: resolutions.map(resolution => ({ resolution, preferred: resolution === spec.resolution, combinations })),
   };
 }
 
@@ -148,9 +164,14 @@ export const meta = {
   protocols: ["openai_video"],
   fetchMode: "per_task",
   requiredCapabilities: ["submit-no-retry@1"],
-  usageSchema: {
-    requests: { type: "number", unit: "count", description: { en: "Video generation unit price", zh: "视频生成单价" }, unitLabel: { en: "video", zh: "条" } },
-  },
+  usageSchema: { requests: requestsUsage },
+  usageProfiles: [{
+    models: [fullModel],
+    schema: {
+      requests: requestsUsage,
+      resolution: { enum: fullResolutions, description: { en: "Output video resolution", zh: "输出视频分辨率" } },
+    },
+  }],
 };
 
 const FIELDS = new Set(["model", "prompt", "seconds", "duration", "size", "ratio", "aspect_ratio", "billing_mode", "face_privacy", "files", "images", "videos", "audios", "documents", "resolution", "resolution_name", "input_reference", "n"]);
@@ -229,14 +250,18 @@ function vendorReferences(req, spec, uploads) {
   if (counts.image > images || counts.video > videos || counts.audio > audios || counts.document > 4 ||
       references.length + uploads.length > images + videos + audios + 4)
     throw new Error("reference files exceed the model's supported types or counts");
-  if (counts.audio && !counts.image && !counts.video && !counts.unknown)
+  if (!spec.audioOnly && counts.audio && !counts.image && !counts.video && !counts.unknown)
     throw new Error("Audio references require an image or video");
-  return { references, preferFull: audioVideoCount > 0 };
+  return references;
 }
 
 function vendorBody(ctx) {
-  const selected = ctx.upstreamModel || ctx.model;
-  const model = specialRoutes.has(ctx.model) ? ctx.model : selected;
+  // Existing Flash channels may still map this model to the former wire ID.
+  const mapped = ctx.upstreamModel || ctx.model;
+  const selected = specialRoutes.has(ctx.model) && mapped === legacyFlashWire ? fullWire : mapped;
+  const model = Object.hasOwn(MODELS, ctx.model) ? ctx.model : selected;
+  const full = model === fullModel;
+  if (full && selected !== fullModel && selected !== fullWire) throw new Error("Model mapping is outside this video price tier");
   if (/^sd2(?:5)?-.*-per-video-/.test(ctx.model || "") && model !== ctx.model) throw new Error("Model mapping is outside this video price tier");
   const offers = specialRoutes.get(model);
   const members = offers?.map(offer => offer.wire);
@@ -257,50 +282,52 @@ function vendorBody(ctx) {
   if (seconds === undefined) seconds = spec.seconds;
   // OpenAI video clients may send a string; the vendor JSON endpoint requires a number.
   if (typeof seconds === "string" && /^\d+$/.test(seconds)) seconds = Number(seconds);
-  // The public tier also serves channels mapped to the full-reference route, which starts at five seconds.
   if (!Number.isInteger(seconds) || seconds < spec.min || seconds > spec.max) throw new Error("seconds must be an integer between " + spec.min + " and " + spec.max);
-  const body = { model: shared ? members[0] : model, prompt: req.prompt, seconds, billing_mode: "per_video" };
-  // The Flash entry's legacy default says 720p, but this key only lists 1080p.
-  if (spec.resolution === "1080p") body.resolution = spec.resolution;
+  const body = { model: full ? fullWire : members[0], prompt: req.prompt, seconds, billing_mode: "per_video" };
+  let resolution;
+  for (const field of ["resolution", "resolution_name"]) {
+    if (req[field] === undefined) continue;
+    const value = typeof req[field] === "string" ? req[field].toLowerCase() : "";
+    if (full ? !Object.hasOwn(fullPrices, value) : value !== spec.resolution) {
+      throw new Error(full ? "Unsupported video resolution" : "this model outputs " + spec.resolution);
+    }
+    if (resolution !== undefined && value !== resolution) throw new Error("Conflicting video resolution fields");
+    resolution = value;
+  }
   const ratioFields = ["ratio", "aspect_ratio", "size"].filter((name) => req[name] !== undefined);
-  if (shared && !ratioFields.length) body.ratio = "16:9";
+  if (!ratioFields.length) body.ratio = "16:9";
   if (ratioFields.length > 1) throw new Error("use only one aspect ratio or size field");
   if (ratioFields.length) {
     const field = ratioFields[0];
     const value = req[field];
-    if (shared && field === "size" && typeof value === "string" && /^\d+x\d+$/.test(value)) {
+    if (field === "size" && typeof value === "string" && /^[1-9]\d{0,4}x[1-9]\d{0,4}$/.test(value)) {
       const [width, height] = value.split("x").map(Number);
-      const ratio = RATIOS.find(item => {
+      const ratio = SEEDANCE_RATIOS.find(item => {
         const [w, h] = item.split(":").map(Number);
         return width * h === height * w;
       });
-      if (Math.min(width, height) !== parseInt(spec.resolution, 10) || !ratio) throw new Error("Unsupported size for this " + spec.resolution + " video model");
+      const shortSide = Math.min(width, height);
+      const sizeResolution = (full ? fullResolutions : [spec.resolution]).find(item => resolutionHeights[item] === shortSide);
+      if (!sizeResolution || !ratio || (resolution && resolution !== sizeResolution)) {
+        throw new Error(full ? "Unsupported size or conflicting video resolution" : "Unsupported size for this " + spec.resolution + " video model");
+      }
+      resolution = sizeResolution;
       body.ratio = ratio;
-    } else if ((shared ? SEEDANCE_RATIOS : RATIOS).includes(value)) body.ratio = value;
-    else if (!shared && field === "size" && typeof value === "string" && /^[1-9]\d*x[1-9]\d*$/.test(value)) body.size = value;
+    } else if (SEEDANCE_RATIOS.includes(value)) body.ratio = value;
     else throw new Error("invalid aspect ratio or video size");
   }
   if (req.face_privacy !== undefined) {
     if (typeof req.face_privacy !== "boolean") throw new Error("face_privacy must be a boolean");
     body.face_privacy = req.face_privacy;
   }
-  for (const field of ["resolution", "resolution_name"]) {
-    if (req[field] !== undefined && (typeof req[field] !== "string" || req[field].toLowerCase() !== spec.resolution))
-      throw new Error("this model outputs " + spec.resolution);
-  }
-  const { references, preferFull } = vendorReferences(req, spec, ctx.files || []);
+  // Send the same resolution the billing hook reads, including the default.
+  if (full || spec.resolution === "1080p") body.resolution = resolution ?? spec.resolution;
+  const references = vendorReferences(req, spec, ctx.files || []);
   if (references.length) body.files = references;
-  // Both routes cost the same. A task ID is random and stable across builds of
-  // the same submission. The full-reference route starts at five seconds.
   if (shared && members.includes(selected)) {
     body.model = selected;
   } else if (shared && ctx.publicTaskId && offers.some(offer => offer.template)) {
-    const full = preferFull ? offers.filter(offer => (offer.template || offer.wire) === "seedance_v2.5_full") : [];
-    const candidates = full.length ? full : offers;
-    body.model = candidates[ctx.publicTaskId.charCodeAt(ctx.publicTaskId.length - 1) % candidates.length].wire;
-  } else if (shared && members.includes("seedance_v2.5_full") && ctx.publicTaskId &&
-      (preferFull || ctx.publicTaskId.charCodeAt(ctx.publicTaskId.length - 1) % 2 === 1)) {
-    body.model = "seedance_v2.5_full";
+    body.model = offers[ctx.publicTaskId.charCodeAt(ctx.publicTaskId.length - 1) % offers.length].wire;
   }
   return body;
 }
@@ -323,7 +350,10 @@ export function buildSubmitRequest(ctx) {
 }
 
 // One accepted generation is billed per video regardless of its final duration.
-export function extractUsage() {
+export function extractUsage(ctx) {
+  if (ctx.model === fullModel || ctx.upstreamModel === fullModel) {
+    return { requests: 1, resolution: vendorBody(ctx).resolution };
+  }
   return { requests: 1 };
 }
 
@@ -423,7 +453,7 @@ export const protocols = {
         }
       } else throw new Error("JSON or multipart body required");
       const model = ctx.upstreamModel || ctx.model;
-      if (specialRoutes.has(ctx.model) || specialRoutes.has(model) || Object.hasOwn(MODELS, model)) vendorBody({ model: ctx.model, upstreamModel: model, requestBody: req, files: body.files });
+      if (Object.hasOwn(MODELS, ctx.model) || Object.hasOwn(MODELS, model)) vendorBody({ model: ctx.model, upstreamModel: model, requestBody: req, files: body.files });
       const inputReference = Array.isArray(req.input_reference) ? req.input_reference.length : req.input_reference;
       const hasReferences = body.files?.length || req.files?.length || req.images?.length || req.videos?.length || req.audios?.length || req.documents?.length || inputReference;
       return { kind: "submit", model: ctx.model, action: hasReferences ? "image_to_video" : "text_to_video", requestBody: req };

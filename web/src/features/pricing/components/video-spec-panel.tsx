@@ -216,6 +216,28 @@ export function VideoSpecPanel({
     ),
     videoQuoteKey
   )
+  const resolutionPrices = new Map<string, number>()
+  for (const spec of specs) {
+    const rates = [
+      ...(spec.without_reference ?? []),
+      ...(spec.with_reference ?? []),
+    ]
+    const rate = rates[0]
+    const existing = resolutionPrices.get(spec.resolution)
+    if (
+      spec.duration_tier ||
+      rate?.unit !== 'request' ||
+      rates.some(
+        ({ unit, amount }) => unit !== 'request' || amount !== rate.amount
+      ) ||
+      (existing !== undefined && existing !== rate.amount)
+    ) {
+      resolutionPrices.clear()
+      break
+    }
+    resolutionPrices.set(spec.resolution, rate.amount)
+  }
+  const showResolutionPrices = new Set(resolutionPrices.values()).size > 1
   const controls = (
     <>
       <SpecOptions
@@ -223,6 +245,17 @@ export function VideoSpecPanel({
         values={resolutions}
         active={activeResolution}
         onChange={setResolution}
+        display={
+          showResolutionPrices
+            ? (value) => {
+                const amount = resolutionPrices.get(value)
+                const label = value.replace(/k$/i, 'K')
+                return amount === undefined
+                  ? label
+                  : `${label} · ${formatTaskUsageUnitPrice(amount, priceOptions)}`
+              }
+            : undefined
+        }
       />
       {activeDuration && (
         <SpecOptions

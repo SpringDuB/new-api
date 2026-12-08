@@ -157,6 +157,48 @@ describe('model cards', () => {
     expect(screen.getByText('Reference images ≤9')).toBeVisible()
     expect(onClick).not.toHaveBeenCalled()
   })
+  it('shows all fixed per-video resolution prices on one model card', async () => {
+    const user = userEvent.setup()
+    useSystemConfigStore.getState().setConfig({
+      currency: {
+        ...DEFAULT_CURRENCY_CONFIG,
+        quotaDisplayType: 'CNY',
+        usdExchangeRate: 1,
+      },
+    })
+    const prices = [
+      ['720p', 3.5],
+      ['1080p', 5],
+      ['2k', 6],
+      ['4k', 7.5],
+    ] as const
+    render(
+      <ModelCard
+        presentation='directory'
+        model={pricingModel({
+          model_name: 'sd25-full-per-video',
+          video_specs: prices.map(([resolution, amount], index) => ({
+            resolution,
+            preferred: index === 0,
+            combinations: [
+              { minima: [0, 0, 0], maxima: [30, 10, 10], total: 30 },
+            ],
+            without_reference: [{ unit: 'request', amount }],
+            with_reference: [{ unit: 'request', amount }],
+          })),
+        })}
+        onClick={vi.fn()}
+      />
+    )
+    for (const name of ['720p · ¥3.5', '1080p · ¥5', '2K · ¥6', '4K · ¥7.5']) {
+      expect(screen.getByRole('button', { name })).toBeVisible()
+    }
+    await user.click(screen.getByRole('button', { name: '4K · ¥7.5' }))
+    expect(screen.getByRole('group', { name: 'Pricing' })).toHaveTextContent(
+      '¥7.5'
+    )
+  })
+
   it('starts with the preferred video resolution and updates the quote and inputs on selection', async () => {
     const user = userEvent.setup()
     const onClick = vi.fn()

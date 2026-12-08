@@ -57,7 +57,7 @@ func TestG7ZYVideoSubmission(t *testing.T) {
 			wantBody := map[string]any{"model": tc.model, "prompt": "a boat", "face_privacy": false,
 				"billing_mode": "per_video", "seconds": float64(tc.defaultSeconds), "files": []any{map[string]any{"url": "https://cdn.example/ref.png"}}}
 			if tc.model == "sd25-flash-720p-per-video-2.3" {
-				wantBody["model"], wantBody["ratio"] = "seedance_v2.5", "16:9"
+				wantBody["model"], wantBody["ratio"] = "seedance_v2.5_full", "16:9"
 			}
 			if tc.model == "sd2-fast-720p-per-video-0.8" {
 				wantBody["model"], wantBody["ratio"] = "seedance_v2.0_fast", "16:9"
@@ -112,6 +112,70 @@ func TestG7ZYVideoSubmission(t *testing.T) {
 	}
 }
 
+func TestG7ZYFullStrengthVideoResolutionPricing(t *testing.T) {
+	const model = "sd25-full-per-video"
+	const wire = "seedance_v2.5_full"
+	generation := jsplugin.DefaultRegistry.Generation()
+	plugin, found := generation.Get("g7zy")
+	require.True(t, found)
+	bindings := generation.LookupEndpointCandidates(http.MethodPost, "/v1/videos", model)
+	require.True(t, slices.ContainsFunc(bindings, func(b jsplugin.ProtocolBinding) bool { return b.Plugin == plugin }))
+	defaults, found := plugin.Meta.DefaultsForModel(model)
+	require.True(t, found)
+	require.Len(t, defaults.VideoSpecs, 4)
+	assert.True(t, defaults.VideoSpecs[0].Preferred)
+	schema, _ := plugin.Meta.UsageForModel(model)
+	assert.Equal(t, []string{"720p", "1080p", "2k", "4k"}, schema["resolution"].Enum)
+	adaptor := taskplugin.New(plugin)
+	expr, priced := adaptor.ResolveBillingExpression(model, wire)
+	require.True(t, priced)
+	for _, tc := range []struct {
+		name, resolution string
+		fields           map[string]any
+		price            float64
+	}{
+		{"default", "720p", nil, 3.5},
+		{"explicit 1080p", "1080p", map[string]any{"resolution": "1080p"}, 5},
+		{"2K from size", "2k", map[string]any{"size": "2560x1440"}, 6},
+		{"4K with matching size", "4k", map[string]any{"resolution_name": "4K", "size": "2160x3840"}, 7.5},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := map[string]any{"prompt": "harbor", "audios": []string{"https://cdn.example/clip.wav"}}
+			for k, v := range tc.fields {
+				req[k] = v
+			}
+			driver := map[string]any{"model": model, "upstreamModel": wire, "baseUrl": "https://gateway.example", "apiKey": "fixture", "publicTaskId": "task_full", "requestBody": req}
+			var submit struct{ Body map[string]any }
+			require.NoError(t, plugin.Engine.CallInto(t.Context(), &submit, "buildSubmitRequest", driver))
+			assert.Equal(t, wire, submit.Body["model"])
+			assert.Equal(t, tc.resolution, submit.Body["resolution"])
+			assert.EqualValues(t, 30, submit.Body["seconds"])
+			assert.Equal(t, "per_video", submit.Body["billing_mode"])
+			var facts map[string]any
+			require.NoError(t, plugin.Engine.CallInto(t.Context(), &facts, "extractUsage", driver))
+			assert.Equal(t, tc.resolution, facts["resolution"])
+			assert.EqualValues(t, 1, facts["requests"])
+			amount, _, err := billingexpr.RunExprWithRequest(expr, billingexpr.TokenParams{}, billingexpr.RequestInput{Usage: facts})
+			require.NoError(t, err)
+			assert.InDelta(t, tc.price, amount, 1e-9)
+		})
+	}
+	for _, fields := range []map[string]any{
+		{"resolution": "8k"},
+		{"resolution": "720p", "resolution_name": "4K"},
+		{"resolution": "720p", "size": "3840x2160"},
+	} {
+		fields["prompt"] = "harbor"
+		driver := map[string]any{"model": model, "requestBody": fields}
+		_, err := plugin.Engine.Call(t.Context(), "extractUsage", driver)
+		require.ErrorContains(t, err, "resolution")
+	}
+	_, err := plugin.Engine.Call(t.Context(), "buildSubmitRequest", map[string]any{
+		"model": model, "upstreamModel": "seedance_v2.5", "requestBody": map[string]any{"prompt": "harbor"},
+	})
+	require.ErrorContains(t, err, "Model mapping")
+}
+
 func TestG7ZYPooledRoutesAndReferenceLimits(t *testing.T) {
 	gen := jsplugin.DefaultRegistry.Generation()
 	plugin, ok := gen.Get("g7zy")
@@ -119,36 +183,19 @@ func TestG7ZYPooledRoutesAndReferenceLimits(t *testing.T) {
 	assert.NotContains(t, plugin.Meta.Models, "seedance_v2.5_full")
 	const pool = "sd25-flash-720p-per-video-2.3"
 	assert.NotContains(t, plugin.Meta.Models, "sd25-720p-per-video-4")
-	const base = "seedance_v2.5"
-	assert.NotContains(t, plugin.Meta.Models, base)
-	for _, tc := range []struct {
-		id      string
-		seconds int
-		media   map[string]any
-		want    string
-	}{
-		{"task_a", 5, nil, base + "_full"}, {"task_b", 5, nil, base},
-		{"task_b", 5, map[string]any{"files": []string{"https://cdn.example/clip.mp4"}}, base + "_full"},
-		{"task_b", 5, map[string]any{"images": []string{"https://cdn.example/ref.png"}, "audios": []string{"https://cdn.example/audio"}}, base + "_full"},
-	} {
-		req := map[string]any{"prompt": "sea", "resolution": "720p", "seconds": tc.seconds}
-		for k, v := range tc.media {
-			req[k] = v
+	assert.NotContains(t, plugin.Meta.Models, "seedance_v2.5")
+	for _, mapping := range []string{pool, "seedance_v2.5", "seedance_v2.5_full"} {
+		ctx := map[string]any{
+			"model": pool, "upstreamModel": mapping, "baseUrl": "https://vendor.example", "publicTaskId": "task_b",
+			"requestBody": map[string]any{"prompt": "sea", "resolution": "720p", "seconds": 5},
 		}
-		ctx := map[string]any{"model": pool, "requestBody": req, "baseUrl": "https://vendor.example", "publicTaskId": tc.id}
-		for range 2 {
-			var submit struct {
-				Body struct {
-					Model   string
-					Seconds int
-				}
-				Headers map[string]string
-			}
-			require.NoError(t, plugin.Engine.CallInto(t.Context(), &submit, "buildSubmitRequest", ctx))
-			assert.Equal(t, tc.want, submit.Body.Model)
-			assert.Equal(t, tc.seconds, submit.Body.Seconds)
-			assert.Equal(t, tc.id, submit.Headers["Idempotency-Key"])
+		var submit struct {
+			Body    struct{ Model string }
+			Headers map[string]string
 		}
+		require.NoError(t, plugin.Engine.CallInto(t.Context(), &submit, "buildSubmitRequest", ctx))
+		assert.Equal(t, "seedance_v2.5_full", submit.Body.Model)
+		assert.Equal(t, "task_b", submit.Headers["Idempotency-Key"])
 	}
 	for _, tc := range []struct {
 		model  string

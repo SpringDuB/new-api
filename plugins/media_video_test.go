@@ -41,8 +41,8 @@ func TestMediaVideoRetailRouting(t *testing.T) {
 		{"miliapi", "nv-kling4.0", "", "nv-kling4.0", "1080p", 5, 2},
 		{"miliapi", "nv-kling4.0-flash", "", "nv-kling4.0-flash", "720p", 5, 1.02},
 		{"ling-light", "sd25-720p-per-video-5.5", "", "seedance2.5-LL-PM", "720p", 15, 5.5},
-		{"g7zy", "sd25-flash-720p-per-video-2.3", "", "seedance_v2.5", "720p", 20, 2.3},
-		{"g7zy", "sd25-flash-720p-per-video-2.3", "seedance-2-5-special", "seedance_v2.5", "720p", 5, 2.3},
+		{"g7zy", "sd25-flash-720p-per-video-2.3", "", "seedance_v2.5_full", "720p", 20, 2.3},
+		{"g7zy", "sd25-flash-720p-per-video-2.3", "seedance-2-5-special", "seedance_v2.5_full", "720p", 5, 2.3},
 		{"g7zy", "sd25-flash-720p-per-video-2.3", "seedance_v2.5_full", "seedance_v2.5_full", "720p", 5, 2.3},
 		{"zenveo", "sd25-720p-per-video-5.5", "", "私按条seadanco2.5-720", "720p", 20, 5.5},
 		{"zenveo", "sd25-720p-per-video-5.5", "稳定seadanco2.5-720", "稳定seadanco2.5-720", "720p", 5, 5.5},
@@ -103,7 +103,7 @@ func TestMediaVideoRetailRouting(t *testing.T) {
 		"zenveo":     {"sd25-720p-per-video-5.5"},
 		"miliapi":    {"sd25-720p-per-video-5.5", "nv-kling4.0", "nv-kling4.0-flash"},
 		"ling-light": {"sd25-720p-per-video-5.5"},
-		"g7zy":       {"sd25-flash-1080p-per-video-4", "sd2-fast-720p-per-video-0.8", "sd25-flash-720p-per-video-2.3"},
+		"g7zy":       {"sd25-full-per-video", "sd25-flash-1080p-per-video-4", "sd2-fast-720p-per-video-0.8", "sd25-flash-720p-per-video-2.3"},
 	} {
 		p, ok := gen.Get(key)
 		require.True(t, ok)
