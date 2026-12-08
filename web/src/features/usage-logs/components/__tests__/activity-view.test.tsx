@@ -45,6 +45,7 @@ async function renderActivity(
     mobile?: boolean
     category?: LogCategory
     admin?: boolean
+    maxRangeDays?: number
     search?: string
     liveTaskStatus?: () => TaskLog['status'] | undefined
   } = {}
@@ -107,6 +108,8 @@ async function renderActivity(
         page: 1,
         page_size: 100,
       }
+    } else if (url === '/api/status') {
+      data = { log_max_range_days: options.maxRangeDays ?? 365 }
     } else if (url === '/api/subscription/self') {
       data = { subscriptions: [] }
     } else if (
@@ -181,14 +184,13 @@ afterEach(() => {
 })
 
 it.each([false, true])(
-  'defaults to readable usage records and opens full details on mobile=%s',
+  'defaults to one table row per usage record and opens full details on mobile=%s',
   async (mobile) => {
     await renderActivity({ mobile })
-    const record = screen.getByRole('article', { name: 'Activity record' })
-    expect(within(record).getByText('story-model')).toBeVisible()
+    const record = screen.getByRole('row', { name: /story-model/ })
     expect(within(record).getByText('$0.01')).toBeVisible()
-    expect(screen.queryByRole('table')).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Card view' })).toHaveAttribute(
+    expect(screen.getAllByRole('row')).toHaveLength(2)
+    expect(screen.getByRole('button', { name: 'Table view' })).toHaveAttribute(
       'aria-pressed',
       'true'
     )
@@ -203,7 +205,7 @@ it.each([false, true])(
 
 it('masks administrator task amounts and removes privileged fields after switching to personal scope', async () => {
   await renderActivity({ category: 'task', admin: true })
-  const record = screen.getByRole('article', { name: 'Activity record' })
+  const record = screen.getByRole('row', { name: /story-task/ })
   expect(within(record).getByText('studio-owner')).toBeVisible()
   expect(within(record).getByText('$0.01')).toBeVisible()
   await userEvent.click(
@@ -214,19 +216,19 @@ it('masks administrator task amounts and removes privileged fields after switchi
   await userEvent.click(
     screen.getByRole('button', { name: 'Only my activity' })
   )
-  const personalRecord = await screen.findByRole('article', {
-    name: 'Activity record',
-  })
-  expect(within(personalRecord).queryByText('User')).not.toBeInTheDocument()
-  expect(within(personalRecord).queryByText('Channel')).not.toBeInTheDocument()
-  expect(within(personalRecord).queryByText('Cost')).not.toBeInTheDocument()
+  await screen.findByRole('row', { name: /story-task/ })
+  for (const name of ['User', 'Channel', 'Cost']) {
+    expect(screen.queryByRole('columnheader', { name })).not.toBeInTheDocument()
+  }
 })
 
 it('keeps applied URL filters and unapplied model input when switching to the detailed table', async () => {
   const router = await renderActivity({ search: '?group=premium' })
   await userEvent.type(screen.getByPlaceholderText('Model Name'), 'draft-model')
+  await userEvent.click(screen.getByRole('button', { name: 'Card view' }))
+  expect(screen.getByRole('article', { name: 'Activity record' })).toBeVisible()
   await userEvent.click(screen.getByRole('button', { name: 'Table view' }))
-  expect(await screen.findByRole('table')).toBeVisible()
+  expect(screen.getByRole('table')).toBeVisible()
   expect(screen.getByPlaceholderText('Model Name')).toHaveValue('draft-model')
   expect(router.state.location.search).toMatchObject({ group: 'premium' })
   expect(router.state.location.search).not.toHaveProperty('model')
@@ -238,9 +240,8 @@ it('keeps applied URL filters and unapplied model input when switching to the de
       page: 1,
     })
   )
-  await userEvent.click(screen.getByRole('button', { name: 'Card view' }))
-  expect(screen.getByRole('article', { name: 'Activity record' })).toBeVisible()
-  expect(screen.queryByRole('table')).not.toBeInTheDocument()
+  expect(router.state.location.search).not.toHaveProperty('startTime')
+  expect(router.state.location.search).not.toHaveProperty('endTime')
 })
 
 it('keeps secondary filters collapsed until requested and preserves drafts across collapse', async () => {
@@ -263,11 +264,22 @@ it('keeps secondary filters collapsed until requested and preserves drafts acros
   )
 })
 
-it.each([false, true])(
-  'keeps task actions available while omitting admin fields in personal records on mobile=%s',
-  async (mobile) => {
-    await renderActivity({ mobile, category: 'task' })
-    const record = screen.getByRole('article', { name: 'Activity record' })
+it.each([
+  { category: 'task', mobile: false },
+  { category: 'task', mobile: true },
+  { category: 'drawing', mobile: true },
+] as const)(
+  'keeps $category actions in a row even with a saved card view on mobile=$mobile',
+  async ({ category, mobile }) => {
+    localStorage.setItem(`usage-logs:${category}:self:view-mode`, 'card')
+    await renderActivity({ mobile, category })
+    expect(screen.queryByRole('article')).not.toBeInTheDocument()
+    if (category === 'drawing') {
+      expect(
+        screen.getByRole('columnheader', { name: 'Request type' })
+      ).toBeVisible()
+    }
+    const record = screen.getByRole('row', { name: /story-task/ })
     expect(within(record).getByText('story-task')).toBeVisible()
     expect(
       within(record).getByRole('button', { name: 'Artifacts' })
@@ -282,6 +294,62 @@ it.each([false, true])(
   }
 )
 
+it.each([
+  { category: 'common', endpoint: '/api/log/self' },
+  { category: 'task', endpoint: '/api/task/self' },
+  { category: 'drawing', endpoint: '/api/image-log/self' },
+] as const)(
+  'loads the last 15 days by default in $category logs',
+  async ({ category, endpoint }) => {
+    vi.setSystemTime(new Date('2026-12-07T12:00:00Z'))
+    await renderActivity({ category })
+
+    const requests = vi.mocked(api.get).mock.calls.map(([url]) => url)
+    for (const path of category === 'common'
+      ? [endpoint, '/api/log/self/stat']
+      : [endpoint]) {
+      const request = requests.find((url) => url.startsWith(`${path}?`))
+      expect(request).toBeDefined()
+      const filters = new URL(request ?? '', 'http://localhost').searchParams
+      expect(filters.get('start_timestamp')).toBe('1795348800')
+      expect(filters.get('end_timestamp')).toBe('1796644800')
+    }
+  }
+)
+
+it('uses the server limit for personal usage logs when it is under 15 days', async () => {
+  vi.setSystemTime(new Date('2026-12-07T12:00:00Z'))
+  await renderActivity({ maxRangeDays: 7 })
+  const requests = vi.mocked(api.get).mock.calls.map(([url]) => url)
+  for (const path of ['/api/log/self', '/api/log/self/stat']) {
+    const matching = requests.filter((url) => url.startsWith(`${path}?`))
+    expect(matching).toHaveLength(1)
+    const filters = new URL(matching[0], 'http://localhost').searchParams
+    expect(filters.get('start_timestamp')).toBe('1796040000')
+    expect(filters.get('end_timestamp')).toBe('1796644800')
+  }
+})
+
+it('resets an explicit date-only filter back to the moving default', async () => {
+  const router = await renderActivity({
+    category: 'task',
+    search: '?startTime=1796054400000&endTime=1796659199999',
+  })
+  const request = vi
+    .mocked(api.get)
+    .mock.calls.find(([url]) => url.startsWith('/api/task/self?'))?.[0]
+  expect(request).toBeDefined()
+  const filters = new URL(request ?? '', 'http://localhost').searchParams
+  expect(filters.get('start_timestamp')).toBe('1796054400')
+  expect(filters.get('end_timestamp')).toBe('1796659199')
+
+  await userEvent.click(screen.getByRole('button', { name: 'Reset' }))
+  await waitFor(() => {
+    expect(router.state.location.search).not.toHaveProperty('startTime')
+    expect(router.state.location.search).not.toHaveProperty('endTime')
+  })
+})
+
 it('discovers a new submission on an empty task log and updates its failure status', async () => {
   vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
   focusManager.setFocused(true)
@@ -292,7 +360,7 @@ it('discovers a new submission on an empty task log and updates its failure stat
   await act(async () => {
     await vi.advanceTimersByTimeAsync(15_000)
   })
-  const record = await screen.findByRole('article', { name: 'Activity record' })
+  const record = await screen.findByRole('row', { name: /Submitting/ })
   expect(within(record).getByText('Submitting')).toBeVisible()
 
   status = 'SUBMIT_FAILED'

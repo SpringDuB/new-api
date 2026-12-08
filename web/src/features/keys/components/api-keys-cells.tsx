@@ -20,7 +20,6 @@ import { Check, Copy, Loader2 } from 'lucide-react'
 import { useState, useCallback } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { BadgeCell } from '@/components/data-table'
 import { MaskedValueTrigger } from '@/components/masked-value-display'
 import { StatusBadge } from '@/components/status-badge'
 import { Button } from '@/components/ui/button'
@@ -137,7 +136,7 @@ export function ApiKeyCell({ apiKey }: { apiKey: ApiKey }) {
 
 type ApiKeyRestrictionProps = {
   apiKey: ApiKey
-  detailsTrigger?: 'hover' | 'click'
+  showLabel?: boolean
 }
 
 export function ModelLimitsCell(props: ApiKeyRestrictionProps) {
@@ -152,7 +151,7 @@ export function ModelLimitsCell(props: ApiKeyRestrictionProps) {
       label={t('{{count}} models', { count: models.length })}
       title={t('Models')}
       emptyLabel={t('Unlimited')}
-      detailsTrigger={props.detailsTrigger}
+      showLabel={props.showLabel}
     />
   )
 }
@@ -170,7 +169,7 @@ export function IpRestrictionsCell(props: ApiKeyRestrictionProps) {
       label={t('{{count}} IP(s)', { count: ips.length })}
       title={t('IP Restriction')}
       emptyLabel={t('No restriction')}
-      detailsTrigger={props.detailsTrigger}
+      showLabel={props.showLabel}
     />
   )
 }
@@ -180,10 +179,10 @@ function ApiKeyRestrictionCell(props: {
   label: string
   title: string
   emptyLabel: string
-  detailsTrigger?: 'hover' | 'click'
+  showLabel?: boolean
 }) {
   if (!props.items.length) {
-    if (props.detailsTrigger === 'click') {
+    if (props.showLabel) {
       return (
         <span className='inline-flex items-center gap-1.5 text-xs'>
           <span className='text-muted-foreground'>{props.title}</span>
@@ -211,37 +210,24 @@ function ApiKeyRestrictionCell(props: {
     </div>
   )
 
-  if (props.detailsTrigger === 'click') {
-    return (
-      <Popover>
-        <PopoverTrigger
-          render={
-            <Button
-              variant='ghost'
-              size='sm'
-              aria-label={`${props.title}: ${props.label}`}
-              className='h-7 max-w-full justify-start px-0 text-xs font-normal underline decoration-dotted underline-offset-4'
-            />
-          }
-        >
-          {props.label}
-        </PopoverTrigger>
-        <PopoverContent align='start' className='max-w-[calc(100vw-2rem)]'>
-          <PopoverTitle>{props.title}</PopoverTitle>
-          {details}
-        </PopoverContent>
-      </Popover>
-    )
-  }
-
   return (
-    <Tooltip>
-      <TooltipTrigger render={<BadgeCell />}>
-        <StatusBadge label={props.label} variant='neutral' copyable={false} />
-      </TooltipTrigger>
-      <TooltipContent side='top' className='max-w-xs'>
+    <Popover>
+      <PopoverTrigger
+        render={
+          <Button
+            variant='ghost'
+            size='sm'
+            aria-label={`${props.title}: ${props.label}`}
+            className='h-7 max-w-full justify-start px-0 text-xs font-normal underline decoration-dotted underline-offset-4'
+          />
+        }
+      >
+        {props.label}
+      </PopoverTrigger>
+      <PopoverContent align='start' className='max-w-[calc(100vw-2rem)]'>
+        <PopoverTitle>{props.title}</PopoverTitle>
         {details}
-      </TooltipContent>
-    </Tooltip>
+      </PopoverContent>
+    </Popover>
   )
 }

@@ -39,6 +39,7 @@ interface ModelBadgeProps {
   modelName: string
   actualModel?: string
   responseModel?: LogOtherData['response_model']
+  truncateText?: boolean
   className?: string
   wrapText?: boolean
   showFallbackIcon?: boolean
@@ -58,6 +59,7 @@ function ModelBadgeContent(props: ModelBadgeProps & { copyable: boolean }) {
       className={cn(
         'border-border/60 bg-muted/30 h-6 max-w-none gap-1.5 rounded-md border px-2 [font-family:var(--font-body)]',
         provider?.icon && 'text-foreground',
+        props.truncateText && 'max-w-full',
         props.wrapText && 'h-auto min-h-6 max-w-full py-px whitespace-normal',
         props.className
       )}
@@ -65,7 +67,9 @@ function ModelBadgeContent(props: ModelBadgeProps & { copyable: boolean }) {
       <span
         className={cn(
           'flex items-center gap-1.5',
-          props.wrapText ? 'max-w-full min-w-0' : 'max-w-none'
+          props.wrapText || props.truncateText
+            ? 'max-w-full min-w-0'
+            : 'max-w-none'
         )}
       >
         {provider?.icon && (
@@ -84,11 +88,11 @@ function ModelBadgeContent(props: ModelBadgeProps & { copyable: boolean }) {
           />
         )}
         <span
-          className={
-            props.wrapText
-              ? 'line-clamp-2 leading-5 [overflow-wrap:anywhere]'
-              : 'whitespace-nowrap'
-          }
+          className={cn(
+            props.wrapText && 'line-clamp-2 leading-5 [overflow-wrap:anywhere]',
+            !props.wrapText &&
+              (props.truncateText ? 'truncate' : 'whitespace-nowrap')
+          )}
         >
           {props.modelName}
         </span>
@@ -177,7 +181,10 @@ export function ModelBadge(props: ModelBadgeProps) {
           <Button
             variant='ghost'
             aria-label={modelLabel}
-            className='h-auto max-w-full min-w-0 flex-wrap justify-start gap-1 p-0 font-normal'
+            className={cn(
+              'h-auto max-w-full min-w-0 justify-start gap-1 p-0 font-normal',
+              props.truncateText ? 'flex-nowrap' : 'flex-wrap'
+            )}
           />
         }
       >

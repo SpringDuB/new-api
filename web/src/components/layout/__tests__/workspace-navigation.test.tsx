@@ -309,18 +309,42 @@ describe('Stolas workspace navigation', () => {
       screen.getByRole('link', { name: 'Back to Dashboard' })
     ).toHaveAttribute('href')
   })
-  it('preserves the drawing alias and external canvas link', async () => {
+  it('marks Image Generation Logs independently from Task Logs', async () => {
     await renderWorkspace('/usage-logs/drawing')
-    expect(screen.getByRole('link', { name: 'Task Logs' })).toHaveAttribute(
-      'aria-current',
-      'page'
+    const nav = within(
+      screen.getByRole('navigation', { name: 'Workspace pages' })
     )
-    expect(
-      within(
-        screen.getByRole('navigation', { name: 'Workspace pages' })
-      ).getByRole('link', { name: 'Infinite Canvas' })
-    ).toHaveAttribute('target', '_blank')
+    const images = nav.getByRole('link', { name: 'Image Generation Logs' })
+    expect(images).toHaveAttribute('href', '/usage-logs/drawing')
+    expect(images).toHaveAttribute('aria-current', 'page')
+    const tasks = nav.getByRole('link', { name: 'Task Logs' })
+    expect(tasks).toHaveAttribute('href', '/usage-logs/task')
+    expect(tasks).not.toHaveAttribute('aria-current')
+    expect(nav.getByRole('link', { name: 'Infinite Canvas' })).toHaveAttribute(
+      'target',
+      '_blank'
+    )
   })
+  it.each([
+    {
+      disabled: 'midjourney',
+      hidden: 'Image Generation Logs',
+      visible: 'Task Logs',
+    },
+    { disabled: 'task', hidden: 'Task Logs', visible: 'Image Generation Logs' },
+  ])(
+    'hides $hidden independently of $visible',
+    async ({ disabled, hidden, visible }) => {
+      await renderWorkspace('/keys', {
+        userModules: { console: { [disabled]: false } },
+      })
+      const nav = within(
+        screen.getByRole('navigation', { name: 'Workspace pages' })
+      )
+      expect(nav.queryByRole('link', { name: hidden })).not.toBeInTheDocument()
+      expect(nav.getByRole('link', { name: visible })).toBeVisible()
+    }
+  )
   it('opens a mobile drawer and dismisses it on Escape or navigation', async () => {
     vi.stubGlobal('innerWidth', 390)
     await renderWorkspace('/keys')

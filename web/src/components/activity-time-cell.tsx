@@ -94,20 +94,24 @@ export function ActivityTimeCell(props: {
   lastClassName?: string
   now?: number
   format?: 'relative' | 'absolute'
-  layout?: 'rows' | 'columns'
+  layout?: 'rows' | 'columns' | 'inline'
 }) {
   const { t, i18n } = useTranslation()
   const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
 
+  let layoutClass =
+    'grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-2 gap-y-1'
+  if (props.layout === 'columns') {
+    layoutClass =
+      'grid grid-flow-col grid-cols-2 grid-rows-[auto_1fr] items-start gap-x-3 gap-y-1'
+  } else if (props.layout === 'inline') {
+    layoutClass = 'flex items-center gap-x-1.5 whitespace-nowrap'
+  }
+
   return (
     <div
       data-table-text='secondary'
-      className={cn(
-        'grid min-w-0 gap-y-1 text-xs font-normal',
-        props.layout === 'columns'
-          ? 'grid-flow-col grid-cols-2 grid-rows-[auto_1fr] items-start gap-x-3'
-          : 'grid-cols-[auto_minmax(0,1fr)] items-center gap-x-2'
-      )}
+      className={cn('min-w-0 text-xs font-normal', layoutClass)}
     >
       <span className='text-muted-foreground'>{t('Created')}</span>
       <TimestampCell
@@ -121,7 +125,14 @@ export function ActivityTimeCell(props: {
           props.layout === 'columns' && 'whitespace-normal'
         )}
       />
-      <span className='text-muted-foreground'>{props.lastLabel}</span>
+      <span
+        className={cn(
+          'text-muted-foreground',
+          props.layout === 'inline' && 'ms-2'
+        )}
+      >
+        {props.lastLabel}
+      </span>
       <TimestampCell
         timestamp={props.lastAt}
         now={props.now}

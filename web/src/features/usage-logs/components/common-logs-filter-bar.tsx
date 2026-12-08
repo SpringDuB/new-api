@@ -115,6 +115,8 @@ function buildSearchSourceKey(values: {
 interface CommonLogsFilterBarProps<TData> {
   table: Table<TData>
   viewToggle?: ReactNode
+  maxRangeDays?: number
+  waitingForRangeLimit?: boolean
 }
 
 export function CommonLogsFilterBar<TData>(
@@ -148,7 +150,6 @@ export function CommonLogsFilterBar<TData>(
   }, [isAdmin, adminGroups, userGroups])
 
   const searchState = useMemo<CommonLogDraft>(() => {
-    const { start, end } = getDefaultTimeRange()
     const sourceValues = {
       startTime: searchParams.startTime,
       endTime: searchParams.endTime,
@@ -162,10 +163,14 @@ export function CommonLogsFilterBar<TData>(
       type: searchParams.type,
     }
     const filters: CommonLogFilters = {
-      startTime: searchParams.startTime
-        ? new Date(searchParams.startTime)
-        : start,
-      endTime: searchParams.endTime ? new Date(searchParams.endTime) : end,
+      startTime:
+        searchParams.startTime != null
+          ? new Date(searchParams.startTime)
+          : undefined,
+      endTime:
+        searchParams.endTime != null
+          ? new Date(searchParams.endTime)
+          : undefined,
       channel: searchParams.channel || undefined,
       model: searchParams.model || undefined,
       token: searchParams.token || undefined,
@@ -231,16 +236,10 @@ export function CommonLogsFilterBar<TData>(
   )
 
   const handleReset = useCallback(() => {
-    const { start, end } = getDefaultTimeRange()
-    const resetFilters: CommonLogFilters = { startTime: start, endTime: end }
-    const resetSearch = {
-      type: [LOG_TYPE_ALL_VALUE],
-      startTime: start.getTime(),
-      endTime: end.getTime(),
-    }
+    const resetSearch = { type: [LOG_TYPE_ALL_VALUE] }
     setDraft({
       sourceKey: buildSearchSourceKey(resetSearch),
-      filters: resetFilters,
+      filters: {},
       logType: LOG_TYPE_ALL_VALUE,
     })
 
@@ -271,8 +270,15 @@ export function CommonLogsFilterBar<TData>(
     !!filters.upstreamRequestId
 
   const hasTypeFilter = logType !== LOG_TYPE_ALL_VALUE
-  const hasAdditionalFilters =
-    !!filters.model || !!filters.group || hasTypeFilter || hasExpandedFilters
+  const hasCustomRange = filters.startTime != null || filters.endTime != null
+  const hasActiveFilters =
+    hasCustomRange ||
+    searchParams.startTime != null ||
+    searchParams.endTime != null ||
+    !!filters.model ||
+    !!filters.group ||
+    hasTypeFilter ||
+    hasExpandedFilters
 
   const expandedFilterCount = [
     filters.group,
@@ -300,7 +306,12 @@ export function CommonLogsFilterBar<TData>(
     'Only used to find historical logs. New records are available in Audit Logs.'
   )
 
-  const statsBar = <CommonLogsStats />
+  const statsBar = (
+    <CommonLogsStats
+      maxRangeDays={props.maxRangeDays}
+      waitingForRangeLimit={props.waitingForRangeLimit}
+    />
+  )
   const sensitiveToggle = (
     <Tooltip>
       <TooltipTrigger
@@ -322,11 +333,14 @@ export function CommonLogsFilterBar<TData>(
     </Tooltip>
   )
 
+  const defaultRange = hasCustomRange
+    ? undefined
+    : getDefaultTimeRange(props.maxRangeDays)
   const dateRangeFilter = (
     <LogsFilterField wide>
       <CompactDateTimeRangePicker
-        start={filters.startTime}
-        end={filters.endTime}
+        start={filters.startTime ?? defaultRange?.start}
+        end={filters.endTime ?? defaultRange?.end}
         onChange={({ start, end }) => {
           handleChange('startTime', start)
           handleChange('endTime', end)
@@ -524,7 +538,7 @@ export function CommonLogsFilterBar<TData>(
         hasExpandedFilters || !!filters.group || hasTypeFilter
       }
       advancedFilterCount={expandedFilterCount}
-      hasActiveFilters={hasAdditionalFilters}
+      hasActiveFilters={hasActiveFilters}
       onSearch={() => handleApply()}
       searchLoading={fetchingLogs > 0}
       onReset={handleReset}

@@ -20,6 +20,32 @@ var ImageTaskActions = []string{"image_generation", "image_edit", "text_to_image
 
 func IsImageTaskAction(action string) bool { return slices.Contains(ImageTaskActions, action) }
 
+// scopeImageLogTasks gives both log APIs the same partition before counting
+// or paging. Provider actions such as "generate" are ambiguous without the
+// recorded image mode or request route, especially on older submissions.
+func scopeImageLogTasks(query *gorm.DB, images bool) *gorm.DB {
+	mode := "json_extract(private_data, '$.image_request_mode')"
+	clientPath := "json_extract(private_data, '$.client_request.path')"
+	executionPath := "json_extract(private_data, '$.execution.request_path')"
+	switch {
+	case common.UsingMainDatabase(common.DatabaseTypeMySQL):
+		mode = "JSON_UNQUOTE(JSON_EXTRACT(private_data, '$.image_request_mode'))"
+		clientPath = "JSON_UNQUOTE(JSON_EXTRACT(private_data, '$.client_request.path'))"
+		executionPath = "JSON_UNQUOTE(JSON_EXTRACT(private_data, '$.execution.request_path'))"
+	case common.UsingMainDatabase(common.DatabaseTypePostgreSQL):
+		mode = "private_data->>'image_request_mode'"
+		clientPath = "private_data->'client_request'->>'path'"
+		executionPath = "private_data->'execution'->>'request_path'"
+	}
+	condition := "(COALESCE(action, '') IN ? OR COALESCE(platform, '') IN ? OR COALESCE(" + mode +
+		", '') IN ? OR COALESCE(" + clientPath + ", '') LIKE ? OR COALESCE(" + executionPath + ", '') LIKE ?)"
+	if !images {
+		condition = "NOT " + condition
+	}
+	return query.Where(condition, ImageTaskActions, []constant.TaskPlatform{"image", constant.TaskPlatformAsyncImage},
+		[]string{"synchronous", "asynchronous"}, "%/images/%", "%/images/%")
+}
+
 // UpdateTaskResponseLog records an actual client reply once without
 // replacing state written by a concurrent poll or artifact archive.
 func UpdateTaskResponseLog(ctx context.Context, task *Task, snapshot *TaskResponseSnapshot, submission bool) error {
@@ -264,7 +290,7 @@ type ImageLogQuery struct {
 // then loads only this page. Sorting before LIMIT/OFFSET preserves global
 // ordering/counts even when records alternate between the two sources.
 func GetImageLogs(offset, limit int, params ImageLogQuery) ([]*Task, int64, error) {
-	tasks := DB.Model(&Task{}).Where("action IN ?", ImageTaskActions)
+	tasks := scopeImageLogTasks(DB.Model(&Task{}), true)
 	mj := DB.Model(&Midjourney{})
 	if params.UserID > 0 {
 		tasks = tasks.Where("user_id = ?", params.UserID)

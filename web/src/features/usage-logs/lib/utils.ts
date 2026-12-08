@@ -73,15 +73,11 @@ export function isPerCallBilling(modelPrice?: number): boolean {
   return (modelPrice ?? 0) > 0
 }
 
-/**
- * Get default time range (today 00:00:00 to now + 1 hour)
- */
-export function getDefaultTimeRange(): { start: Date; end: Date } {
-  const now = new Date()
-  const start = new Date(now)
-  start.setHours(0, 0, 0, 0)
-  const end = new Date(now.getTime() + 3600 * 1000) // +1 hour
-
+/** Most recent 15 days, subject to the server's log range limit. */
+export function getDefaultTimeRange(maxDays = 15): { start: Date; end: Date } {
+  const end = new Date()
+  const days = Math.min(15, maxDays)
+  const start = new Date(end.getTime() - days * 24 * 60 * 60 * 1000)
   return { start, end }
 }
 
@@ -98,10 +94,13 @@ function timestampToSeconds(ms: number): number {
  */
 function buildTimeRangeParams(
   searchParams: Record<string, unknown>,
-  useMilliseconds: boolean
+  useMilliseconds: boolean,
+  maxRangeDays?: number
 ): { start_timestamp?: number; end_timestamp?: number } {
   const hasTimeParams = searchParams.startTime ?? searchParams.endTime
-  const defaultTimeRange = !hasTimeParams ? getDefaultTimeRange() : null
+  const defaultTimeRange = !hasTimeParams
+    ? getDefaultTimeRange(maxRangeDays)
+    : null
 
   const convertTimestamp = (timestamp: number) =>
     useMilliseconds ? timestamp : timestampToSeconds(timestamp)
@@ -159,6 +158,7 @@ export function buildApiParams(config: {
   searchParams: Record<string, unknown>
   columnFilters?: Array<{ id: string; value: unknown }>
   isAdmin: boolean
+  maxRangeDays?: number
 }): GetLogsParams {
   const { page, pageSize, searchParams, columnFilters = [], isAdmin } = config
 
@@ -198,7 +198,7 @@ export function buildApiParams(config: {
     ...(searchParams.upstreamRequestId
       ? { upstream_request_id: String(searchParams.upstreamRequestId) }
       : {}),
-    ...buildTimeRangeParams(searchParams, false),
+    ...buildTimeRangeParams(searchParams, false, config.maxRangeDays),
   }
 
   // Override with column filters if present
@@ -252,6 +252,7 @@ export async function fetchLogsByCategory(
       searchParams,
       columnFilters,
       isAdmin,
+      maxRangeDays: config.maxRangeDays,
     })
     return isAdmin ? await getAllLogs(params) : await getUserLogs(params)
   }

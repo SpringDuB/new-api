@@ -106,7 +106,9 @@ export function ApiKeyQuotaCell(props: ApiKeyQuotaCellProps) {
             )
       }
       className={
-        props.variant === 'card' ? 'space-y-2.5' : 'max-w-45 space-y-1.5'
+        props.variant === 'card'
+          ? 'space-y-2.5'
+          : 'flex max-w-56 min-w-36 items-center gap-2'
       }
       triggerClassName={props.variant === 'card' ? 'py-0' : undefined}
       afterTrigger={
@@ -116,6 +118,7 @@ export function ApiKeyQuotaCell(props: ApiKeyQuotaCellProps) {
             aria-label={t('Remaining percentage')}
             className={cn(
               'w-full [&_[data-slot=progress-indicator]]:bg-current',
+              props.variant !== 'card' && 'w-9 shrink-0',
               progressColor
             )}
           />

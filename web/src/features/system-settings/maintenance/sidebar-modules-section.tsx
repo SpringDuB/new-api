@@ -119,8 +119,8 @@ export function SidebarModulesSection({
         description: t('Login, security and access records'),
       },
       midjourney: {
-        title: t('Drawing logs'),
-        description: t('History of MjProxy-style image tasks.'),
+        title: t('Image Generation Logs'),
+        description: t('Image generation requests and their results.'),
       },
       task: {
         title: t('Task logs'),

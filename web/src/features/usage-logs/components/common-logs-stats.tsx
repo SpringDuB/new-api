@@ -42,14 +42,21 @@ function StatBadge(props: { label: string; value: string | number }) {
   )
 }
 
-export function CommonLogsStats() {
+export function CommonLogsStats({
+  maxRangeDays,
+  waitingForRangeLimit,
+}: {
+  maxRangeDays?: number
+  waitingForRangeLimit?: boolean
+}) {
   const { t } = useTranslation()
   const { isAdminView: isAdmin } = useLogsViewScope()
   const searchParams = route.useSearch()
   const { sensitiveVisible } = useUsageLogsContext()
 
   const { data: stats, isLoading } = useQuery({
-    queryKey: ['usage-logs-stats', isAdmin, searchParams],
+    queryKey: ['usage-logs-stats', isAdmin, searchParams, maxRangeDays],
+    enabled: !waitingForRangeLimit,
     queryFn: async () => {
       const params = buildApiParams({
         page: 1,
@@ -57,6 +64,7 @@ export function CommonLogsStats() {
         searchParams,
         columnFilters: [],
         isAdmin,
+        maxRangeDays,
       })
 
       const result = isAdmin
@@ -70,7 +78,7 @@ export function CommonLogsStats() {
     placeholderData: (previousData) => previousData,
   })
 
-  if (isLoading) {
+  if (waitingForRangeLimit || isLoading) {
     return (
       <div className='flex items-center gap-2'>
         <Skeleton className='h-7 w-[150px] rounded-md' />

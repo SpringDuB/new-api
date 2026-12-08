@@ -26,6 +26,7 @@ import {
   DISABLED_ROW_DESKTOP,
   DISABLED_ROW_MOBILE,
   DataTablePage,
+  type DataTableColumnClassName,
   useDebouncedColumnFilter,
   useDataTable,
   type DataTableViewMode,
@@ -58,6 +59,9 @@ import { DataTableRowActions } from './data-table-row-actions'
 
 const route = getRouteApi('/_authenticated/keys/')
 const API_KEYS_COLUMN_VISIBILITY_STORAGE_KEY = 'api-keys:column-visibility'
+const compactColumn: DataTableColumnClassName = (_column, region) =>
+  region === 'cell' ? 'h-10 py-1 whitespace-nowrap' : undefined
+
 function isDisabledApiKeyRow(apiKey: ApiKey) {
   return apiKey.status !== API_KEY_STATUS.ENABLED
 }
@@ -113,8 +117,8 @@ function ApiKeyDirectoryEntry(props: { row: Row<ApiKey>; now: number }) {
               )}
           </div>
           <div className='flex flex-wrap gap-x-5 gap-y-2'>
-            <ModelLimitsCell apiKey={apiKey} detailsTrigger='click' />
-            <IpRestrictionsCell apiKey={apiKey} detailsTrigger='click' />
+            <ModelLimitsCell apiKey={apiKey} showLabel />
+            <IpRestrictionsCell apiKey={apiKey} showLabel />
           </div>
         </section>
         <section aria-label={t('Activity')} className='space-y-3'>
@@ -141,7 +145,7 @@ export function ApiKeysTable() {
   const { t } = useTranslation()
   const { refreshTrigger } = useApiKeys()
   const [now, setNow] = useState(() => Date.now())
-  const [viewMode, setViewMode] = useState<DataTableViewMode>('card')
+  const [viewMode, setViewMode] = useState<DataTableViewMode>('table')
   const columns = useApiKeysColumns(now)
 
   useEffect(() => {
@@ -273,6 +277,8 @@ export function ApiKeysTable() {
       )}
       skeletonKeyPrefix='api-keys-skeleton'
       applyHeaderSize
+      getColumnClassName={compactColumn}
+      tableClassName='[&_[data-slot=table-body]>tr]:h-10'
       enableCardView
       viewMode={viewMode}
       onViewModeChange={setViewMode}

@@ -19,12 +19,11 @@ For commercial licensing, please contact support@quantumnous.com
 import { useQuery } from '@tanstack/react-query'
 import { getRouteApi } from '@tanstack/react-router'
 import type { ColumnDef } from '@tanstack/react-table'
-import { useCallback } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import {
   DataTablePage,
-  DataTableRow,
+  type DataTableColumnClassName,
   DataTableViewModeToggle,
   useDataTable,
   useDataTableViewMode,
@@ -34,6 +33,7 @@ import {
   getSelfSubscriptionFull,
 } from '@/features/subscriptions/api'
 import { useMediaQuery } from '@/hooks'
+import { useStatus } from '@/hooks/use-status'
 import { useTableUrlState } from '@/hooks/use-table-url-state'
 import { createServerError } from '@/lib/server-error-message'
 import { cn } from '@/lib/utils'
@@ -57,6 +57,9 @@ import {
   UsageLogsMobileList,
 } from './usage-logs-mobile-card'
 import { useLogsViewScope, type LogsViewAccess } from './usage-logs-provider'
+
+const compactColumn: DataTableColumnClassName = (_column, region) =>
+  region === 'cell' ? 'h-10 py-1 whitespace-nowrap' : undefined
 
 const route = getRouteApi('/_authenticated/usage-logs/$section')
 
@@ -92,21 +95,30 @@ interface UsageLogsTableProps {
 
 export function UsageLogsTable({ logCategory }: UsageLogsTableProps) {
   const { t } = useTranslation()
-  const getColumnClassName = useCallback(
-    () => (logCategory === 'common' ? 'py-2' : 'py-3.5'),
-    [logCategory]
-  )
   const {
     isAdminView: isAdmin,
     isRootView: isRoot,
     viewAccess,
+    canManageScope,
   } = useLogsViewScope()
+  const isCommon = logCategory === 'common'
   const [viewMode, setViewMode] = useDataTableViewMode({
-    storageKey: `usage-logs:${logCategory}:${viewAccess}:view-mode`,
-    defaultMode: 'card',
+    storageKey: isCommon
+      ? `usage-logs:common:${viewAccess}:view-mode`
+      : undefined,
+    defaultMode: 'table',
   })
   const isMobile = useMediaQuery('(max-width: 640px)')
   const searchParams = route.useSearch()
+  const { status, loading: statusLoading } = useStatus()
+  const needsRangeLimit = isCommon && !canManageScope
+  const maxRangeDays = needsRangeLimit ? status?.log_max_range_days : undefined
+  const waitingForRangeLimit =
+    needsRangeLimit &&
+    !status &&
+    statusLoading &&
+    searchParams.startTime == null &&
+    searchParams.endTime == null
   const userId = useAuthStore((state) => state.auth.user?.id)
   const { data: showBillingSource = false } = useQuery({
     queryKey: ['usage-log-billing-source', isAdmin, userId],
@@ -179,8 +191,10 @@ export function UsageLogsTable({ logCategory }: UsageLogsTableProps) {
       pagination.pageSize,
       columnFilters,
       searchParams,
+      maxRangeDays,
       t,
     ],
+    enabled: !waitingForRangeLimit,
     queryFn: async () => {
       const result = await fetchLogsByCategory({
         logCategory,
@@ -189,6 +203,7 @@ export function UsageLogsTable({ logCategory }: UsageLogsTableProps) {
         pageSize: pagination.pageSize,
         searchParams,
         columnFilters,
+        maxRangeDays,
       })
 
       if (!result?.success) {
@@ -230,7 +245,8 @@ export function UsageLogsTable({ logCategory }: UsageLogsTableProps) {
     isRoot,
     showBillingSource
   )
-  const isLoadingData = isLoading || (isFetching && !data)
+  const isLoadingData =
+    waitingForRangeLimit || isLoading || (isFetching && !data)
 
   const { table } = useDataTable({
     data: logs as Record<string, unknown>[],
@@ -250,7 +266,6 @@ export function UsageLogsTable({ logCategory }: UsageLogsTableProps) {
     ensurePageInRange,
   })
 
-  const isCommon = logCategory === 'common'
   const viewToggle = (
     <DataTableViewModeToggle value={viewMode} onChange={setViewMode} />
   )
@@ -259,8 +274,9 @@ export function UsageLogsTable({ logCategory }: UsageLogsTableProps) {
     <DataTablePage
       className='stolas-activity'
       table={table}
-      enableCardView
-      viewMode={viewMode}
+      enableCardView={isCommon}
+      hideMobile={!isCommon}
+      viewMode={isCommon ? viewMode : 'table'}
       onViewModeChange={setViewMode}
       cardGridClassName='stolas-activity-list grid grid-cols-1 gap-0'
       renderCard={(row) => (
@@ -276,11 +292,12 @@ export function UsageLogsTable({ logCategory }: UsageLogsTableProps) {
       )}
       skeletonKeyPrefix='usage-log-skeleton'
       applyHeaderSize
+      getColumnClassName={compactColumn}
       tableClassName={cn(
-        '[&_[data-slot=table]]:text-[13px] [&_[data-slot=table]_td]:text-[13px] [&_[data-slot=table]_td_*]:text-[13px] [&_[data-slot=table]_th]:text-[13px] [&_[data-slot=table]_th_*]:text-[13px]'
+        '[&_[data-slot=table-body]>tr]:h-10 [&_[data-slot=table]]:text-[13px] [&_[data-slot=table]_td]:text-[13px] [&_[data-slot=table]_td_*]:text-[13px] [&_[data-slot=table]_th]:text-[13px] [&_[data-slot=table]_th_*]:text-[13px]'
       )}
       mobile={
-        viewMode === 'card' ? (
+        isCommon && viewMode === 'card' ? (
           <UsageLogsMobileList
             table={table}
             isLoading={isLoadingData}
@@ -290,16 +307,17 @@ export function UsageLogsTable({ logCategory }: UsageLogsTableProps) {
       }
       toolbar={
         isCommon ? (
-          <CommonLogsFilterBar table={table} viewToggle={viewToggle} />
-        ) : (
-          <TaskLogsFilterBar
+          <CommonLogsFilterBar
             table={table}
-            logCategory={logCategory}
             viewToggle={viewToggle}
+            maxRangeDays={maxRangeDays}
+            waitingForRangeLimit={waitingForRangeLimit}
           />
+        ) : (
+          <TaskLogsFilterBar table={table} logCategory={logCategory} />
         )
       }
-      renderRow={(row) => {
+      getRowClassName={(row) => {
         const logType = (row.original as Record<string, unknown>).type as
           | number
           | undefined
@@ -314,15 +332,7 @@ export function UsageLogsTable({ logCategory }: UsageLogsTableProps) {
           }
         }
 
-        return (
-          <DataTableRow
-            key={row.id}
-            row={row}
-            className={cn('transition-colors', tintClass)}
-            getColumnClassName={getColumnClassName}
-            cellRenderColumns={table.options.columns}
-          />
-        )
+        return cn('transition-colors', tintClass)
       }}
     />
   )

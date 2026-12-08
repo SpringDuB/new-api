@@ -756,11 +756,10 @@ func executeTaskSubmissionWith(
 		if result.Immediate != nil {
 			task.PrivateData.ImageRequestMode = "synchronous"
 		}
-		if pinnedValue, exists := c.Get(pluginruntime.ContextKeyPinnedEndpoint); exists {
-			if pinned, ok := pinnedValue.(pluginruntime.PinnedEndpoint); ok && pinned.Protocol == pluginruntime.ProtocolOpenAIImage {
-				task.PrivateData.ImageRequestMode = "synchronous"
-			}
-		}
+	}
+	pinnedValue, _ := c.Get(pluginruntime.ContextKeyPinnedEndpoint)
+	if pinned, ok := pinnedValue.(pluginruntime.PinnedEndpoint); ok && pinned.Protocol == pluginruntime.ProtocolOpenAIImage {
+		task.PrivateData.ImageRequestMode = "synchronous"
 	}
 	// A native submit route may declare retainResult: false. It applies only
 	// to immediate terminal results: the client receives the complete response

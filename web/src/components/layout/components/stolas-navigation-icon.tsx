@@ -53,7 +53,7 @@ const DESTINATION_ICONS = [
   ['/keys', Key01Icon],
   ['/playground', TestTube01Icon],
   ['/usage-logs/task', Task01Icon],
-  ['/usage-logs/drawing', Task01Icon],
+  ['/usage-logs/drawing', PenTool03Icon],
   ['/usage-logs/audit', Audit01Icon],
   ['/usage-logs', File01Icon],
   ['/wallet', Wallet01Icon],

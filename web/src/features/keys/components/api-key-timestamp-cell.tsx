@@ -28,7 +28,7 @@ export { TimestampCell as ApiKeyTimestampCell } from '@/components/activity-time
 export function ApiKeyActivityCell(props: {
   apiKey: ApiKey
   now: number
-  layout?: 'rows' | 'columns'
+  layout?: 'rows' | 'columns' | 'inline'
 }) {
   const { t } = useTranslation()
   const accessedTime = props.apiKey.accessed_time

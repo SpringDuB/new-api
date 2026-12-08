@@ -24,12 +24,12 @@ import { createSectionRegistry } from '@/features/system-settings/utils/section-
 const USAGE_LOGS_SECTIONS = [
   {
     id: 'common',
-    titleKey: 'Common Logs',
+    titleKey: 'Usage Logs',
     build: () => null, // Content is rendered directly in the page component
   },
   {
     id: 'drawing',
-    titleKey: 'Drawing Logs',
+    titleKey: 'Image Generation Logs',
     build: () => null, // Content is rendered directly in the page component
   },
   {
@@ -60,3 +60,5 @@ export function isUsageLogsSectionId(s: string): s is UsageLogsSectionId {
   return (USAGE_LOGS_SECTION_IDS as readonly string[]).includes(s)
 }
 export const getUsageLogsSectionNavItems = usageLogsRegistry.getSectionNavItems
+
+export const getUsageLogsSectionMeta = usageLogsRegistry.getSectionMeta

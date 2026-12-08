@@ -561,6 +561,7 @@ export interface GetTaskLogsParams {
 export interface FetchLogsConfig {
   logCategory: LogCategory
   isAdmin: boolean
+  maxRangeDays?: number
   page: number
   pageSize: number
   searchParams: Record<string, unknown>

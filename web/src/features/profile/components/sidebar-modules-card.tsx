@@ -101,7 +101,7 @@ export function SidebarModulesCard() {
         },
         {
           key: 'midjourney',
-          title: t('Drawing Logs'),
+          title: t('Image Generation Logs'),
           description: t('Drawing task records'),
         },
         {

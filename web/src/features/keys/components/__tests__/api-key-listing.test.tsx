@@ -166,7 +166,7 @@ it('shows desktop remaining and used amounts side by side without labels, with t
   ).toHaveClass('grid-cols-2')
   expect(within(trigger).getByText('80')).toHaveClass('text-left')
   expect(within(trigger).getByText('120')).toHaveClass('text-right')
-  expect(trigger.parentElement).toHaveClass('max-w-45')
+  expect(trigger.parentElement).toHaveClass('flex', 'items-center')
   expect(trigger).not.toHaveTextContent('$')
   expect(trigger.querySelector('svg')).toBeNull()
   expect(screen.getByRole('progressbar')).toHaveAttribute('aria-valuenow', '40')
@@ -349,24 +349,23 @@ async function renderKeysPage(status = 1, overrides: Partial<ApiKey> = {}) {
   return { post, put }
 }
 
-it('defaults to a credential directory with selection and keeps the detailed table available', async () => {
+it('defaults to one table row per key and keeps selection when switching views', async () => {
   await renderKeysPage()
-  expect(screen.queryByRole('table')).not.toBeInTheDocument()
-  const entry = screen.getByRole('article', { name: key.name })
+  expect(screen.getAllByRole('row')).toHaveLength(2)
+  const entry = screen.getByRole('row', { name: new RegExp(key.name) })
   expect(within(entry).getByText('default')).toBeVisible()
   expect(within(entry).getByRole('button', { name: 'Disable' })).toBeVisible()
-  const selection = within(entry).getByRole('checkbox', {
-    name: `Select ${key.name}`,
-  })
+  const selection = within(entry).getByRole('checkbox', { name: 'Select row' })
   await userEvent.click(selection)
   expect(selection).toBeChecked()
-  await userEvent.click(screen.getByRole('button', { name: 'Table view' }))
-  expect(screen.getByRole('columnheader', { name: 'API Key' })).toBeVisible()
+  await userEvent.click(screen.getByRole('button', { name: 'Card view' }))
+  expect(
+    screen.getByRole('checkbox', { name: `Select ${key.name}` })
+  ).toBeChecked()
 })
 
 it('combines creation and last use while keeping expiry, models and IP restrictions separate', async () => {
   await renderKeysPage()
-  await userEvent.click(screen.getByRole('button', { name: 'Table view' }))
   for (const name of ['Name', 'API Key', 'Group', 'Models', 'IP Restriction']) {
     expect(screen.getByRole('columnheader', { name })).toBeInTheDocument()
   }
@@ -395,7 +394,6 @@ it('restores dates hidden by the old default and preserves unrelated column pref
     })
   )
   await renderKeysPage()
-  await userEvent.click(screen.getByRole('button', { name: 'Table view' }))
   expect(screen.getByRole('columnheader', { name: 'Time' })).toBeInTheDocument()
   expect(
     screen.getByRole('columnheader', { name: 'Expires' })
@@ -473,6 +471,10 @@ it('keeps full mobile information without group or quota section headings', asyn
   await i18n.changeLanguage('zh')
   try {
     await renderKeysPage()
+    expect(screen.getByRole('table')).toBeVisible()
+    await userEvent.click(
+      screen.getByRole('button', { name: zh.translation['Card view'] })
+    )
     expect(screen.queryByRole('table')).not.toBeInTheDocument()
     expect(screen.queryByText('额度 ($)')).not.toBeInTheDocument()
     expect(screen.getByText('($)')).toBeInTheDocument()
@@ -513,23 +515,10 @@ it('keeps mobile quota readable and opens complete model and IP restrictions by 
   const quota = screen.getByRole('button', {
     name: /Unlimited; Used amount 4,490.16/,
   })
-  expect(quota).toHaveTextContent('Remaining($)UnlimitedUsed amount4,490.16')
-  expect(quota.parentElement).toHaveClass('w-full')
-  expect(quota.parentElement).not.toHaveClass('max-w-45')
-  expect(quota.querySelector('[data-slot="api-key-quota-values"]')).toHaveClass(
-    'grid-cols-[auto_minmax(0,1fr)]'
-  )
-  expect(within(quota).getByText('Unlimited')).toHaveClass(
-    'text-right',
-    'text-sm',
-    'font-normal'
-  )
-  expect(within(quota).getByText('4,490.16')).toHaveClass(
-    'tabular-nums',
-    'text-sm',
-    'font-normal',
-    'text-right'
-  )
+  expect(
+    screen.getByRole('row', { name: /production-with-a-long-key-name/ })
+  ).toContainElement(quota)
+  expect(quota).toHaveTextContent('Unlimited4,490.16')
   await userEvent.click(screen.getByRole('button', { name: /Models: 2 model/ }))
   let details = await screen.findByRole('dialog')
   expect(within(details).getByText('model-alpha')).toBeVisible()
