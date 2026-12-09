@@ -115,6 +115,7 @@ function PluginDetailContent(props: { plugin: TaskPluginListItem }) {
       queryClient.invalidateQueries({ queryKey: ['task-plugins'] })
       queryClient.invalidateQueries({ queryKey: ['task-plugin', key] })
       queryClient.invalidateQueries({ queryKey: ['task-plugin-versions', key] })
+      queryClient.invalidateQueries({ queryKey: ['task-offers', key] })
       queryClient.invalidateQueries({
         queryKey: MODEL_PRICING_ISSUES_QUERY_KEY,
       })
@@ -238,7 +239,11 @@ function PluginDetailContent(props: { plugin: TaskPluginListItem }) {
               <TabsTrigger value='routes'>{t('Routes')}</TabsTrigger>
             )}
             {hasOffers && (
-              <TabsTrigger value='offers'>{t('Upstream offers')}</TabsTrigger>
+              <TabsTrigger value='offers'>
+                {key === 'lecapi'
+                  ? t('Models and routes')
+                  : t('Upstream offers')}
+              </TabsTrigger>
             )}
             <TabsTrigger value='billing'>{t('Billing parameters')}</TabsTrigger>
             <TabsTrigger value='source'>{t('Plugin source')}</TabsTrigger>

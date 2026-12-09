@@ -3973,7 +3973,7 @@ const SEEDANCE_REQUEST_SERIES = {
 // @begin price-book.js
 // A versioned, data-only override for flat Seedance video offers. The admin editor
 // replaces only this JSON literal. Keep technical capability profiles in the driver.
-const offerBook = /*@offer-book*/{"version":"1.31.1","changes":[]}/*@end-offer-book*/;
+const offerBook = /*@offer-book*/{"version":"1.32.0","changes":[]}/*@end-offer-book*/;
 const offerRows = [];
 const offerOverrides = new Map(offerBook.changes.map(change => [change.wire + "\n" + change.resolution, change]));
 // Separate launch prices for each Seedance 2.0 variant, in CNY fen.
@@ -4019,6 +4019,7 @@ function seedanceTierName(title, resolution, label) {
 export function listPricingOffers() { return offerRows; }
 // @end price-book.js
 const SEEDANCE_REQUEST_TIERS = {};
+const CUSTOM_VIDEO_MODEL_ID = /^lecapi-[a-z0-9][a-z0-9_.-]{0,88}$/;
 const SEEDANCE_POOLS = {
   "seedance-2-0-per-request": [
     "lec-vp-qn-2-0-903", "lec-vp-qn-2-0-933-s2", "lec-vg-qn-2-0-full-933",
@@ -4280,6 +4281,35 @@ for (const [model, [legacy, ...siblings]] of Object.entries(VIDEO_POOLS)) {
   for (const route of routes) INTERNAL_VIDEO_MODELS.add(route);
 }
 
+// Route edits can restrict a reviewed profile at one resolution. The same
+// parameters drive advertised limits, normalization and fallback eligibility.
+function seedanceOfferParameters(wire, resolution, offer) {
+  const parameters = MODELS[wire].parameters;
+  const duration = parameters.duration;
+  const aspectRatio = parameters.aspect_ratio;
+  const minSeconds = FIXED_VIDEO_OUTPUTS[wire]?.duration ?? duration.min;
+  const maxSeconds = FIXED_VIDEO_OUTPUTS[wire]?.duration ?? duration.max;
+  const change = offerOverrides.get(wire + "\n" + resolution);
+  offer.limits = { minSeconds, maxSeconds, aspectRatios: aspectRatio.values };
+  if (!change) return parameters;
+  const { maxSeconds: cap, aspectRatios: ratios } = change;
+  if (cap !== undefined && (!Number.isSafeInteger(cap) || cap < minSeconds || cap > maxSeconds))
+    throw new Error("Duration must be within the capability profile's range");
+  if (ratios !== undefined && (!Array.isArray(ratios) || !ratios.length || new Set(ratios).size !== ratios.length ||
+      ratios.some(ratio => !aspectRatio.values.includes(ratio))))
+    throw new Error("Select supported aspect ratios from the capability profile");
+  if (cap !== undefined) offer.maxSeconds = cap;
+  if (ratios !== undefined) offer.aspectRatios = ratios;
+  if (cap === undefined && ratios === undefined) return parameters;
+  const values = duration.values?.filter(seconds => seconds <= (cap ?? maxSeconds));
+  return {
+    ...parameters,
+    duration: { ...duration, max: cap ?? maxSeconds, ...(values ? { values } : {}),
+      default: duration.default <= (cap ?? maxSeconds) ? duration.default : values?.[0] ?? minSeconds },
+    aspect_ratio: { ...aspectRatio, values: ratios ?? aspectRatio.values },
+  };
+}
+
 // Clone the original route contract into a single resolved quote. Keep the
 // original pool membership for historical tasks and the vendor wire on new orders.
 const seedanceOfferRoutes = Object.fromEntries(Object.keys(SEEDANCE_REQUEST_SERIES).map(model => [model, [...SEEDANCE_POOLS[model]]]));
@@ -4301,6 +4331,7 @@ for (const { wire, resolution, template } of offerBook.changes) {
   clonedSeedanceRoutes.set(wire, MODELS[wire]);
 }
 
+const customModels = new Map();
 for (const [model, candidates] of Object.entries({ ...SEEDANCE_POOLS, ...WAN_POOLS })) {
   const availableRoutes = candidates.filter((name) => !MODELS[name].retired);
   const wan = Object.hasOwn(WAN_POOLS, model);
@@ -4318,6 +4349,18 @@ for (const [model, candidates] of Object.entries({ ...SEEDANCE_POOLS, ...WAN_POO
         const fen = Math.round(videoOutputRate(route.billing, resolution) * 100);
         if (!Number.isSafeInteger(fen) || fen <= 0) throw new Error("Missing Seedance request cost: " + wire + " " + resolution);
         const offer = seedanceOffer(wire, resolution, series, fen, null, !clonedSeedanceRoutes.has(wire));
+        const parameters = seedanceOfferParameters(wire, resolution, offer);
+        const customID = offerOverrides.get(wire + "\n" + resolution)?.publicModel;
+        if (customID) {
+          if (!offer.template || !CUSTOM_VIDEO_MODEL_ID.test(customID) || offer.saleFen === null)
+            throw new Error("A custom model needs an ID starting with lecapi- and a fixed sale price");
+          const existing = customModels.get(customID);
+          if (existing && (existing.series !== series || existing.resolution !== resolution || existing.saleFen !== offer.saleFen))
+            throw new Error("Routes in a custom model must share the same family, resolution and sale price");
+          customModels.set(customID, { series, resolution, saleFen: offer.saleFen });
+          offer.publicModel = customID;
+          offer.model = customID;
+        }
         if (!offer.enabled) continue;
         const { price, model: id } = offer;
         if (offer.costFen !== fen) {
@@ -4325,8 +4368,9 @@ for (const [model, candidates] of Object.entries({ ...SEEDANCE_POOLS, ...WAN_POO
             [res, res === resolution ? offer.costFen / 100 : videoOutputRate(route.billing, res)])) };
         }
         const label = id === "sd25-flash-720p-per-video-4" ? "标准版" : offer.label;
-        const tier = SEEDANCE_REQUEST_TIERS[id] ??= { title, resolution, price, label, routes: [] };
+        const tier = SEEDANCE_REQUEST_TIERS[id] ??= { title, resolution, price, label, routes: [], parametersByRoute: Object.create(null) };
         tier.routes.push(wire);
+        if (parameters !== route.parameters) tier.parametersByRoute[wire] = parameters;
       }
     }
     // Existing tasks retain their original identity and settlement contract.
@@ -4388,15 +4432,16 @@ for (const [model, candidates] of Object.entries({ ...SEEDANCE_POOLS, ...WAN_POO
 
 // Each wire may belong to a different retail pool at each output resolution.
 for (const [id, tier] of Object.entries(SEEDANCE_REQUEST_TIERS)) {
-  const { title, resolution, price, label, routes } = tier;
+  const { title, resolution, price, label, routes, parametersByRoute } = tier;
+  if (Object.hasOwn(MODELS, id)) throw new Error("LecAPI public model id collision: " + id);
   const profile = videoPoolProfile([...routes], [resolution], { billing_unit: "request", resolution_prices: { [resolution]: price } });
   profile.retailTier = tier;
   profile.uniformVideoPool = true;
   profile.routeResolutions = Object.fromEntries(routes.map(wire => [wire, [resolution]]));
-  profile.displayName = seedanceTierName(title, resolution, label);
+  profile.displayName = customModels.has(id) ? id : seedanceTierName(title, resolution, label);
   const ratios = new Set(), seconds = new Set();
   for (const wire of routes) {
-    const { aspect_ratio, duration } = MODELS[wire].parameters;
+    const { aspect_ratio, duration } = parametersByRoute[wire] ?? MODELS[wire].parameters;
     for (const ratio of aspect_ratio.values) ratios.add(ratio);
     const fixed = FIXED_VIDEO_OUTPUTS[wire]?.duration;
     const allowed = fixed ? [fixed] : duration.values ?? Array.from({ length: duration.max - duration.min + 1 }, (_, i) => i + duration.min);
@@ -4408,6 +4453,7 @@ for (const [id, tier] of Object.entries(SEEDANCE_REQUEST_TIERS)) {
   profile.parameters.duration = { type: "integer", min, max, default: durations.includes(5) ? 5 : min,
     ...(max - min + 1 === durations.length ? {} : { values: durations }) };
   if (sharedValueTier) ratios.delete("auto");
+  if (!durations.length || !ratios.size) throw new Error("The selected limits leave the model without usable video settings");
   profile.parameters.aspect_ratio = { type: "enum", default: ratios.has("16:9") ? "16:9" : Array.from(ratios)[0], values: Array.from(ratios) };
   if (sharedValueTier) profile.max_reference_total = 30;
   else delete profile.max_reference_total; // Other tiers use each route's own material limits.
@@ -5296,7 +5342,7 @@ function modelProfile(ctx) {
   const name = ctx.upstreamModel || ctx.model;
   const vendorModel = vendorModelName(name);
   // Removed public prices can still have tasks polling with a frozen reservation.
-  if (!vendorModel && typeof name === "string" && SEEDANCE_RETAIL_ID.test(name.toLowerCase()))
+  if (!vendorModel && typeof name === "string" && (SEEDANCE_RETAIL_ID.test(name.toLowerCase()) || CUSTOM_VIDEO_MODEL_ID.test(name.toLowerCase())))
     return { kind: "video", vendorModel: name, poolUnavailable: true, retailTier: true, billing: { billing_unit: "request" } };
   if (!vendorModel) throw new Error("unsupported LecAPI model");
   return { ...MODELS[vendorModel], vendorModel: vendorModel, publicModel: PUBLIC_MODEL_NAMES[vendorModel] };
@@ -5689,7 +5735,8 @@ function videoPoolSubmission(ctx, profile, includeAlternatives) {
   for (const vendorModel of profile.routes) {
     const candidate = MODELS[vendorModel];
     const fixed = FIXED_VIDEO_OUTPUTS[vendorModel] || {};
-    const duration = candidate.parameters.duration || (fixed.duration ? { type: "integer", values: [fixed.duration] } : null);
+    const parameters = profile.retailTier?.parametersByRoute?.[vendorModel] ?? candidate.parameters;
+    const duration = parameters.duration || (fixed.duration ? { type: "integer", values: [fixed.duration] } : null);
     let defaultDuration = duration?.default ?? fixed.duration;
     if (duration) {
       try {
@@ -5707,8 +5754,8 @@ function videoPoolSubmission(ctx, profile, includeAlternatives) {
         roundReferenceClips: profile.roundReferenceClips,
         poolReferenceInputPrices: profile.uniformVideoPool ? profile.billing.video_reference_input_prices : undefined,
         parameters: {
-          ...candidate.parameters,
-          aspect_ratio: { ...candidate.parameters.aspect_ratio, default: profile.parameters.aspect_ratio.default },
+          ...parameters,
+          aspect_ratio: { ...parameters.aspect_ratio, default: profile.parameters.aspect_ratio.default },
           resolution: { ...resolutionParameter, values: poolRouteResolutions(profile, vendorModel) },
           ...(duration ? { duration: { ...duration, default: defaultDuration } } : {}),
         },
@@ -5766,7 +5813,7 @@ export function filterLecAPIRetryRoutes(routes, model) {
   const name = typeof model === "string" ? model.toLowerCase() : "";
   const tier = SEEDANCE_REQUEST_TIERS[name];
   // A frozen retry must still be eligible for the task's original retail tier after a catalog update.
-  if (SEEDANCE_REQUEST_SERIES[name] || (!tier && SEEDANCE_RETAIL_ID.test(name))) return [];
+  if (SEEDANCE_REQUEST_SERIES[name] || (!tier && (SEEDANCE_RETAIL_ID.test(name) || CUSTOM_VIDEO_MODEL_ID.test(name)))) return [];
   return routes.filter(route => Object.hasOwn(MODELS, route) && MODELS[route].kind === "video" &&
     !MODELS[route].retired && (!tier || tier.routes.includes(route)));
 }
@@ -5816,7 +5863,7 @@ function imagePoolSubmission(ctx, profile, includeAlternatives) {
 function resolveSubmission(ctx, includeAlternatives = false) {
   const profile = modelProfile(ctx);
   const requested = typeof ctx.model === "string" ? ctx.model.toLowerCase() : "";
-  if (SEEDANCE_RETAIL_ID.test(requested) && requested !== profile.vendorModel)
+  if ((SEEDANCE_RETAIL_ID.test(requested) || CUSTOM_VIDEO_MODEL_ID.test(requested)) && requested !== profile.vendorModel)
     throw new Error("Model mapping is outside this Seedance price tier");
   if (INTERNAL_IMAGE_MODELS.has(profile.vendorModel) || INTERNAL_IMAGE_MODELS.has(vendorModelName(ctx.model)))
     throw new Error("Use a public LecAPI image model instead of a private route");

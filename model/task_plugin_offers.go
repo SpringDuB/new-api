@@ -15,19 +15,30 @@ import (
 
 // The driver derives the public ID and sale price from the same quote it uses for billing.
 type TaskOfferEdit struct {
-	Wire       string `json:"wire"`
-	Resolution string `json:"resolution"`
-	CostFen    *int   `json:"costFen"`
-	SaleFen    *int   `json:"saleFen"`
-	Enabled    bool   `json:"enabled"`
-	Template   string `json:"template,omitempty"`
+	Wire         string   `json:"wire"`
+	Resolution   string   `json:"resolution"`
+	CostFen      *int     `json:"costFen"`
+	SaleFen      *int     `json:"saleFen"`
+	Enabled      bool     `json:"enabled"`
+	Template     string   `json:"template,omitempty"`
+	PublicModel  string   `json:"publicModel,omitempty"`
+	MaxSeconds   *int     `json:"maxSeconds,omitempty"`
+	AspectRatios []string `json:"aspectRatios,omitempty"`
 }
+
+type TaskOfferLimits struct {
+	MinSeconds   int      `json:"minSeconds"`
+	MaxSeconds   int      `json:"maxSeconds"`
+	AspectRatios []string `json:"aspectRatios"`
+}
+
 type TaskPriceOffer struct {
 	TaskOfferEdit
-	Model    string   `json:"model"`
-	Price    float64  `json:"price"`
-	Aliases  []string `json:"aliases,omitempty"`
-	CanClone bool     `json:"canClone"`
+	Model    string           `json:"model"`
+	Price    float64          `json:"price"`
+	Aliases  []string         `json:"aliases,omitempty"`
+	CanClone bool             `json:"canClone"`
+	Limits   *TaskOfferLimits `json:"limits,omitempty"`
 }
 type OfferChannelChange struct {
 	ID     int      `json:"id"`
@@ -54,6 +65,10 @@ func taskOfferChannelChange(ch Channel, before, after []TaskPriceOffer, edited T
 		}
 	}
 	isNew := priorID == ""
+	if isNew && edited.PublicModel != "" && slices.ContainsFunc(before, func(offer TaskPriceOffer) bool { return offer.PublicModel == edited.PublicModel }) {
+		// Extending a pool does not subscribe additional channels to it.
+		return change, nil
+	}
 	if isNew && edited.Template != "" {
 		for _, offer := range before {
 			if offer.Wire == edited.Template && offer.Resolution == edited.Resolution {

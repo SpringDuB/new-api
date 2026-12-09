@@ -2029,3 +2029,138 @@ func TestUpstreamOfferCatalogCapabilityProfiles(t *testing.T) {
 		})
 	}
 }
+
+func TestLecAPIModelRoutePublicationDatabaseMatrix(t *testing.T) {
+	const key, modelID, template = "lecapi", "lecapi-test-video", "lec-c1-qn-2-5-3010"
+	for _, dialect := range []struct{ kind, env string }{{"sqlite", ""}, {"mysql", "TEST_MYSQL_DSN"}, {"postgres", "TEST_POSTGRES_DSN"}} {
+		t.Run(dialect.kind, func(t *testing.T) {
+			if dialect.env != "" && os.Getenv(dialect.env) == "" {
+				t.Skip("set " + dialect.env + " to run this database")
+			}
+			db := modelManagementDB(t, dialect.kind, os.Getenv(dialect.env))
+			require.NoError(t, db.AutoMigrate(&model.TaskPlugin{}, &model.Log{}))
+			cleanupTaskPluginControllerRuntime(t, key)
+			state, err := activeTaskOffers(t.Context(), key)
+			require.NoError(t, err)
+			channel := model.Channel{Name: "LecAPI", Key: "fixture", Type: constant.ChannelTypeTaskPlugin, Models: "sd25-720p-per-video-4", Group: "default", Status: common.ChannelStatusEnabled, Setting: common.GetPointer(`{"task_plugin_key":"lecapi"}`)}
+			require.NoError(t, channel.Insert())
+			router := gin.New()
+			router.POST("/offers/:key", UpdateTaskOffer)
+			type reply struct {
+				Success bool
+				Message string
+				Data    struct {
+					taskOfferPreview
+					Offers []model.TaskPriceOffer
+				}
+			}
+			post := func(payload gin.H) reply {
+				data, err := common.Marshal(payload)
+				require.NoError(t, err)
+				req := httptest.NewRequest(http.MethodPost, "/offers/"+key, bytes.NewReader(data))
+				req.Header.Set("Content-Type", "application/json")
+				res := httptest.NewRecorder()
+				router.ServeHTTP(res, req)
+				require.Equal(t, http.StatusOK, res.Code)
+				var response reply
+				require.NoError(t, common.Unmarshal(res.Body.Bytes(), &response))
+				return response
+			}
+			wire := "lec-fixture-portrait"
+			edit := gin.H{"wire": wire, "resolution": "720p", "template": template, "costFen": 200, "saleFen": 300, "enabled": true, "publicModel": modelID, "aspectRatios": []string{"1:1"}}
+			draft := gin.H{"revision": state.Revision, "offer": edit}
+			assert.False(t, post(draft).Success, "unsupported template capabilities must be rejected")
+			edit["aspectRatios"] = []string{"9:16"}
+			preview := post(draft)
+			require.True(t, preview.Success, preview.Message)
+			assert.Equal(t, modelID, preview.Data.Next.Model)
+			assert.Equal(t, []model.OfferChannelChange{{ID: channel.Id, Name: channel.Name, Add: []string{modelID}}}, preview.Data.Channels)
+			_, err = model.GetTaskPluginVersion(key, "")
+			require.ErrorIs(t, err, gorm.ErrRecordNotFound, "preview must be read-only")
+			draft["confirmation"] = preview.Data.Confirmation
+			published := post(draft)
+			require.True(t, published.Success, published.Message)
+			assert.False(t, post(draft).Success, "a stale publish cannot be replayed")
+			current, err := activeTaskOffers(t.Context(), key)
+			require.NoError(t, err)
+			active, ok := jsplugin.DefaultRegistry.Get(key)
+			require.True(t, ok)
+			assert.Equal(t, `tier("720p", u("requests") * 3)`, active.Meta.ModelDefaults[modelID].BillingExpr)
+			ctx := gin.H{"baseUrl": "https://example.test", "model": modelID, "requestBody": gin.H{"prompt": "boat"}}
+			var built struct {
+				Body struct {
+					Model       string
+					AspectRatio string `json:"aspect_ratio"`
+				}
+			}
+			require.NoError(t, active.Engine.CallInto(t.Context(), &built, "buildSubmitRequest", ctx))
+			assert.Equal(t, wire, built.Body.Model)
+			assert.Equal(t, "9:16", built.Body.AspectRatio)
+			ctx["requestBody"] = gin.H{"prompt": "boat", "aspect_ratio": "16:9"}
+			_, err = active.Engine.Call(t.Context(), "buildSubmitRequest", ctx)
+			require.Error(t, err)
+			var abilities []model.Ability
+			require.NoError(t, db.Where("channel_id = ? AND model = ?", channel.Id, modelID).Find(&abilities).Error)
+			assert.Len(t, abilities, 1)
+
+			// An existing pool gains a second route without following its template's other channels.
+			other := model.Channel{Name: "Another LecAPI channel", Key: "fixture", Type: channel.Type, Models: "sd25-720p-per-video-5.5", Group: "default", Setting: channel.Setting}
+			require.NoError(t, other.Insert())
+			spare := gin.H{"wire": "lec-fixture-spare", "resolution": "720p", "template": "lec-mm-qn-2-5", "costFen": 210, "saleFen": 300, "enabled": true, "publicModel": modelID, "maxSeconds": 10}
+			draft = gin.H{"revision": current.Revision, "offer": spare}
+			preview = post(draft)
+			require.True(t, preview.Success, preview.Message)
+			assert.Empty(t, preview.Data.Channels)
+			draft["confirmation"] = preview.Data.Confirmation
+			published = post(draft)
+			require.True(t, published.Success, published.Message)
+			current, err = activeTaskOffers(t.Context(), key)
+			require.NoError(t, err)
+
+			active, ok = jsplugin.DefaultRegistry.Get(key)
+			require.True(t, ok)
+			ctx["requestBody"] = gin.H{"prompt": "boat", "duration": 10, "aspect_ratio": "16:9"}
+			require.NoError(t, active.Engine.CallInto(t.Context(), &built, "buildSubmitRequest", ctx))
+			assert.Equal(t, "lec-fixture-spare", built.Body.Model)
+			ctx["requestBody"] = gin.H{"prompt": "boat", "duration": 11, "aspect_ratio": "16:9"}
+			_, err = active.Engine.Call(t.Context(), "buildSubmitRequest", ctx)
+			require.Error(t, err)
+
+			// A sale-price change is atomic across the model's routes and keeps the ID.
+			spare["saleFen"] = 320
+			draft = gin.H{"revision": current.Revision, "offer": spare}
+			preview = post(draft)
+			require.True(t, preview.Success, preview.Message)
+			assert.Empty(t, preview.Data.Channels)
+			draft["confirmation"] = preview.Data.Confirmation
+			published = post(draft)
+			require.True(t, published.Success, published.Message)
+			current, err = activeTaskOffers(t.Context(), key)
+			require.NoError(t, err)
+			for _, offer := range current.Offers {
+				if offer.Model == modelID {
+					assert.Equal(t, 3.2, offer.Price)
+				}
+			}
+
+			// Taking the model offline removes both routes from service and the channel's ability.
+			draft = gin.H{"revision": current.Revision, "disableModel": modelID}
+			preview = post(draft)
+			require.True(t, preview.Success, preview.Message)
+			assert.Len(t, preview.Data.Offers, 2)
+			assert.Equal(t, []model.OfferChannelChange{{ID: channel.Id, Name: channel.Name, Remove: []string{modelID}}}, preview.Data.Channels)
+			draft["confirmation"] = preview.Data.Confirmation
+			published = post(draft)
+			require.True(t, published.Success, published.Message)
+			active, ok = jsplugin.DefaultRegistry.Get(key)
+			require.True(t, ok)
+			assert.NotContains(t, active.Meta.Models, modelID)
+			ctx["taskId"] = "existing-task"
+			var query struct{ URL string }
+			require.NoError(t, active.Engine.CallInto(t.Context(), &query, "buildQueryRequest", ctx))
+			assert.Equal(t, "https://example.test/v1/videos/existing-task", query.URL)
+			require.NoError(t, db.Where("channel_id = ? AND model = ?", channel.Id, modelID).Find(&abilities).Error)
+			assert.Empty(t, abilities)
+		})
+	}
+}

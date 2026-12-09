@@ -229,6 +229,20 @@ export async function updateTaskOffer(
   return requireSuccess(response.data)
 }
 
+export async function disableTaskOfferModel(
+  key: string,
+  revision: string,
+  model: string,
+  confirmation?: string
+) {
+  const response = await api.post<ApiResponse<TaskOfferBatch>>(
+    `/api/plugin/task/${encodeURIComponent(key)}/offers`,
+    { revision, disableModel: model, confirmation },
+    mutationConfig
+  )
+  return requireSuccess(response.data)
+}
+
 export async function discoverTaskOffers(key: string) {
   const response = await api.get<ApiResponse<TaskOfferCatalog>>(
     `/api/plugin/task/${encodeURIComponent(key)}/offers`,

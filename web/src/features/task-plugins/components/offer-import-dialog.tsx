@@ -26,6 +26,7 @@ import type {
   TaskOfferCatalog,
   TaskOfferImport,
 } from '../types'
+import { OfferChannelDiff } from './offer-channel-diff'
 
 type Props = { pluginKey: string; revision: string; onClose: () => void }
 
@@ -211,22 +212,7 @@ function ImportSelection({
               </li>
             ))}
           </ul>
-          {review.result.channels.length ? (
-            review.result.channels.map((ch) => (
-              <div key={ch.id}>
-                <strong>
-                  #{ch.id} {ch.name}
-                </strong>
-                {ch.add?.map((id) => (
-                  <div className='break-all' key={id}>
-                    + {id}
-                  </div>
-                ))}
-              </div>
-            ))
-          ) : (
-            <p>{t('Channel model lists are unchanged.')}</p>
-          )}
+          <OfferChannelDiff channels={review.result.channels} />
         </>
       ) : (
         <fieldset disabled={busy} className='min-w-0 space-y-4'>

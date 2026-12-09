@@ -233,16 +233,25 @@ export type TaskOfferEdit = {
   saleFen: number | null
   enabled: boolean
   template?: string
+  publicModel?: string
+  maxSeconds?: number
+  aspectRatios?: string[]
 }
 export type TaskPriceOffer = TaskOfferEdit & {
   model: string
   price: number
   canClone: boolean
+  limits?: {
+    minSeconds: number
+    maxSeconds: number
+    aspectRatios: string[]
+  }
 }
 export type TaskOfferState = {
   revision: string
   offers: TaskPriceOffer[]
   canImport?: boolean
+  canManageModels?: boolean
 }
 export type CatalogOffer = {
   wire: string
