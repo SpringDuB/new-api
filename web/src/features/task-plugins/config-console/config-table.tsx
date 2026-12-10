@@ -23,6 +23,7 @@ import { formatNumber } from '@/lib/format'
 import { formatOfferPrice } from '../lib/offer-prices'
 import {
   fieldLabels,
+  poolPublishesRetailModel,
   rowRates,
   rowResolutions,
   rowUnit,
@@ -35,6 +36,7 @@ import {
 type Row = {
   id: string
   record: ConfigRecord
+  retailModelIds: string[]
   unit: string
   retired: boolean
   pending: boolean
@@ -43,6 +45,7 @@ type Row = {
 export function ConfigTableView(props: {
   table: ConfigTable
   rows: Record<string, ConfigRecord>
+  publishedModelIds: string[]
   edits: ConfigEdit[]
   onEdit: (id: string, copy?: boolean) => void
   onCreate: () => void
@@ -59,13 +62,18 @@ export function ConfigTableView(props: {
       Object.entries(props.rows).map(([id, record]) => ({
         id,
         record,
+        retailModelIds: Array.isArray(record.retailSeries)
+          ? props.publishedModelIds.filter((modelId) =>
+              poolPublishesRetailModel(record, modelId)
+            )
+          : [],
         unit: rowUnit(record, props.table),
         retired: record.retired === true,
         pending: props.edits.some(
           (edit) => edit.table === props.table.id && edit.id === id
         ),
       })),
-    [props.rows, props.table, props.edits]
+    [props.rows, props.table, props.publishedModelIds, props.edits]
   )
   const rows = useMemo(
     () =>
@@ -75,7 +83,8 @@ export function ConfigTableView(props: {
           (status === 'all' ||
             (status === 'retired' ? row.retired : !row.retired)) &&
           (!search.trim() ||
-            `${row.id} ${JSON.stringify(row.record)}`
+            [row.id, ...row.retailModelIds, JSON.stringify(row.record)]
+              .join(' ')
               .toLowerCase()
               .includes(search.trim().toLowerCase()))
       ),
@@ -113,32 +122,47 @@ export function ConfigTableView(props: {
       accessorKey: 'id',
       header: t('Model or route ID'),
       cell: ({ row }) => (
-        <button
-          type='button'
-          className='block max-w-[20rem] text-left hover:underline'
-          onClick={() => props.onEdit(row.original.id)}
-        >
-          <span className='block truncate font-medium' title={row.original.id}>
-            {String(
-              row.original.record.displayName ??
-                row.original.record.name ??
-                row.original.record.title ??
-                row.original.id
-            )}
-          </span>
-          {!!(
-            row.original.record.name ||
-            row.original.record.displayName ||
-            row.original.record.title
-          ) && (
+        <div className='max-w-[20rem]'>
+          <button
+            type='button'
+            className='block max-w-full text-left hover:underline'
+            onClick={() => props.onEdit(row.original.id)}
+          >
             <span
-              className='text-muted-foreground block truncate font-mono text-xs'
+              className='block truncate font-medium'
               title={row.original.id}
             >
-              {row.original.id}
+              {String(
+                row.original.record.displayName ??
+                  row.original.record.name ??
+                  row.original.record.title ??
+                  row.original.id
+              )}
             </span>
+            {!!(
+              row.original.record.name ||
+              row.original.record.displayName ||
+              row.original.record.title
+            ) && (
+              <span
+                className='text-muted-foreground block truncate font-mono text-xs'
+                title={row.original.id}
+              >
+                {row.original.id}
+              </span>
+            )}
+          </button>
+          {row.original.retailModelIds.length > 0 && (
+            <div className='text-muted-foreground mt-1 text-xs'>
+              <span>{t('Published models')}</span>
+              <ul className='font-mono break-all'>
+                {row.original.retailModelIds.map((id) => (
+                  <li key={id}>{id}</li>
+                ))}
+              </ul>
+            </div>
           )}
-        </button>
+        </div>
       ),
     },
     {

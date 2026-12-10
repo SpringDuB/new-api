@@ -38,6 +38,7 @@ import { ConfigEntryEditor } from './config-entry-editor'
 import { ConfigTableView } from './config-table'
 import {
   configuredRows,
+  poolPublishesRetailModel,
   tableLabels,
   type ConfigState,
   type ConfigEdit,
@@ -240,9 +241,14 @@ function ConfigWorkspace({
   }))
   const lookupRows = lookup
     ? state.tables.flatMap((item) =>
-        Object.keys(configuredRows(item, edits))
-          .filter((id) => id === lookup || state.routes[lookup]?.includes(id))
-          .map((id) => ({ table: item, id }))
+        Object.entries(configuredRows(item, edits))
+          .filter(
+            ([id, record]) =>
+              id === lookup ||
+              state.routes[lookup]?.includes(id) ||
+              poolPublishesRetailModel(record, lookup)
+          )
+          .map(([id]) => ({ table: item, id }))
       )
     : []
   const editTable =
@@ -349,6 +355,7 @@ function ConfigWorkspace({
               key={table.id}
               table={table}
               rows={rows}
+              publishedModelIds={models}
               edits={edits}
               onCreate={() => setTarget({ table: table.id })}
               onEdit={(id, copy) =>

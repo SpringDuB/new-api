@@ -56,6 +56,18 @@ export function isRecord(
   return !!value && typeof value === 'object' && !Array.isArray(value)
 }
 
+export function poolPublishesRetailModel(
+  record: ConfigRecord,
+  modelId: string
+): boolean {
+  const series = Array.isArray(record.retailSeries) && record.retailSeries[0]
+  if (typeof series !== 'string' || !modelId.startsWith(`${series}-`)) {
+    return false
+  }
+  // Generated offers use <series>-<resolution>-per-video-<price>.
+  return /^\d+p-per-video-\d+(?:\.\d+)?$/.test(modelId.slice(series.length + 1))
+}
+
 export const tableLabels: Record<string, string> = {
   routes: 'Upstream routes',
   seedancePools: 'Seedance pools',
