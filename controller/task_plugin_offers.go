@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"math"
 	"reflect"
 	"regexp"
 	"slices"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/pkg/billingexpr"
 	"github.com/QuantumNous/new-api/pkg/jsplugin"
 	"github.com/QuantumNous/new-api/plugins"
 	"github.com/QuantumNous/new-api/setting"
@@ -303,6 +305,14 @@ func prepareTaskOffers(ctx context.Context, key string, state taskOfferState, ed
 	if err = loaded.Engine.CallInto(ctx, &after, "listPricingOffers"); err != nil {
 		return preview, release, nil, err
 	}
+	var routes model.TaskModelRoutes
+	if loaded.Engine.HasExport("listConfiguredModelRoutes") {
+		routes, err = publicTaskModelRoutes(ctx, loaded)
+		if err != nil {
+			return preview, release, nil, err
+		}
+	}
+	controlledByConfig := common.NewMessage("This offer is controlled by model configuration. Edit it in Model configuration.")
 	preview.Version = loaded.Meta.Version
 	for _, edit := range edits {
 		i := slices.IndexFunc(after, func(o model.TaskPriceOffer) bool { return o.Wire == edit.Wire && o.Resolution == edit.Resolution })
@@ -313,12 +323,32 @@ func prepareTaskOffers(ctx context.Context, key string, state taskOfferState, ed
 		if state.CanManageModels && (next.Enabled != edit.Enabled || next.PublicModel != edit.PublicModel || !reflect.DeepEqual(next.MaxSeconds, edit.MaxSeconds) || !slices.Equal(next.AspectRatios, edit.AspectRatios)) {
 			return preview, release, nil, common.NewMessage("The plugin could not apply the requested route settings")
 		}
+		if routes != nil {
+			prior := slices.IndexFunc(state.Offers, func(o model.TaskPriceOffer) bool { return o.Wire == edit.Wire && o.Resolution == edit.Resolution })
+			if prior >= 0 && state.Offers[prior].Enabled && (!next.Enabled || next.Model != state.Offers[prior].Model) &&
+				slices.Contains(routes[state.Offers[prior].Model], edit.Wire) {
+				return preview, release, nil, controlledByConfig
+			}
+			if next.Enabled && !slices.Contains(routes[next.Model], edit.Wire) {
+				return preview, release, nil, controlledByConfig
+			}
+		}
 		if next.Enabled {
 			id := next.Model
 			defaults, ok := loaded.Meta.DefaultsForModel(id)
 			expr, priced := billing_setting.ResolveTaskBillingExprForPlugin(loaded.Meta, id, id)
 			if !ok || !priced || expr != defaults.BillingExpr {
 				return preview, release, nil, fmt.Errorf("%s has an explicit price that differs from this offer", id)
+			}
+			if routes != nil {
+				// An offer is a flat price for one video at this resolution. The
+				// compiled expression may instead use a model configuration override.
+				price, _, err := billingexpr.RunExprWithRequest(expr, billingexpr.TokenParams{}, billingexpr.RequestInput{Usage: map[string]any{
+					"requests": 1.0, "resolution": next.Resolution,
+				}})
+				if err != nil || math.IsNaN(price) || math.Abs(price-next.Price) > 1e-9 {
+					return preview, release, nil, controlledByConfig
+				}
 			}
 		}
 		preview.Offers = append(preview.Offers, next)

@@ -100,6 +100,23 @@ export declare const protocols: {
 export declare function buildSubmitRequest(ctx: DriverContext): RequestDescriptor & { lecapiImageAlternatives?: readonly Readonly<Record<string, unknown>>[]; lecapiKeepRouteOrder?: boolean; lecapiRouteAlternatives?: readonly Readonly<Record<string, unknown>>[]; lecapiRouteCosts?: Readonly<Record<string, {outputSecond: number; referenceSecond: number; durations: readonly number[]}>>; lecapiDispatch?: {spec: string; costs: Readonly<Record<string, number>>} };
 export interface SubmitEvent {event: string; id: string; data: string}
 export type JSONPath = readonly (string | number)[];
+export type ModelConfigurationRow = Readonly<Record<string, JSONValue>>;
+export interface ModelConfigurationBook {
+  version: string;
+  tables: Readonly<Record<string, Readonly<Record<string, ModelConfigurationRow | null>>>>;
+}
+export interface ModelConfigurationTable {
+  id: string;
+  kind: string;
+  retire: boolean;
+  rows: Readonly<Record<string, ModelConfigurationRow>>;
+  changed: readonly string[];
+  optional?: readonly string[];
+}
+/** Optional console hook for drivers with a marked JSON configuration book. */
+export declare function listModelConfiguration(): readonly ModelConfigurationTable[];
+/** Optional console hook reporting effective upstream route IDs for public models. */
+export declare function listConfiguredModelRoutes(): Readonly<Record<string, readonly string[]>>;
 export type JSONChange =
   | {op: "set" | "append"; path: JSONPath; value: JSONValue}
   | {op: "appendText"; path: JSONPath; value: string};

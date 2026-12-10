@@ -17,6 +17,7 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/model"
+	"github.com/QuantumNous/new-api/pkg/billingexpr"
 	"github.com/QuantumNous/new-api/pkg/jsplugin"
 	"github.com/QuantumNous/new-api/plugins"
 	"github.com/QuantumNous/new-api/setting"
@@ -2265,6 +2266,188 @@ func TestTaskModelConfigPublicationDatabaseMatrix(t *testing.T) {
 			var routes model.TaskModelRoutes
 			require.NoError(t, active.Engine.CallInto(t.Context(), &routes, "listConfiguredModelRoutes"))
 			assert.Equal(t, []string{routeID}, routes[publicModel])
+		})
+	}
+}
+
+func TestCustomTaskModelConfigPublicationDatabaseMatrix(t *testing.T) {
+	const key, original, retired, newModel = "fixture-model-editor", "fixture-original-video", "fixture-retired-video", "vendor/video-v2"
+	const source = `
+const book = /*@model-config*/{"version":"","tables":{}}/*@end-model-config*/;
+const rows = {
+  "fixture-original-video": { wire: "private/original", rate: 1, max: 5 },
+  "fixture-retired-video": { wire: "private/retired", rate: 1, max: 5 },
+  ...book.tables.videos,
+};
+const models = Object.keys(rows).filter(model => !rows[model].retired);
+export const meta = {
+  apiVersion: 1, key: "fixture-model-editor", name: "Fixture video editor", author: { name: "Test" },
+  version: book.version || "1.0.0", models, fetchMode: "per_task", channelTypes: [40],
+  modelDefaults: Object.fromEntries(models.map(model => [model, { billingExpr: 'u("seconds") * ' + rows[model].rate }])),
+  usageSchema: { seconds: { type: "number", unit: "second", description: { en: "Video generation unit price", zh: "视频生成单价" } } },
+};
+export function listModelConfiguration() { return [{ id: "videos", kind: "videoModels", retire: true, rows, changed: Object.keys(book.tables.videos ?? {}) }]; }
+export function listConfiguredModelRoutes() {
+  return { ...Object.fromEntries(Object.entries(rows).map(([id, row]) => [id, [row.wire]])), "fixture-internal-video": ["private/internal"] };
+}
+export function listPricingOffers() { return []; }
+export function buildSubmitRequest(ctx) {
+  const row = rows[ctx.model];
+  const duration = ctx.requestBody.duration;
+  if (!Number.isSafeInteger(duration) || duration < 1 || duration > row.max) throw new Error("Unsupported duration");
+  return { url: ctx.baseUrl + "/v1/videos", body: { model: row.wire, duration } };
+}
+export function extractUsage(ctx) { return { seconds: buildSubmitRequest(ctx).body.duration }; }
+export function parseSubmitResponse() { return {}; }
+export function buildQueryRequest() { return {}; }
+export function parseTaskResult() { return {}; }
+`
+	for _, dialect := range []struct{ kind, env string }{{"sqlite", ""}, {"mysql", "TEST_MYSQL_DSN"}, {"postgres", "TEST_POSTGRES_DSN"}} {
+		t.Run(dialect.kind, func(t *testing.T) {
+			if dialect.env != "" && os.Getenv(dialect.env) == "" {
+				t.Skip("set " + dialect.env + " to run this database")
+			}
+			db := modelManagementDB(t, dialect.kind, os.Getenv(dialect.env))
+			require.NoError(t, db.AutoMigrate(&model.TaskPlugin{}, &model.Log{}))
+			cleanupTaskPluginControllerRuntime(t, key)
+			router := gin.New()
+			router.POST("/plugins", UploadTaskPlugin)
+			router.GET("/plugins/:key/model-config", GetTaskModelConfig)
+			router.POST("/plugins/:key/model-config", UpdateTaskModelConfig)
+			router.GET("/plugins/:key/upstream-models/:id", FetchTaskModelCatalog)
+			type reply struct {
+				Success bool
+				Message string
+				Data    common.RawMessage
+			}
+			request := func(method, path string, payload any) reply {
+				t.Helper()
+				data, err := common.Marshal(payload)
+				require.NoError(t, err)
+				req := httptest.NewRequest(method, path, bytes.NewReader(data))
+				req.Header.Set("Content-Type", "application/json")
+				rec := httptest.NewRecorder()
+				router.ServeHTTP(rec, req)
+				require.Equal(t, http.StatusOK, rec.Code)
+				var response reply
+				require.NoError(t, common.Unmarshal(rec.Body.Bytes(), &response))
+				require.True(t, response.Success, response.Message)
+				return response
+			}
+			request(http.MethodPost, "/plugins", gin.H{"source": source})
+
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				assert.Equal(t, "/v1/models", r.URL.Path)
+				_, _ = fmt.Fprint(w, `{"data":[{"id":"vendor/video-v2"}]}`)
+			}))
+			defer upstream.Close()
+			bound := model.Channel{Name: "Custom plugin", Key: "fixture", Type: constant.ChannelTypeTaskPlugin, Models: original + "," + retired, Group: "default", Status: common.ChannelStatusEnabled,
+				Setting: common.GetPointer(`{"task_plugin_key":"fixture-model-editor"}`), BaseURL: common.GetPointer(upstream.URL)}
+			native := model.Channel{Name: "Legacy provider", Key: "fixture", Type: constant.ChannelTypeSiliconFlow, Models: original + "," + retired + ",unrelated-text", Group: "default", Status: common.ChannelStatusEnabled}
+			unrelated := model.Channel{Name: "Other legacy models", Key: "fixture", Type: constant.ChannelTypeSiliconFlow, Models: "unrelated-text", Group: "default", Status: common.ChannelStatusEnabled}
+			require.NoError(t, bound.Insert())
+			require.NoError(t, native.Insert())
+			require.NoError(t, unrelated.Insert())
+
+			path := "/plugins/" + key
+			var ids []string
+			require.NoError(t, common.Unmarshal(request(http.MethodGet, fmt.Sprintf("%s/upstream-models/%d", path, bound.Id), nil).Data, &ids))
+			require.Equal(t, []string{newModel}, ids)
+			var state taskModelConfigState
+			require.NoError(t, common.Unmarshal(request(http.MethodGet, path+"/model-config", nil).Data, &state))
+			assert.False(t, state.Offers, "a pricing export without an offer book must not block model configuration")
+			assert.NotContains(t, state.Routes, "fixture-internal-video")
+			assert.Equal(t, []string{"private/original"}, state.Routes[original])
+			draft := gin.H{"revision": state.Revision, "edits": []gin.H{
+				{"table": "videos", "id": ids[0], "value": gin.H{"wire": ids[0], "rate": 0.84, "max": 9}},
+				{"table": "videos", "id": retired, "value": gin.H{"wire": "private/retired", "rate": 1, "max": 5, "retired": true}},
+			}}
+			var preview taskModelConfigPreview
+			require.NoError(t, common.Unmarshal(request(http.MethodPost, path+"/model-config", draft).Data, &preview))
+			assert.Equal(t, []string{newModel}, preview.Added)
+			assert.Equal(t, []string{retired}, preview.Removed)
+			assert.Equal(t, []model.OfferChannelChange{
+				{ID: bound.Id, Name: bound.Name, Add: []string{newModel}, Remove: []string{retired}},
+				{ID: native.Id, Name: native.Name, Add: []string{newModel}, Remove: []string{retired}},
+			}, preview.Channels)
+			before, err := model.GetTaskPluginVersion(key, "")
+			require.NoError(t, err)
+			assert.Equal(t, "1.0.0", before.Version)
+			draft["confirmation"] = preview.Confirmation
+			request(http.MethodPost, path+"/model-config", draft)
+			plugin, ok := jsplugin.DefaultRegistry.Get(key)
+			require.True(t, ok)
+			assert.Equal(t, preview.Version, plugin.Meta.Version)
+			assert.NotContains(t, plugin.Meta.Models, retired)
+			for _, channel := range []model.Channel{bound, native} {
+				var abilities []string
+				require.NoError(t, db.Model(&model.Ability{}).Where("channel_id = ? AND enabled = ?", channel.Id, true).Pluck("model", &abilities).Error)
+				assert.Contains(t, abilities, newModel)
+				assert.NotContains(t, abilities, retired)
+				if channel.Id == native.Id {
+					assert.Contains(t, abilities, "unrelated-text")
+				}
+			}
+			var submitted struct {
+				Body struct {
+					Model    string
+					Duration int
+				}
+			}
+			ctx := gin.H{"model": newModel, "baseUrl": upstream.URL, "requestBody": gin.H{"duration": 8}}
+			require.NoError(t, plugin.Engine.CallInto(t.Context(), &submitted, "buildSubmitRequest", ctx))
+			assert.Equal(t, newModel, submitted.Body.Model)
+			assert.Equal(t, 8, submitted.Body.Duration)
+			ctx["requestBody"] = gin.H{"duration": 10}
+			_, err = plugin.Engine.Call(t.Context(), "buildSubmitRequest", ctx)
+			require.ErrorContains(t, err, "Unsupported duration")
+			expr, ok := billing_setting.ResolveTaskBillingExprForPlugin(plugin.Meta, newModel, newModel)
+			require.True(t, ok)
+			ctx["requestBody"] = gin.H{"duration": submitted.Body.Duration}
+			var usage map[string]any
+			require.NoError(t, plugin.Engine.CallInto(t.Context(), &usage, "extractUsage", ctx))
+			cost, _, err := billingexpr.RunExprWithRequest(expr, billingexpr.TokenParams{}, billingexpr.RequestInput{Usage: usage})
+			require.NoError(t, err)
+			assert.InDelta(t, 6.72, cost, 1e-9)
+		})
+	}
+}
+
+func TestTaskOfferCannotOverrideConfiguredModel(t *testing.T) {
+	const key, id = "g7zy", "sd25-flash-720p-per-video-2.3"
+	db := modelManagementDB(t, "sqlite", "")
+	require.NoError(t, db.AutoMigrate(&model.TaskPlugin{}))
+	cleanupTaskPluginControllerRuntime(t, key)
+	state, err := activeTaskModelConfig(t.Context(), key)
+	require.NoError(t, err)
+	var row map[string]any
+	require.NoError(t, common.Unmarshal(state.Tables[0].Rows[id], &row))
+	row["prices"] = map[string]float64{"720p": 2.4}
+	value, err := common.Marshal(row)
+	require.NoError(t, err)
+	_, version, err := prepareTaskModelConfig(t.Context(), state, []taskModelConfigEdit{{Table: "videos", ID: id, Value: value}})
+	require.NoError(t, err)
+	version.Enabled = true
+	require.NoError(t, model.SaveTaskPlugin(&version))
+	offers, err := activeTaskOffers(t.Context(), key)
+	require.NoError(t, err)
+	index := slices.IndexFunc(offers.Offers, func(offer model.TaskPriceOffer) bool { return offer.Model == id })
+	require.NotEqual(t, -1, index)
+	offer := offers.Offers[index].TaskOfferEdit
+	for _, tc := range []struct {
+		name       string
+		enabled    bool
+		cost, sale int
+	}{
+		{"change cost but published price still differs", true, 191, 230},
+		{"reprice but configured old model remains", true, 190, 250},
+		{"disable but configured old model remains", false, 190, 230},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			edit := offer
+			edit.Enabled, edit.CostFen, edit.SaleFen = tc.enabled, &tc.cost, &tc.sale
+			_, _, _, err := prepareTaskOffers(t.Context(), key, offers, []model.TaskOfferEdit{edit})
+			require.ErrorContains(t, err, "controlled by model configuration")
 		})
 	}
 }

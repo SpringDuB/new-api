@@ -111,7 +111,7 @@ test('fetches a catalog and stages a manual alias with an independently chosen u
   ])
 })
 
-test('selects a public model ID without replacing a custom upstream ID and keeps both through a template change', async () => {
+test('selects a namespaced public ID without replacing a custom upstream ID and keeps both through a template change', async () => {
   const { user, onStage } = renderEditor()
   const upstream = screen.getByLabelText('Upstream model IDs')
   await user.type(upstream, 'other/custom{Enter}')
@@ -123,8 +123,10 @@ test('selects a public model ID without replacing a custom upstream ID and keeps
     name: 'Public model ID',
   })
   await user.click(modelID)
-  await user.type(modelID, 'happy')
-  await user.click(await screen.findByRole('option', { name: 'jw-happywan' }))
+  await user.type(modelID, 'namespaced')
+  await user.click(
+    await screen.findByRole('option', { name: 'namespaced/vendor-model' })
+  )
   const template = screen.getByRole('combobox', { name: 'Capability profile' })
   await user.click(template)
   await user.click(
@@ -134,7 +136,7 @@ test('selects a public model ID without replacing a custom upstream ID and keeps
   expect(onStage).toHaveBeenCalledWith([
     {
       table: 'videos',
-      id: 'jw-happywan',
+      id: 'namespaced/vendor-model',
       value: { routes: ['other/custom'], min: 8 },
     },
   ])

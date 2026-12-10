@@ -68,28 +68,24 @@ type taskModelConfigPreview struct {
 }
 
 func compiledModelConfig(ctx context.Context, key, source string) (taskModelConfigState, error) {
-	state := taskModelConfigState{Source: source, Revision: fmt.Sprintf("%x", sha256.Sum256([]byte(source))), Tables: []taskModelConfigTable{}, Routes: make(model.TaskModelRoutes), Prices: make(map[string]string)}
+	state := taskModelConfigState{Source: source, Revision: fmt.Sprintf("%x", sha256.Sum256([]byte(source))), Tables: []taskModelConfigTable{}, Prices: make(map[string]string)}
 	loaded, err := jsplugin.CompilePlugin(source, jsplugin.Options{Key: key})
 	if err != nil {
 		return state, err
 	}
 	state.Meta = loaded.Meta
 	state.DriverVersion = loaded.Meta.Version
-	state.Offers = loaded.Engine.HasExport("listPricingOffers")
+	state.Offers = strings.Count(source, offerStart) == 1 && strings.Count(source, offerEnd) == 1 && loaded.Engine.HasExport("listPricingOffers")
 	if strings.Count(source, modelConfigStart) == 1 && strings.Count(source, modelConfigEnd) == 1 && loaded.Engine.HasExport("listModelConfiguration") {
 		if err := loaded.Engine.CallInto(ctx, &state.Tables, "listModelConfiguration"); err != nil {
 			return state, err
 		}
 	}
-	if loaded.Engine.HasExport("listConfiguredModelRoutes") {
-		if err := loaded.Engine.CallInto(ctx, &state.Routes, "listConfiguredModelRoutes"); err != nil {
-			return state, err
-		}
+	state.Routes, err = publicTaskModelRoutes(ctx, loaded)
+	if err != nil {
+		return state, err
 	}
 	for _, id := range state.Meta.Models {
-		if len(state.Routes[id]) == 0 {
-			state.Routes[id] = []string{id}
-		}
 		if expression, ok := billing_setting.ResolveTaskBillingExprForPlugin(state.Meta, id, id); ok {
 			state.Prices[id] = expression
 		}
@@ -98,6 +94,26 @@ func compiledModelConfig(ctx context.Context, key, source string) (taskModelConf
 		return state, err
 	}
 	return state, nil
+}
+
+// Only advertised models participate in the published catalog and its channel diff.
+// Drivers can retain routes for polling existing tasks after retiring a model.
+func publicTaskModelRoutes(ctx context.Context, loaded *jsplugin.LoadedPlugin) (model.TaskModelRoutes, error) {
+	var exported model.TaskModelRoutes
+	if loaded.Engine.HasExport("listConfiguredModelRoutes") {
+		if err := loaded.Engine.CallInto(ctx, &exported, "listConfiguredModelRoutes"); err != nil {
+			return nil, err
+		}
+	}
+	routes := make(model.TaskModelRoutes, len(loaded.Meta.Models))
+	for _, id := range loaded.Meta.Models {
+		members := exported[id]
+		if len(members) == 0 {
+			members = []string{id}
+		}
+		routes[id] = members
+	}
+	return routes, nil
 }
 
 func activeTaskModelConfig(ctx context.Context, key string) (taskModelConfigState, error) {
@@ -202,7 +218,7 @@ func prepareTaskModelConfig(ctx context.Context, state taskModelConfigState, edi
 	seen := make(map[[2]string]bool)
 	for _, edit := range edits {
 		index := slices.IndexFunc(state.Tables, func(table taskModelConfigTable) bool { return table.ID == edit.Table })
-		if index < 0 || edit.ID == "" || strings.TrimSpace(edit.ID) != edit.ID || len(edit.ID) > 160 || strings.ContainsAny(edit.ID, ",/\\") || strings.IndexFunc(edit.ID, unicode.IsControl) >= 0 || slices.Contains([]string{"__proto__", "constructor", "prototype"}, edit.ID) {
+		if index < 0 || edit.ID == "" || strings.TrimSpace(edit.ID) != edit.ID || len(edit.ID) > 160 || strings.ContainsAny(edit.ID, ",\\") || strings.IndexFunc(edit.ID, unicode.IsControl) >= 0 || slices.Contains([]string{"__proto__", "constructor", "prototype"}, edit.ID) {
 			return preview, release, common.NewMessage("Invalid model configuration entry")
 		}
 		identity := [2]string{edit.Table, edit.ID}
@@ -263,6 +279,9 @@ func prepareTaskModelConfig(ctx context.Context, state taskModelConfigState, edi
 	if err != nil {
 		return preview, release, err
 	}
+	if next.Meta.Key != state.Meta.Key || !slices.Equal(next.Meta.ChannelTypes, state.Meta.ChannelTypes) {
+		return preview, release, common.NewMessage("Model configuration must preserve the plugin key and channel types")
+	}
 	if next.Meta.Version != version {
 		return preview, release, common.NewMessage("The plugin did not apply the configuration version")
 	}
@@ -296,7 +315,7 @@ func prepareTaskModelConfig(ctx context.Context, state taskModelConfigState, edi
 			preview.Removed = append(preview.Removed, name)
 		}
 	}
-	preview.Channels, err = model.PreviewTaskModelCatalog(state.Meta.Key, state.Routes, next.Routes)
+	preview.Channels, err = model.PreviewTaskModelCatalog(state.Meta.Key, state.Meta.ChannelTypes, state.Routes, next.Routes)
 	if err != nil {
 		return preview, release, err
 	}
@@ -353,7 +372,7 @@ func UpdateTaskModelConfig(c *gin.Context) {
 		} else {
 			activeHash = state.Active.SourceHash
 		}
-		if err = model.PublishTaskModelCatalog(release, activeHash, factory, state.Routes, preview.State.Routes, preview.Channels); err != nil {
+		if err = model.PublishTaskModelCatalog(release, activeHash, factory, state.Meta.ChannelTypes, state.Routes, preview.State.Routes, preview.Channels); err != nil {
 			common.ApiError(c, err)
 			return
 		}

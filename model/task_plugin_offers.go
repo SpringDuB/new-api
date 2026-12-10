@@ -106,7 +106,7 @@ func taskOfferChannelChange(ch Channel, before, after []TaskPriceOffer, edited T
 // Preview and commit use exactly the same channel projection. The commit computes
 // the diff under row locks and compares it to the preview before writing anything.
 func taskOfferChannels(db *gorm.DB, key string, before, after, edited []TaskPriceOffer, lock bool) ([]OfferChannelChange, map[int]Channel, error) {
-	return taskPluginChannelChanges(db, key, lock, func(ch Channel) (OfferChannelChange, error) {
+	return taskPluginChannelChanges(db, key, nil, lock, func(ch Channel) (OfferChannelChange, error) {
 		change := OfferChannelChange{ID: ch.Id, Name: ch.Name}
 		for _, offer := range edited {
 			part, err := taskOfferChannelChange(ch, before, after, offer)
@@ -130,9 +130,10 @@ func taskOfferChannels(db *gorm.DB, key string, before, after, edited []TaskPric
 
 type taskPluginChannelProjection func(*gorm.DB, bool) ([]OfferChannelChange, map[int]Channel, error)
 
-func taskPluginChannelChanges(db *gorm.DB, key string, lock bool, project func(Channel) (OfferChannelChange, error)) ([]OfferChannelChange, map[int]Channel, error) {
+func taskPluginChannelChanges(db *gorm.DB, key string, nativeTypes []int, lock bool, project func(Channel) (OfferChannelChange, error)) ([]OfferChannelChange, map[int]Channel, error) {
 	var channels []Channel
-	query := db.Select("id", "type", "name", "setting", "models", "model_mapping", "status", "group", "priority", "weight", "tag").Where("type IN ?", []int{constant.ChannelTypeTaskPlugin, constant.ChannelTypeNewAPI}).Order("id")
+	channelTypes := append([]int{constant.ChannelTypeTaskPlugin, constant.ChannelTypeNewAPI}, nativeTypes...)
+	query := db.Select("id", "type", "name", "setting", "models", "model_mapping", "status", "group", "priority", "weight", "tag").Where("type IN ?", channelTypes).Order("id")
 	if lock {
 		query = lockForUpdate(query)
 	}
@@ -142,12 +143,16 @@ func taskPluginChannelChanges(db *gorm.DB, key string, lock bool, project func(C
 	changes := []OfferChannelChange{}
 	bound := make(map[int]Channel)
 	for _, ch := range channels {
-		settings, err := ch.parseSetting()
-		if err != nil {
-			return nil, nil, common.NewMessage("Invalid channel settings format: {{error}}", map[string]any{"error": fmt.Sprintf("#%d", ch.Id)})
-		}
-		if !settings.BindsTaskPlugin(key) {
-			continue
+		shared := false
+		if ch.Type == constant.ChannelTypeTaskPlugin || ch.Type == constant.ChannelTypeNewAPI {
+			settings, err := ch.parseSetting()
+			if err != nil {
+				return nil, nil, common.NewMessage("Invalid channel settings format: {{error}}", map[string]any{"error": fmt.Sprintf("#%d", ch.Id)})
+			}
+			if !settings.BindsTaskPlugin(key) {
+				continue
+			}
+			shared = ch.Type == constant.ChannelTypeNewAPI || len(settings.TaskPluginBindings()) != 1
 		}
 		change, err := project(ch)
 		if err != nil {
@@ -156,7 +161,7 @@ func taskPluginChannelChanges(db *gorm.DB, key string, lock bool, project func(C
 		if len(change.Add)+len(change.Remove) == 0 {
 			continue
 		}
-		if ch.Type != constant.ChannelTypeTaskPlugin || len(settings.TaskPluginBindings()) != 1 {
+		if shared {
 			return nil, nil, fmt.Errorf("channel %d has shared plugin bindings; review its model membership before publishing", ch.Id)
 		}
 		changes = append(changes, change)

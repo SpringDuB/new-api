@@ -14,8 +14,8 @@ import (
 // A model with no pool has one member, its upstream model name.
 type TaskModelRoutes map[string][]string
 
-func taskModelCatalogChannels(db *gorm.DB, key string, before, after TaskModelRoutes, lock bool) ([]OfferChannelChange, map[int]Channel, error) {
-	return taskPluginChannelChanges(db, key, lock, func(ch Channel) (OfferChannelChange, error) {
+func taskModelCatalogChannels(db *gorm.DB, key string, nativeTypes []int, before, after TaskModelRoutes, lock bool) ([]OfferChannelChange, map[int]Channel, error) {
+	return taskPluginChannelChanges(db, key, nativeTypes, lock, func(ch Channel) (OfferChannelChange, error) {
 		change := OfferChannelChange{ID: ch.Id, Name: ch.Name}
 		models := ch.GetModels()
 		allSubscribed := len(before) > 0
@@ -81,13 +81,13 @@ func taskModelCatalogChannels(db *gorm.DB, key string, before, after TaskModelRo
 	})
 }
 
-func PreviewTaskModelCatalog(key string, before, after TaskModelRoutes) ([]OfferChannelChange, error) {
-	changes, _, err := taskModelCatalogChannels(DB, key, before, after, false)
+func PreviewTaskModelCatalog(key string, nativeTypes []int, before, after TaskModelRoutes) ([]OfferChannelChange, error) {
+	changes, _, err := taskModelCatalogChannels(DB, key, nativeTypes, before, after, false)
 	return changes, err
 }
 
-func PublishTaskModelCatalog(plugin TaskPlugin, activeHash string, factory *TaskPlugin, before, after TaskModelRoutes, preview []OfferChannelChange) error {
+func PublishTaskModelCatalog(plugin TaskPlugin, activeHash string, factory *TaskPlugin, nativeTypes []int, before, after TaskModelRoutes, preview []OfferChannelChange) error {
 	return publishTaskPluginCatalog(plugin, activeHash, factory, preview, func(db *gorm.DB, lock bool) ([]OfferChannelChange, map[int]Channel, error) {
-		return taskModelCatalogChannels(db, plugin.Key, before, after, lock)
+		return taskModelCatalogChannels(db, plugin.Key, nativeTypes, before, after, lock)
 	})
 }

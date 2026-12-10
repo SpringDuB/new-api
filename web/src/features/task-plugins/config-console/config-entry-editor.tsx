@@ -36,7 +36,7 @@ function validConfigID(id: string) {
     id === id.trim() &&
     new TextEncoder().encode(id).length <= 160 &&
     !['__proto__', 'prototype', 'constructor'].includes(id) &&
-    !/[\p{Cc},/\\]/u.test(id)
+    !/[\p{Cc},\\]/u.test(id)
   )
 }
 
