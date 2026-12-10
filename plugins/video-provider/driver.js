@@ -2,6 +2,7 @@
 
 // Catalog costs are in fen. Like G7ZY, these retail expressions use this site's 1:1 CNY credit unit.
 function retailPrice(resolution, spec) {
+  if (spec.salePrices && Object.hasOwn(spec.salePrices, resolution)) return spec.salePrices[resolution];
   if (spec.offer) return spec.offer.price;
   const fen = spec.costs[resolution];
   // Work in tenths of a fen to retain rates such as 0.204 per second.
@@ -12,9 +13,13 @@ function retailPrice(resolution, spec) {
 const unitPrice = { en: "Video generation unit price", zh: "视频生成单价" };
 const resolutionLabel = { en: "Output video resolution", zh: "输出视频分辨率" };
 // Publish and validate the common limits of each shared public model.
-const poolTerms = {
+const poolTerms = configureModelTable("poolTerms", {
   "sd25-720p-per-video-4": { min: 5, total: 30, maxAudioVideo: 10, ratios: ["16:9", "9:16", "1:1", "4:3", "3:4", "21:9"] },
-};
+}, { kind: "modelTerms" }, (spec, name) => {
+  if (!Number.isSafeInteger(spec.min) || spec.min < 1 || spec.min > 3600 || !Number.isSafeInteger(spec.total) || spec.total < 0 || spec.total > 128 ||
+      !Number.isSafeInteger(spec.maxAudioVideo) || spec.maxAudioVideo < 0 || spec.maxAudioVideo > 128 || !Array.isArray(spec.ratios) || !spec.ratios.includes("16:9"))
+    throw new Error("Invalid shared model limits: " + name);
+});
 const routes = new Map();
 const wireAliases = new Map();
 const modelDefaults = {};
@@ -28,6 +33,7 @@ for (const { wire, resolution, template } of offerBook.changes) {
   catalog[wire] = { ...spec, legacy: undefined };
 }
 for (const [wire, spec] of Object.entries(catalog)) {
+  if (spec.retired) continue;
   const resolutions = Object.keys(spec.costs);
   const preferred = spec.defaultResolution || resolutions[0];
   let offer;
@@ -49,9 +55,15 @@ for (const [wire, spec] of Object.entries(catalog)) {
     const rate = retailPrice(preferred, catalog[wire]);
     name = `${spec.series || spec.family}-${preferred}-per-second-${rate}`;
   }
+  if (spec.publicModel) { name = spec.publicModel; displayName = spec.title || name; }
   // Only the public ID is advertised. Additional vendor spellings are channel mapping targets.
   const members = routes.get(name);
   if (members) {
+    const first = catalog[members[0]];
+    if (spec.publicModel && (first.family !== spec.family || !!first.perSecond !== !!spec.perSecond ||
+        JSON.stringify(Object.keys(first.costs)) !== JSON.stringify(resolutions) ||
+        resolutions.some(res => retailPrice(res, first) !== retailPrice(res, catalog[wire]))))
+      throw new Error("A model pool must share a billing unit and sale prices: " + name);
     members.push(wire);
     continue;
   }
@@ -86,6 +98,8 @@ for (const [wire, spec] of Object.entries(catalog)) {
     }] })),
   };
 }
+export function listConfiguredModelRoutes() { return Object.fromEntries(routes); }
+
 export const meta = {
   apiVersion: 1, ...provider, version: offerBook.version, author: { name: "QuantumNous" }, website: provider.baseUrl,
   description: { en: "Video generation", zh: "视频生成" }, fetchMode: "per_task", protocols: ["openai_video"],

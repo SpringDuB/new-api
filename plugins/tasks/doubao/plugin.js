@@ -1,3 +1,74 @@
+// @begin model-config.js
+// JSON-only model data overrides. The driver still owns request building and settlement.
+const modelConfigBook = /*@model-config*/{"version":"","tables":{}}/*@end-model-config*/;
+const modelConfigTables = [];
+
+function configureModelTable(id, factory, options, validate) {
+  const rows = { ...factory };
+  const changes = modelConfigBook.tables[id] ?? {};
+  const fields = new Set(Object.values(factory).flatMap(row => Object.keys(row)));
+  for (const field of options.optional || []) fields.add(field);
+  if (options.retire) fields.add("retired");
+  for (const [key, value] of Object.entries(changes)) {
+    if (value === null) {
+      if (options.retire) throw new Error("Retire model configuration instead of deleting its historical profile: " + key);
+      delete rows[key];
+      continue;
+    }
+    if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Expected a configuration row: " + key);
+    if (options.kind !== "tokenPrices") {
+      for (const field of Object.keys(value)) if (!fields.has(field)) throw new Error("Unknown configuration field: " + id + "." + field);
+    }
+    if (value.retired !== undefined && typeof value.retired !== "boolean") throw new Error("Invalid retirement status: " + key);
+    if (validate) validate(value, key, factory[key]);
+    rows[key] = value;
+  }
+  modelConfigTables.push({ id, kind: options.kind, retire: !!options.retire,
+    optional: options.optional || [], rows: JSON.parse(JSON.stringify(rows)), changed: Object.keys(changes) });
+  return rows;
+}
+
+export function listModelConfiguration() { return modelConfigTables; }
+
+function validateConfigRates(value, path) {
+  if (typeof value === "number") {
+    if (!Number.isFinite(value) || value < 0 || value > 1000000000) throw new Error("Invalid rate: " + path);
+    return;
+  }
+  if (!value || typeof value !== "object" || !Object.keys(value).length) throw new Error("Missing rate: " + path);
+  for (const [key, rate] of Object.entries(value)) validateConfigRates(rate, path + "." + key);
+}
+
+function validateConfigBounds(min, max, label, limit = 3600) {
+  if (!Number.isSafeInteger(min) || !Number.isSafeInteger(max) || min < 0 || min > max || max > limit)
+    throw new Error("Invalid limits: " + label);
+}
+
+function validateConfigVideoSpec(spec, key, previous) {
+  if (!spec || typeof spec !== "object") throw new Error("Missing video capability profile: " + key);
+  validateConfigBounds(spec.min, spec.max, key);
+  if (spec.min < 1) throw new Error("Video duration must be positive: " + key);
+  if (spec.defaultSeconds !== undefined && (!Number.isSafeInteger(spec.defaultSeconds) || spec.defaultSeconds < spec.min || spec.defaultSeconds > spec.max))
+    throw new Error("Default duration must be within limits: " + key);
+  if (!Array.isArray(spec.media) || spec.media.length !== 3 || spec.media.some(n => !Number.isSafeInteger(n) || n < 0 || n > 128))
+    throw new Error("Invalid reference media limits: " + key);
+  if (spec.costs) {
+    validateConfigRates(spec.costs, key);
+    if (Object.keys(spec.costs).some(r => !/^\d+p$|^[1-9]\d*k$/.test(r))) throw new Error("Invalid resolution: " + key);
+    if (spec.defaultResolution && !Object.hasOwn(spec.costs, spec.defaultResolution)) throw new Error("Invalid default resolution: " + key);
+  }
+  if (spec.salePrices) {
+    validateConfigRates(spec.salePrices, key);
+    if (!spec.costs || Object.keys(spec.salePrices).some(r => !Object.hasOwn(spec.costs, r))) throw new Error("Sale prices must match supported resolutions: " + key);
+    for (const [res, sale] of Object.entries(spec.salePrices)) if (sale < spec.costs[res] / 100) throw new Error("Sale price below route cost: " + key + " " + res);
+  }
+  if (spec.ratios && (!Array.isArray(spec.ratios) || !spec.ratios.length)) throw new Error("Missing aspect ratios: " + key);
+  if (spec.secondPrices) validateConfigRates(spec.secondPrices, key);
+  if (spec.perVideo !== undefined) validateConfigRates(spec.perVideo, key);
+  if (previous && (spec.family !== previous.family || !!spec.perSecond !== !!previous.perSecond || !!spec.secondPrices !== !!previous.secondPrices))
+    throw new Error("Use a new model ID when changing its protocol or billing unit: " + key);
+}
+// @end model-config.js
 // Seedance capabilities from the Ark model list, not prices: the output
 // resolutions each model offers, the longest output duration in seconds
 // (duration -1 lets Seedance 1.5 pro and 2.x pick a length up to it), whether
@@ -5,7 +76,7 @@
 // separately) and whether audio output is priced separately (Seedance 1.5 pro;
 // generate_audio defaults to true). Seedance 1.0 lite is no longer listed and
 // keeps the 1.0 pro tiers.
-const VIDEO_MODELS = {
+const VIDEO_MODELS = configureModelTable("videos", {
   "doubao-seedance-1-0-pro-250528": { resolutions: ["480p", "720p", "1080p"], maxDuration: 12 },
   "doubao-seedance-1-0-lite-t2v": { resolutions: ["480p", "720p", "1080p"], maxDuration: 12 },
   "doubao-seedance-1-0-lite-i2v": { resolutions: ["480p", "720p", "1080p"], maxDuration: 12 },
@@ -15,7 +86,10 @@ const VIDEO_MODELS = {
   "doubao-seedance-2-0-mini-260615": { resolutions: ["480p", "720p"], maxDuration: 15, videoInput: true },
   "doubao-seedance-2-5-260628": { resolutions: ["480p", "720p", "1080p", "4k"], maxDuration: 30, videoInput: true },
   "doubao-seedance-2-5-flash-261115": { resolutions: ["480p", "720p"], maxDuration: 30, videoInput: true },
-};
+}, { kind: "videoModels", retire: true }, (spec, key) => {
+  validateConfigBounds(4, spec.maxDuration, key, 30);
+  if (!Array.isArray(spec.resolutions) || !spec.resolutions.length || spec.resolutions.some(r => !["480p", "720p", "1080p", "4k"].includes(r))) throw new Error("Invalid video resolutions: " + key);
+});
 // Every Ark resolution tier; an endpoint ID reached through channel mapping
 // without a declared profile keeps them all and the longest Seedance duration.
 const SEEDANCE_RESOLUTIONS = ["480p", "720p", "1080p", "4k"];
@@ -26,7 +100,7 @@ const DEFAULT_VIDEO_PROFILE = { resolutions: SEEDANCE_RESOLUTIONS, maxDuration: 
 // outputFormat/tools/fastPromptMode mirror the per-model support lists in the API
 // reference and were confirmed by live 400s; background marks the models whose
 // documented transparency combination rules are enforced locally.
-const IMAGE_MODELS = {
+const IMAGE_MODELS = configureModelTable("images", {
   "doubao-seedream-5-0-pro-260628": {
     presets: ["1K", "1.5K", "2K"],
     minPixels: 921600,
@@ -99,7 +173,12 @@ const IMAGE_MODELS = {
     tools: false,
     fastPromptMode: true,
   },
-};
+}, { kind: "imageModels", retire: true }, (spec, key) => {
+  validateConfigBounds(1, spec.maxPixels, key, 100000000);
+  validateConfigBounds(spec.minPixels, spec.maxPixels, key, 100000000);
+  validateConfigBounds(0, spec.maxReferenceImages, key, 128);
+  if (!Array.isArray(spec.presets) || !spec.presets.length) throw new Error("Missing image sizes: " + key);
+});
 const IMAGE_RESOLUTIONS = ["1K", "1.5K", "2K", "3K", "4K"];
 // Square pixel area of each preset, used only for the submit-time tier estimate.
 const IMAGE_PRESET_PIXELS = { "1K": 1048576, "1.5K": 2359296, "2K": 4194304, "3K": 9437184, "4K": 16777216 };
@@ -297,16 +376,23 @@ function capabilityUsageProfiles(models, usageSchema, usageExamples) {
 
 // Ark list rates per million video tokens, without and with a reference video.
 // A reseller channel can select the separate 46%-cost mapping for the same public ID.
-const arkListRates = {
+const arkListRates = configureModelTable("tokenRates", {
   "doubao-seedance-2-0-260128": { "720p": [46, 28], "1080p": [51, 31], "4k": [26, 16] },
   "doubao-seedance-2-0-fast-260128": { "720p": [37, 22] },
   "doubao-seedance-2-0-mini-260615": { "720p": [23, 14] },
   "doubao-seedance-2-5-260628": { "720p": [70, 42], "1080p": [77, 46], "4k": [31, 19] },
   "doubao-seedance-2-5-flash-261115": { "720p": [46, 28] },
-};
+}, { kind: "tokenPrices" }, (rates, key) => {
+  if (!Object.hasOwn(VIDEO_MODELS, key)) throw new Error("Token price requires a declared video model: " + key);
+  validateConfigRates(rates, key);
+  const resolutions = VIDEO_MODELS[key].resolutions.map(r => r === "480p" ? "720p" : r);
+  if (resolutions.some(r => !Object.hasOwn(rates, r)) || Object.keys(rates).some(r => !resolutions.includes(r))) throw new Error("Token rate tiers must match supported resolutions: " + key);
+  if (Object.values(rates).some(pair => !Array.isArray(pair) || pair.length !== 2 || pair.some(rate => typeof rate !== "number"))) throw new Error("Enter plain and reference video token rates: " + key);
+});
 const videoDefaults = {};
 for (const [model, prices] of Object.entries(arkListRates)) {
   const standard = VIDEO_MODELS[model];
+  if (!standard || standard.retired) continue;
   const is25 = model.includes("-2-5-");
   const maxRefs = model.includes("-flash-") ? [10, 5, 5] : is25 ? [30, 10, 10] : [9, 3, 3];
   const total = maxRefs.reduce((a, b) => a + b, 0);
@@ -344,6 +430,10 @@ for (const [model, prices] of Object.entries(arkListRates)) {
   }
 }
 
+export function listConfiguredModelRoutes() {
+  return Object.fromEntries([...Object.entries(VIDEO_MODELS), ...Object.entries(IMAGE_MODELS)].filter(([, spec]) => !spec.retired).map(([id, spec]) => [id, [spec.wire ?? id]]));
+}
+
 export const meta = {
   apiVersion: 1,
   key: "doubao",
@@ -353,10 +443,10 @@ export const meta = {
     en: "Volcengine Doubao Seedance video generation and Seedream image generation",
     zh: "火山引擎豆包 Seedance 视频生成与 Seedream 图片生成",
   },
-  version: "1.6.0",
+  version: modelConfigBook.version || "1.7.0",
   author: { name: "QuantumNous" },
   channelTypes: [54, 45], // VolcEngine-type channels serve Ark video models with the same wire format
-  models: Object.keys(VIDEO_MODELS).concat(Object.keys(IMAGE_MODELS)),
+  models: Object.keys(VIDEO_MODELS).filter(model => !VIDEO_MODELS[model].retired).concat(Object.keys(IMAGE_MODELS).filter(model => !IMAGE_MODELS[model].retired)),
   modelDefaults: videoDefaults,
   fetchMode: "per_task",
   upstreams: ["vendor", "new_api"],
@@ -365,8 +455,8 @@ export const meta = {
   requiredCapabilities: ["duration-auto@1", "media-duration@1"],
   usageSchema: seedanceUsageSchema(DEFAULT_VIDEO_PROFILE),
   usageExamples: seedanceUsageExamples(DEFAULT_VIDEO_PROFILE),
-  usageProfiles: capabilityUsageProfiles(VIDEO_MODELS, seedanceUsageSchema, seedanceUsageExamples).concat(
-    capabilityUsageProfiles(IMAGE_MODELS, seedreamUsageSchema, seedreamUsageExamples)
+  usageProfiles: capabilityUsageProfiles(Object.fromEntries(Object.entries(VIDEO_MODELS).filter(([, spec]) => !spec.retired)), seedanceUsageSchema, seedanceUsageExamples).concat(
+    capabilityUsageProfiles(Object.fromEntries(Object.entries(IMAGE_MODELS).filter(([, spec]) => !spec.retired)), seedreamUsageSchema, seedreamUsageExamples)
   ),
   // Ark's own paths; the gateway also serves each under /doubao.
   routes: [
@@ -378,8 +468,8 @@ export const meta = {
   ],
   protocols: [
     { name: "openai_responses", supports: ["stream", "sync", "background"] },
-    { name: "openai_video", models: Object.keys(VIDEO_MODELS) },
-    { name: "openai_image", models: Object.keys(IMAGE_MODELS) },
+    { name: "openai_video", models: Object.keys(VIDEO_MODELS).filter(model => !VIDEO_MODELS[model].retired) },
+    { name: "openai_image", models: Object.keys(IMAGE_MODELS).filter(model => !IMAGE_MODELS[model].retired) },
   ],
 };
 
@@ -890,6 +980,9 @@ export const native = {
 };
 
 export function buildSubmitRequest(ctx) {
+  for (const id of [ctx.model, ctx.upstreamModel, ctx.requestBody?.vendorBody?.model]) {
+    if (VIDEO_MODELS[id]?.retired || IMAGE_MODELS[id]?.retired || (typeof id === "string" && id.endsWith("-tier46") && VIDEO_MODELS[id.slice(0, -7)]?.retired)) throw new Error("Model is retired: " + id);
+  }
   if (imageTask(ctx)) {
     const converted = convertImage(ctx);
     const streaming = converted.body.stream === true;

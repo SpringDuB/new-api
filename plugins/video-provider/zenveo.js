@@ -3,12 +3,12 @@ const provider = { key: "zenveo", name: "Zenveo", baseUrl: "https://zenveo.vip" 
 const ratioField = "ratio";
 const ratios = ["16:9", "9:16", "1:1", "4:3", "3:4", "21:9"];
 const seedance = { family: "sd25", min: 5, max: 30, media: [30, 10, 10], total: 50, ratios };
-const catalog = {
+const catalog = configureModelTable("routes", {
   "按条seedance2.5-720": { ...seedance, costs: { "720p": 470 } },
   "稳定seadanco2.5-720": { ...seedance, costs: { "720p": 490 } },
   "私按条seadanco2.5-720": { ...seedance, costs: { "720p": 490 } },
   "全天seedance2.5": { ...seedance, costs: { "720p": 550 } },
-};
+}, { kind: "videoRoutes", retire: true, optional: ["publicModel", "salePrices", "perSecond", "title", "defaultResolution", "defaultSeconds"] }, validateConfigVideoSpec);
 
 function addProviderMedia(body, req, spec, ctx, uploadFiles) {
   if (ctx.files?.length > 16) throw new Error("Supply reference URLs for more than 16 files");

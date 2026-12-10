@@ -3,11 +3,11 @@ const provider = { key: "miliapi", name: "米粒 API", baseUrl: "https://miliapi
 const ratioField = "ratio";
 const seedance = { family: "sd25", min: 4, max: 30, defaultSeconds: 30, minClipSeconds: 2, maxClipTotalSeconds: 30, fullReferenceMinSeconds: 5, shortMaxImages: 9, media: [30, 10, 10], total: 30, ratios: ["16:9", "9:16", "1:1", "4:3", "3:4", "21:9", "auto"], videoSeconds: 30 };
 const kling = { family: "kling", perSecond: true, min: 3, max: 30, media: [10, 5, 0], total: 15, ratios: ["16:9", "9:16", "1:1", "21:9"] };
-const catalog = {
+const catalog = configureModelTable("routes", {
   "BD Seedance2.5": { ...seedance, legacy: "bd-seedance2.5", costs: { "720p": 500 } },
   "nv-kling4.0": { ...kling, title: "Kling 4.0", defaultResolution: "1080p", costs: { "720p": 25, "1080p": 35 }, frames: 2 },
   "nv-kling4.0-flash": { ...kling, title: "Kling 4.0 Flash", max: 20, costs: { "720p": 17 }, frames: 1 },
-};
+}, { kind: "videoRoutes", retire: true, optional: ["publicModel", "salePrices", "perSecond", "title", "defaultResolution", "defaultSeconds"] }, validateConfigVideoSpec);
 
 function addProviderMedia(body, req, spec, ctx) {
   if (spec.family === "kling") {

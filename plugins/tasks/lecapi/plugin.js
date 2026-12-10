@@ -1,3 +1,74 @@
+// @begin model-config.js
+// JSON-only model data overrides. The driver still owns request building and settlement.
+const modelConfigBook = /*@model-config*/{"version":"","tables":{}}/*@end-model-config*/;
+const modelConfigTables = [];
+
+function configureModelTable(id, factory, options, validate) {
+  const rows = { ...factory };
+  const changes = modelConfigBook.tables[id] ?? {};
+  const fields = new Set(Object.values(factory).flatMap(row => Object.keys(row)));
+  for (const field of options.optional || []) fields.add(field);
+  if (options.retire) fields.add("retired");
+  for (const [key, value] of Object.entries(changes)) {
+    if (value === null) {
+      if (options.retire) throw new Error("Retire model configuration instead of deleting its historical profile: " + key);
+      delete rows[key];
+      continue;
+    }
+    if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Expected a configuration row: " + key);
+    if (options.kind !== "tokenPrices") {
+      for (const field of Object.keys(value)) if (!fields.has(field)) throw new Error("Unknown configuration field: " + id + "." + field);
+    }
+    if (value.retired !== undefined && typeof value.retired !== "boolean") throw new Error("Invalid retirement status: " + key);
+    if (validate) validate(value, key, factory[key]);
+    rows[key] = value;
+  }
+  modelConfigTables.push({ id, kind: options.kind, retire: !!options.retire,
+    optional: options.optional || [], rows: JSON.parse(JSON.stringify(rows)), changed: Object.keys(changes) });
+  return rows;
+}
+
+export function listModelConfiguration() { return modelConfigTables; }
+
+function validateConfigRates(value, path) {
+  if (typeof value === "number") {
+    if (!Number.isFinite(value) || value < 0 || value > 1000000000) throw new Error("Invalid rate: " + path);
+    return;
+  }
+  if (!value || typeof value !== "object" || !Object.keys(value).length) throw new Error("Missing rate: " + path);
+  for (const [key, rate] of Object.entries(value)) validateConfigRates(rate, path + "." + key);
+}
+
+function validateConfigBounds(min, max, label, limit = 3600) {
+  if (!Number.isSafeInteger(min) || !Number.isSafeInteger(max) || min < 0 || min > max || max > limit)
+    throw new Error("Invalid limits: " + label);
+}
+
+function validateConfigVideoSpec(spec, key, previous) {
+  if (!spec || typeof spec !== "object") throw new Error("Missing video capability profile: " + key);
+  validateConfigBounds(spec.min, spec.max, key);
+  if (spec.min < 1) throw new Error("Video duration must be positive: " + key);
+  if (spec.defaultSeconds !== undefined && (!Number.isSafeInteger(spec.defaultSeconds) || spec.defaultSeconds < spec.min || spec.defaultSeconds > spec.max))
+    throw new Error("Default duration must be within limits: " + key);
+  if (!Array.isArray(spec.media) || spec.media.length !== 3 || spec.media.some(n => !Number.isSafeInteger(n) || n < 0 || n > 128))
+    throw new Error("Invalid reference media limits: " + key);
+  if (spec.costs) {
+    validateConfigRates(spec.costs, key);
+    if (Object.keys(spec.costs).some(r => !/^\d+p$|^[1-9]\d*k$/.test(r))) throw new Error("Invalid resolution: " + key);
+    if (spec.defaultResolution && !Object.hasOwn(spec.costs, spec.defaultResolution)) throw new Error("Invalid default resolution: " + key);
+  }
+  if (spec.salePrices) {
+    validateConfigRates(spec.salePrices, key);
+    if (!spec.costs || Object.keys(spec.salePrices).some(r => !Object.hasOwn(spec.costs, r))) throw new Error("Sale prices must match supported resolutions: " + key);
+    for (const [res, sale] of Object.entries(spec.salePrices)) if (sale < spec.costs[res] / 100) throw new Error("Sale price below route cost: " + key + " " + res);
+  }
+  if (spec.ratios && (!Array.isArray(spec.ratios) || !spec.ratios.length)) throw new Error("Missing aspect ratios: " + key);
+  if (spec.secondPrices) validateConfigRates(spec.secondPrices, key);
+  if (spec.perVideo !== undefined) validateConfigRates(spec.perVideo, key);
+  if (previous && (spec.family !== previous.family || !!spec.perSecond !== !!previous.perSecond || !!spec.secondPrices !== !!previous.secondPrices))
+    throw new Error("Use a new model ID when changing its protocol or billing unit: " + key);
+}
+// @end model-config.js
 // LecAPI public media catalog and pricing snapshot: 2026-12-02.
 // Sources: https://api.lecapi.net/api/media-models/catalog, /api/pricing, and authenticated /v1/models.
 // Catalog version: sha256:c67c74cc24f52e622e51e4f2d926627d7962bf7dc74fe418fb5f32e61c5898e2.
@@ -3951,10 +4022,62 @@ const INTERNAL_VIDEO_MODELS = new Set([
   "lec-rs-seedance-2-0-fast", "lec-vw-seedance-2-0-fast", "lec-vg-seedance-2-0-full-933",
   "lec-vp-seedance-2-0-fast", "lec-jw-seedance-2-0-fast", "lec-mw-seedance-2-0-fast-stable", "lec-vg-sd-2-0-900-720p-fast", "lec-vg-sd-2-0-900-720p-mini",
 ]);
+// The operator edits the same upstream profile data the request builder uses.
+const configuredRoutes = configureModelTable("routes", Object.fromEntries(Object.entries(MODELS).map(([wire, profile]) => [wire, {
+  ...profile,
+  ...(FIXED_VIDEO_OUTPUTS[wire] ? { fixedOutput: FIXED_VIDEO_OUTPUTS[wire] } : {}),
+  ...(INTERNAL_VIDEO_MODELS.has(wire) ? { privateRoute: true } : {}),
+  ...(["lec-sl-midjourney", "lec-sl-midjourney-niji", "lec-ty-seedream-5-pro", "lec-ty-seedream-5-5"].includes(wire) ? { asyncImage: true } : {}),
+}])), { kind: "mediaRoutes", retire: true, optional: ["capabilityTemplate", "publicId"] }, (profile, wire, previous) => {
+  if (!["image", "video"].includes(profile.kind) || !profile.parameters || !profile.billing || !Array.isArray(profile.tags))
+    throw new Error("Missing model capability profile: " + wire);
+  const { billing, parameters } = profile;
+  if (profile.capabilityTemplate && !Object.hasOwn(MODELS, profile.capabilityTemplate)) throw new Error("Unknown request template: " + wire);
+  if (profile.publicId !== undefined && (typeof profile.publicId !== "string" || !profile.publicId.trim() || /[,/\\\s]/.test(profile.publicId))) throw new Error("Invalid public model ID: " + wire);
+  if (!["request", "second", "million_tokens", "image"].includes(billing.billing_unit)) throw new Error("Invalid billing unit: " + wire);
+  if (previous && (profile.kind !== previous.kind || billing.billing_unit !== previous.billing.billing_unit))
+    throw new Error("Use a new model ID when changing its protocol or billing unit: " + wire);
+  for (const [name, parameter] of Object.entries(parameters)) {
+    if (!["string", "integer", "number", "boolean", "enum", "array"].includes(parameter.type)) throw new Error("Invalid parameter type: " + wire + "." + name);
+    if (name === "duration" || name === "n") {
+      const limit = name === "n" ? 128 : 3600;
+      if (parameter.min !== undefined || parameter.max !== undefined)
+        validateConfigBounds(parameter.min ?? 1, parameter.max ?? limit, wire + "." + name, limit);
+      if (parameter.values?.some(n => !Number.isSafeInteger(n) || n < 1 || n > limit)) throw new Error("Invalid quantity: " + wire + "." + name);
+    }
+    if (parameter.type === "enum" && (!Array.isArray(parameter.values) || !parameter.values.length)) throw new Error("No choices for " + name);
+    if (parameter.values && parameter.default !== undefined && !parameter.values.includes(parameter.default)) throw new Error("Default value is not a supported choice: " + wire + "." + name);
+    if (parameter.min !== undefined && parameter.max !== undefined && parameter.min > parameter.max) throw new Error("Invalid range: " + wire + "." + name);
+    if (typeof parameter.default === "number" && !parameter.values && parameter.default !== -1 &&
+        (parameter.default < (parameter.min ?? -Infinity) || parameter.default > (parameter.max ?? Infinity)))
+      throw new Error("Default value is outside the supported range: " + wire + "." + name);
+    if (parameter.constraints?.max_items !== undefined) validateConfigBounds(parameter.constraints.min_items ?? 0, parameter.constraints.max_items, wire + "." + name, 128);
+  }
+  for (const [key, rates] of Object.entries(billing)) if (key !== "billing_unit" && typeof rates !== "boolean") validateConfigRates(rates, wire + "." + key);
+  if (billing.billing_unit === "million_tokens") {
+    for (const resolution of parameters.resolution?.values ?? []) {
+      const rate = billing.token_prices_per_million?.[resolution];
+      if (!Number.isFinite(billing.tokens_per_second?.[resolution]) || billing.tokens_per_second[resolution] <= 0 || !Number.isFinite(rate?.with_video) || !Number.isFinite(rate?.without_video)) throw new Error("Missing token rate: " + wire + " " + resolution);
+    }
+  }
+  if (billing.resolution_prices && parameters.resolution?.values?.some(r => !Object.hasOwn(billing.resolution_prices, r)))
+    throw new Error("Missing resolution price: " + wire);
+  const fixed = profile.fixedOutput;
+  if (fixed?.resolution !== undefined && parameters.resolution && !parameters.resolution.values.includes(fixed.resolution)) throw new Error("Fixed output resolution is not supported: " + wire);
+  if (fixed?.duration !== undefined) validateConfigBounds(1, fixed.duration, wire + ".fixedOutput.duration");
+});
+for (const [wire, profile] of Object.entries(configuredRoutes)) {
+  MODELS[wire] = profile;
+  if (profile.fixedOutput) FIXED_VIDEO_OUTPUTS[wire] = profile.fixedOutput;
+  else delete FIXED_VIDEO_OUTPUTS[wire];
+  if (profile.privateRoute) INTERNAL_VIDEO_MODELS.add(wire);
+  else INTERNAL_VIDEO_MODELS.delete(wire);
+}
+
 // Published IDs and established route affinities survive catalog refreshes.
 // Known siblings may replace a removed anchor without renaming the pool.
 // Add new siblings only after verifying the full request contract and price schedule match.
-const VIDEO_POOLS = {
+const legacyVideoPools = {
   "seedance-2-5-01": ["seedance-2-5-request-660", "lec-mm-seedance-2-5", "lec-mm-seedance-2-5-full", "lec-mg-seedance-2-5", "lec-vp-seedance-2-5-301010-49", "lec-mj-seedance-2-5-bd-720p", "lec-mj-seedance-2-5-qn", "lec-zy-seedance-2-5-discount"],
   "seedance-2-5-02": ["seedance-2-5-request-720", "lec-mf-seedance-2-5-30ref", "lec-hc-seedance-2-5-3010"],
   "seedance-2-5-03": ["seedance-2-5-request-600-480p-480-1080p-960-4k-1080", "lec-seedance-2-5-301010", "lec-zy-seedance-2-5-discount2"],
@@ -3962,6 +4085,12 @@ const VIDEO_POOLS = {
   "seedance-2-0-01": ["seedance-2-0-request-420", "lec-vp-seedance-2-0-903", "lec-ty-seedance-2-0-full-933-w-720p"],
   "seedance-2-0-02": ["seedance-2-0-request-540", "lec-vp-seedance-2-0-933-s2", "lec-seedance-2-0-fast-933-720p"],
 };
+
+const legacyPoolConfig = configureModelTable("legacyPools", Object.fromEntries(Object.entries(legacyVideoPools).map(([id, [anchor, ...routes]]) => [id, { anchor, routes }])), { kind: "legacyPools", retire: true }, (row, id, previous) => {
+  if (!previous || row.anchor !== previous.anchor || !Array.isArray(row.routes) || row.routes.some(wire => !Object.hasOwn(MODELS, wire)))
+    throw new Error("Invalid legacy pool membership: " + id);
+});
+const VIDEO_POOLS = Object.fromEntries(Object.entries(legacyPoolConfig).map(([id, row]) => [id, [row.anchor, ...(row.retired ? [] : row.routes)]]));
 
 const SEEDANCE_REQUEST_SERIES = {
   "seedance-2-5-per-request": ["sd25", "Seedance 2.5"],
@@ -3973,7 +4102,7 @@ const SEEDANCE_REQUEST_SERIES = {
 // @begin price-book.js
 // A versioned, data-only override for flat Seedance video offers. The admin editor
 // replaces only this JSON literal. Keep technical capability profiles in the driver.
-const offerBook = /*@offer-book*/{"version":"1.32.0","changes":[]}/*@end-offer-book*/;
+const offerBook = /*@offer-book*/{"version":"1.33.0","changes":[]}/*@end-offer-book*/;
 const offerRows = [];
 const offerOverrides = new Map(offerBook.changes.map(change => [change.wire + "\n" + change.resolution, change]));
 // Separate launch prices for each Seedance 2.0 variant, in CNY fen.
@@ -4144,8 +4273,46 @@ const WAN_PRICES = {
   },
 };
 
-const PRICE_MARKUP = 1.2;
-const TEMP_REQUEST_MARKUP_CAP = 0.5;
+function configureVideoPools(id, pools, prices, kind) {
+  const records = Object.fromEntries(Object.entries(pools).map(([name, routes]) => [name, {
+    routes, billing: prices[name],
+    ...(SEEDANCE_COST_LIMITS[name] ? { costLimits: SEEDANCE_COST_LIMITS[name] } : {}),
+    ...(SEEDANCE_REQUEST_SERIES[name] ? { retailSeries: SEEDANCE_REQUEST_SERIES[name] } : {}),
+  }]));
+  const configured = configureModelTable(id, records, { kind, retire: true }, (row, name, previous) => {
+    if (!previous && Object.hasOwn(MODELS, name)) throw new Error("Pool ID conflicts with an upstream model: " + name);
+    if (!row.billing || !["request", "second", "million_tokens"].includes(row.billing.billing_unit)) throw new Error("Invalid pool billing unit: " + name);
+    if (previous && row.billing.billing_unit !== previous.billing.billing_unit) throw new Error("Use a new pool ID to change billing units: " + name);
+    if (!Array.isArray(row.routes) || (!row.retired && !row.routes.length) || new Set(row.routes).size !== row.routes.length ||
+        row.routes.some(wire => !Object.hasOwn(MODELS, wire) || MODELS[wire].kind !== "video" || MODELS[wire].billing.billing_unit !== row.billing.billing_unit))
+      throw new Error("Select distinct video routes with matching billing units: " + name);
+    for (const [field, rates] of Object.entries(row.billing)) if (field !== "billing_unit") validateConfigRates(rates, name + "." + field);
+    if (row.billing.billing_unit === "million_tokens") {
+      const rates = Object.values(row.billing.token_prices_per_million ?? {});
+      if (!rates.length || rates.some(rate => !Number.isFinite(rate.with_video) || !Number.isFinite(rate.without_video))) throw new Error("Missing token rate: " + name);
+    } else if (!row.billing.resolution_prices || Object.values(row.billing.resolution_prices).some(rate => typeof rate !== "number")) throw new Error("Missing pool prices: " + name);
+    if (row.costLimits && Object.values(row.costLimits).some(mode => !["strict", "inclusive"].includes(mode))) throw new Error("Invalid route cost limit: " + name);
+    if (JSON.stringify(row.retailSeries ?? null) !== JSON.stringify(previous?.retailSeries ?? null) && row.retailSeries)
+      throw new Error("Copy a non-retail pool for a new stable model ID: " + name);
+  });
+  for (const [name, row] of Object.entries(configured)) {
+    pools[name] = row.retired ? [] : row.routes;
+    prices[name] = row.billing;
+    if (row.costLimits) SEEDANCE_COST_LIMITS[name] = row.costLimits;
+    else delete SEEDANCE_COST_LIMITS[name];
+    if (row.retailSeries) SEEDANCE_REQUEST_SERIES[name] = row.retailSeries;
+    else delete SEEDANCE_REQUEST_SERIES[name];
+  }
+}
+configureVideoPools("seedancePools", SEEDANCE_POOLS, SEEDANCE_PRICES, "videoPools");
+configureVideoPools("wanPools", WAN_POOLS, WAN_PRICES, "videoPools");
+
+const pricePolicy = configureModelTable("pricePolicy", { default: { markup: 1.2, requestMarkupCap: 0.5 } }, { kind: "pricing" }, (row, key) => {
+  if (key !== "default" || !Number.isFinite(row.markup) || row.markup < 1 || row.markup > 100 || !Number.isFinite(row.requestMarkupCap) || row.requestMarkupCap < 0)
+    throw new Error("Invalid markup policy");
+}).default;
+const PRICE_MARKUP = pricePolicy.markup;
+const TEMP_REQUEST_MARKUP_CAP = pricePolicy.requestMarkupCap;
 
 function roundedSalePrice(markedUpPrice, unit) {
   const scale = unit === "second" ? 100 : 10;
@@ -4225,8 +4392,9 @@ function videoPoolProfile(routes, resolutions, billing) {
     const required = routes.every((route) => MODELS[route].parameters[field]?.required);
     parameters[field] = { ...best, required, constraints: { ...best.constraints, min_items: required ? best.constraints?.min_items : undefined } };
   }
+  const { privateRoute, publicId, asyncImage, ...base } = preferred;
   return {
-    ...preferred,
+    ...base,
     parameters,
     billing,
     tags: routes.flatMap((route) => MODELS[route].tags).filter((tag) => ["image", "video", "audio", "per_request", "per_second", "per_token"].includes(tag)),
@@ -4462,12 +4630,18 @@ for (const [id, tier] of Object.entries(SEEDANCE_REQUEST_TIERS)) {
 }
 
 // Keep the existing callable ID, but never cross from one billing unit to the other.
-const MAGI_POOLS = {
+const MAGI_POOLS = configureModelTable("magiPools", {
   "mg-magi-2": { routes: ["lec-jw-magi-2", "lec-ap-magi-2-12s", "lec-mg-magi-2"], unit: "request", price: 2 },
   "magi-2-per-second": { routes: ["lec-jw-magi-2-sec"], unit: "second", price: 0.2 },
-};
-for (const [name, { routes: candidates, unit, price }] of Object.entries(MAGI_POOLS)) {
-  const routes = candidates.filter((route) => !MODELS[route].retired);
+}, { kind: "videoPools", retire: true }, (row, id, previous) => {
+  if (!["request", "second"].includes(row.unit) || !Array.isArray(row.routes) || !row.routes.length ||
+      row.routes.some(wire => !Object.hasOwn(MODELS, wire) || MODELS[wire].kind !== "video" || MODELS[wire].billing.billing_unit !== row.unit))
+    throw new Error("Invalid Magi route membership: " + id);
+  if (previous && previous.unit !== row.unit) throw new Error("Use a new model ID when changing billing units: " + id);
+  validateConfigRates(row.price, id);
+});
+for (const [name, { routes: candidates, unit, price, retired }] of Object.entries(MAGI_POOLS)) {
+  const routes = retired ? [] : candidates.filter((route) => !MODELS[route].retired);
   const billing = { billing_unit: unit, resolution_prices: { "1080p": price } };
   if (!routes.length) {
     MODELS[name] = { ...MODELS[candidates[0]], historicalPool: true, poolUnavailable: true, billing };
@@ -4500,13 +4674,22 @@ for (const model of [
 // Only reviewed routes are candidates. Unknown-price and premium siblings
 // remain readable for old tasks but can never be used as fallbacks.
 const IMAGE_2_PRICES = { "1K": 0.032, "2K": 0.036, "4K": 0.060 };
-const IMAGE_POOLS = {
+const IMAGE_POOLS = configureModelTable("imagePools", {
   "st-gpt-image-2": { prices: IMAGE_2_PRICES, routes: ["lec-nw-image-2", "lec-s9-image-2"] },
   "st-image-2.5": { prices: IMAGE_2_PRICES, routes: ["lec-nw-image-2-5", "lec-s9-image-2-5"] },
   "st-gpt-image-2.6": { prices: { "1K": 0.048, "2K": 0.060, "4K": 0.084 }, routes: ["lec-nw-image-2-6"] },
-};
+}, { kind: "imagePools", retire: true }, (row, model) => {
+  if (!Array.isArray(row.routes) || !row.routes.length || row.routes.some(wire => !Object.hasOwn(MODELS, wire) || MODELS[wire].kind !== "image" || MODELS[wire].billing.billing_unit !== "image"))
+    throw new Error("Select per-image routes: " + model);
+  validateConfigRates(row.prices, model);
+});
 const INTERNAL_IMAGE_MODELS = new Set(Object.keys(MODELS).filter((name) => MODELS[name].kind === "image" && (/^lec-(?:.*-)?image-2(?:-|$)/.test(name) || name === "image2")));
-for (const [model, { prices, routes }] of Object.entries(IMAGE_POOLS)) {
+for (const [model, { prices, routes: candidates, retired }] of Object.entries(IMAGE_POOLS)) {
+  const routes = retired ? [] : candidates.filter(wire => !MODELS[wire].retired);
+  if (!routes.length) {
+    MODELS[model] = { ...MODELS[candidates[0]], poolUnavailable: true, historicalPool: true };
+    continue;
+  }
   const single = MODELS[routes[0]];
   const batch = MODELS[routes[1]];
   const parameters = { ...single.parameters };
@@ -4514,7 +4697,8 @@ for (const [model, { prices, routes }] of Object.entries(IMAGE_POOLS)) {
     parameters.n = batch.parameters.n;
     parameters.images = { ...parameters.images, constraints: { ...parameters.images.constraints, allow_data_url: true, allow_files: true } };
   }
-  MODELS[model] = { ...single, parameters, imageRoutes: routes, billing: { billing_unit: "image", resolution_prices: prices } };
+  const { privateRoute, publicId, asyncImage, ...base } = single;
+  MODELS[model] = { ...base, parameters, imageRoutes: routes, billing: { billing_unit: "image", resolution_prices: prices } };
 }
 
 // Public identities stay independent from LecAPI's exact wire model names.
@@ -4534,11 +4718,12 @@ for (const vendorModel of Object.keys(MODELS)) {
     continue;
   }
   // Reuse the exact spelling already shared by Hailuo's host binding.
-  const publicModel = vendorModel === "lec-minimax-h3" ? "MiniMax-H3" : vendorModel.startsWith("lec-") ? vendorModel.slice(4) : vendorModel;
+  const publicModel = MODELS[vendorModel].publicId ?? (vendorModel === "lec-minimax-h3" ? "MiniMax-H3" : vendorModel.startsWith("lec-") ? vendorModel.slice(4) : vendorModel);
   if (Object.prototype.hasOwnProperty.call(MODEL_MAPPING, publicModel)) throw new Error("LecAPI public model id collision: " + publicModel);
   const profile = MODELS[vendorModel];
   const legacySeedance = /^lec-.*seedance-2-[05](?:-|$)|^seedance-2-[05]-0[1-4]$/.test(vendorModel);
-  if (!legacySeedance && !profile.retired && !profile.poolUnavailable && !profile.legacyPool && !INTERNAL_VIDEO_MODELS.has(vendorModel) && !INTERNAL_IMAGE_MODELS.has(vendorModel))
+  // An explicit public ID lets administrators publish a newly configured Seedance wire route.
+  if ((!legacySeedance || profile.publicId) && !profile.retired && !profile.poolUnavailable && !profile.legacyPool && !profile.privateRoute && !INTERNAL_VIDEO_MODELS.has(vendorModel) && !INTERNAL_IMAGE_MODELS.has(vendorModel))
     MODEL_MAPPING[publicModel] = vendorModel;
   PUBLIC_MODEL_NAMES[vendorModel] = publicModel;
   for (const name of [publicModel, vendorModel]) {
@@ -4550,8 +4735,8 @@ for (const vendorModel of Object.keys(MODELS)) {
 }
 const IMAGE_NAMES = Object.keys(MODEL_MAPPING).filter((name) => MODELS[MODEL_MAPPING[name]].kind === "image");
 const VIDEO_NAMES = Object.keys(MODEL_MAPPING).filter((name) => MODELS[MODEL_MAPPING[name]].kind === "video");
-const ASYNC_IMAGE_MODELS = ["lec-sl-midjourney", "lec-sl-midjourney-niji", "lec-ty-seedream-5-pro", "lec-ty-seedream-5-5"];
-const ASYNC_IMAGE_NAMES = ASYNC_IMAGE_MODELS.map((name) => PUBLIC_MODEL_NAMES[name]);
+const ASYNC_IMAGE_MODELS = Object.keys(MODELS).filter(wire => MODELS[wire].kind === "image" && MODELS[wire].asyncImage);
+const ASYNC_IMAGE_NAMES = ASYNC_IMAGE_MODELS.map((name) => PUBLIC_MODEL_NAMES[name]).filter(name => IMAGE_NAMES.includes(name));
 const SYNC_IMAGE_NAMES = IMAGE_NAMES.filter((name) => !ASYNC_IMAGE_NAMES.includes(name));
 const CONTAINERS = ["metadata", "extra", "parameters", "values"];
 const MEDIA_FIELDS = ["images", "videos", "audios", "documents", "first_frame", "last_frame", "start_image", "end_image"];
@@ -5263,6 +5448,10 @@ const MODEL_DEFAULTS = Object.fromEntries(
   })
 );
 
+export function listConfiguredModelRoutes() {
+  return Object.fromEntries(Object.entries(MODEL_MAPPING).map(([model, wire]) => [model, MODELS[wire].routes ?? MODELS[wire].imageRoutes ?? [wire]]));
+}
+
 export const meta = {
   apiVersion: 1,
   key: "lecapi",
@@ -5604,7 +5793,7 @@ function submission(ctx, profile = modelProfile(ctx)) {
     audioCount = media.audios?.length || 0;
   if (profile.max_reference_images && imageCount + (media.first_frame?.length || 0) + (media.last_frame?.length || 0) > profile.max_reference_images)
     throw new Error("too many combined reference images and frames");
-  if (profile.vendorModel === "lec-ap-muse-video-720-10s" && imageCount + (media.first_frame?.length || 0) + (media.last_frame?.length || 0) > 4)
+  if (capabilityModel === "lec-ap-muse-video-720-10s" && imageCount + (media.first_frame?.length || 0) + (media.last_frame?.length || 0) > 4)
     throw new Error("reference images and frames support at most four combined images");
   if (profile.billing.billing_unit === "million_tokens") {
     const frameCount = (body.first_frame ? 1 : 0) + (body.last_frame ? 1 : 0);
@@ -5637,12 +5826,12 @@ function submission(ctx, profile = modelProfile(ctx)) {
     if (body.action === "hd_upscale" && (body.original_task_id === undefined || body.index === undefined))
       throw new Error("hd_upscale requires original_task_id and index");
   }
-  if (profile.vendorModel === "lec-am-minimax-h3-official") {
+  if (capabilityModel === "lec-am-minimax-h3-official") {
     if (body.last_frame && !body.first_frame) throw new Error("last_frame requires first_frame");
     if (body.first_frame && (imageCount || videoCount || audioCount))
       throw new Error("frame inputs cannot be combined with other reference materials");
   }
-  if (profile.vendorModel === "lec-ms-minimax-h3") {
+  if ((profile.capabilityTemplate || profile.vendorModel) === "lec-ms-minimax-h3") {
     if (body.resolution === "2K" && body.duration > 15) throw new Error("2K supports at most 15 seconds");
     if (body.resolution === "480p" && videoCount) throw new Error("480p does not support reference videos");
   }
@@ -5657,7 +5846,7 @@ function submission(ctx, profile = modelProfile(ctx)) {
     profile.bill_reference_videos ||
     (profile.billing.video_reference_input_prices?.[body.resolution] > 0) ||
     (profile.poolReferenceInputPrices?.[body.resolution] !== undefined) ||
-    (profile.vendorModel === "lec-ms-minimax-h3" && videoCount) ||
+    ((profile.capabilityTemplate || profile.vendorModel) === "lec-ms-minimax-h3" && videoCount) ||
     profile.max_reference_video_seconds ||
     profile.max_reference_video_total_seconds
   )) {
@@ -5681,14 +5870,14 @@ function submission(ctx, profile = modelProfile(ctx)) {
     if (profile.max_reference_video_total_seconds && measuredReferenceDuration > profile.max_reference_video_total_seconds)
       throw new Error("combined reference video duration exceeds the supported range");
     if (profile.source_duration) seconds = referenceSeconds;
-    if (profile.vendorModel === "lec-ms-minimax-h3" && videoCount) {
+    if ((profile.capabilityTemplate || profile.vendorModel) === "lec-ms-minimax-h3" && videoCount) {
       if (referenceSeconds < 1 || referenceSeconds > 15) throw new Error("reference videos must total at most 15 seconds");
       if (ctx.requestBody.reference_video_seconds !== undefined && body.reference_video_seconds !== referenceSeconds)
         throw new Error("reference_video_seconds must match the measured videos");
       body.reference_video_seconds = referenceSeconds;
     }
   }
-  if (profile.vendorModel === "lec-ms-minimax-h3" && !videoCount) delete body.reference_video_seconds;
+  if ((profile.capabilityTemplate || profile.vendorModel) === "lec-ms-minimax-h3" && !videoCount) delete body.reference_video_seconds;
   for (const field of ["source_task_id", "original_task_id", "draft_task_id"]) {
     if (body[field] === undefined) continue;
     const origin = (ctx.originTasks || []).find((task) => task.taskId === body[field]);
@@ -5814,8 +6003,10 @@ export function filterLecAPIRetryRoutes(routes, model) {
   const tier = SEEDANCE_REQUEST_TIERS[name];
   // A frozen retry must still be eligible for the task's original retail tier after a catalog update.
   if (SEEDANCE_REQUEST_SERIES[name] || (!tier && (SEEDANCE_RETAIL_ID.test(name) || CUSTOM_VIDEO_MODEL_ID.test(name)))) return [];
+  const current = MODELS[vendorModelName(name)];
+  if (current?.retired || current?.poolUnavailable) return [];
   return routes.filter(route => Object.hasOwn(MODELS, route) && MODELS[route].kind === "video" &&
-    !MODELS[route].retired && (!tier || tier.routes.includes(route)));
+    !MODELS[route].retired && (!tier || tier.routes.includes(route)) && (!current?.routes || current.routes.includes(route)));
 }
 
 export function listLecAPIVideoRoutes() {
@@ -5912,12 +6103,12 @@ export function extractUsage(ctx) {
     requests: 1,
     seconds: request.seconds,
     reference_seconds:
-      request.profile.vendorModel === "lec-ms-minimax-h3" ||
+      (request.profile.capabilityTemplate || request.profile.vendorModel) === "lec-ms-minimax-h3" ||
       request.profile.bill_reference_videos ||
       request.profile.billing.video_reference_input_prices
         ? request.referenceSeconds
         : 0,
-    extra_images: request.profile.vendorModel === "lec-ms-minimax-h3" ? Math.max(request.imageCount - 5, 0) : 0,
+    extra_images: (request.profile.capabilityTemplate || request.profile.vendorModel) === "lec-ms-minimax-h3" ? Math.max(request.imageCount - 5, 0) : 0,
     resolution: request.resolution || request.body.resolution || "unspecified",
     duration_tier: request.seconds > 15 ? "long" : "short",
     video_input: request.videoCount > 0 ? "video" : "none",
@@ -6151,7 +6342,7 @@ export function extractUsageOnComplete(ctx, result, response) {
   }
   // Output seconds may replace the reservation, while reference measurements
   // and extra-image charges stay frozen from the submitted body.
-  if (profile.retailTier || profile.source_duration || profile.vendorModel === "lec-ms-minimax-h3-upscale") return {};
+  if (profile.retailTier || profile.source_duration || (profile.capabilityTemplate || profile.vendorModel) === "lec-ms-minimax-h3-upscale") return {};
   if (!Number.isSafeInteger(seconds) || seconds <= 0 || seconds > 3600) return {};
   const selectedRoute = ctx.state?.lecapiSubmitRoute;
   let durationProfiles = [profile];
@@ -6167,7 +6358,7 @@ export function extractUsageOnComplete(ctx, result, response) {
     const parameter = parameters.duration;
     return parameter && seconds >= (parameter.min ?? 1) && seconds <= (parameter.max ?? 3600) &&
       (!parameter.values || parameter.values.includes(seconds));
-  }) || (profile.vendorModel === "lec-ms-minimax-h3" && body.resolution === "2K" && seconds > 15))
+  }) || ((profile.capabilityTemplate || profile.vendorModel) === "lec-ms-minimax-h3" && body.resolution === "2K" && seconds > 15))
     return {};
   return { seconds: seconds, duration_tier: seconds > 15 ? "long" : "short" };
 }

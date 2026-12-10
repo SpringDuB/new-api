@@ -10,12 +10,12 @@ export function parseFen(text: string) {
 }
 
 // Upstream offers are quoted in CNY, independently of the site's display currency.
-export function formatOfferPrice(price: number, language: string) {
+export function formatOfferPrice(price: number, language: string, maximumFractionDigits = 3) {
   return new Intl.NumberFormat(toIntlLocale(language), {
     style: 'currency',
     currency: 'CNY',
     minimumFractionDigits: 0,
-    maximumFractionDigits: 3,
+    maximumFractionDigits,
   }).format(price)
 }
 export async function refreshOfferQueries(
@@ -25,6 +25,7 @@ export async function refreshOfferQueries(
   await Promise.all(
     [
       ['task-offers', pluginKey],
+      ['task-model-config', pluginKey],
       ['task-plugin', pluginKey],
       ['task-plugin-versions', pluginKey],
       ['task-plugins'],

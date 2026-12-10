@@ -31,6 +31,7 @@ import {
   PanelsTopLeft,
   PlugZap,
   Radio,
+  Route,
   ServerCog,
   Settings,
   ShieldCheck,
@@ -177,6 +178,12 @@ export function useSidebarData(badges: SidebarBadges = {}): SidebarData {
             title: t('System Info'),
             url: '/system-info',
             icon: ServerCog,
+            requiredRole: ROLE.SUPER_ADMIN,
+          },
+          {
+            title: t('Upstream model management'),
+            url: '/task-plugins/models',
+            icon: Route,
             requiredRole: ROLE.SUPER_ADMIN,
           },
           {

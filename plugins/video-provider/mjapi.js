@@ -4,11 +4,22 @@ const ratios = ["16:9", "9:16", "1:1", "4:3", "3:4", "21:9"];
 const seedanceTemplate = "Seedance2.5-飞机";
 const seedanceFlash = "Seedance-2.5-flash-720p-满参按次";
 const retiredSeedance = "sd25-all-resolutions-per-second";
-const otherVideos = {
+const otherVideos = configureModelTable("videos", {
   "Magi-2-30s": { title: "Magi 2 · 1080p · 按次", min: 5, max: 30, media: [10, 5, 5], resolution: "1080p", perVideo: 3 },
-};
+}, { kind: "videoModels", retire: true, optional: ["wire", "secondPrices", "total"] }, (spec, key, previous) => {
+  validateConfigVideoSpec(spec, key, previous);
+  if (spec.secondPrices ? spec.perVideo !== undefined || spec.resolution || !Object.hasOwn(spec.secondPrices, "720p") : !Number.isFinite(spec.perVideo) || !spec.resolution) throw new Error("Invalid video price schedule: " + key);
+});
 // The gateway already prices the public gpt-image-2 by tokens. Keep the per-image offer on its own route.
-const imageModels = { "gpt-image-2-per-image-0.02": "gpt-image-2", "gpt-image-2.5": "gpt-image-2.5", "gpt-image-2.6": "gpt-image-2.6" };
+const imageCatalog = configureModelTable("images", {
+  "gpt-image-2-per-image-0.02": { wire: "gpt-image-2", price: 0.02 },
+  "gpt-image-2.5": { wire: "gpt-image-2.5", price: 0.02 },
+  "gpt-image-2.6": { wire: "gpt-image-2.6", price: 0.02 },
+}, { kind: "imageModels", retire: true }, (spec, key) => {
+  if (typeof spec.wire !== "string" || !spec.wire.trim()) throw new Error("Missing image wire model: " + key);
+  validateConfigRates(spec.price, key);
+});
+const imageModels = Object.fromEntries(Object.entries(imageCatalog).filter(([, spec]) => !spec.retired).map(([model, spec]) => [model, spec.wire]));
 const seedanceOffers = [
   seedanceOffer(seedanceTemplate, "720p", "sd25", 430, null, true),
   seedanceOffer(seedanceFlash, "720p", "sd25-flash", 350),
@@ -31,7 +42,7 @@ for (const offer of seedanceOffers) {
     min: 4, max: 30, media: flash ? [10, 5, 5] : [30, 0, 10], resolution: "720p", perVideo: offer.price };
   spec.wires.push(offer.wire);
 }
-Object.assign(videos, otherVideos);
+Object.assign(videos, Object.fromEntries(Object.entries(otherVideos).filter(([, spec]) => !spec.retired)));
 const images = Object.keys(imageModels);
 const imageResolutions = ["1K", "2K", "4K"];
 const imageSizesByRatio = {
@@ -83,10 +94,15 @@ for (const model of images) {
     description: {
       en: `Generate images from a prompt or edit reference images; aspect_ratio: options: ${imageRatioOptions}, default 1:1; resolution: options: ${imageResolutions.join(" / ")}, default 1K; quality: options: auto / low / medium / high, default auto; n: 1–${maxImageOutputs} images, default 1; images: up to ${maxImageReferences} reference images`,
       zh: `支持文生图和参考图编辑，可选择画面比例、分辨率和画质；aspect_ratio：可选 ${imageRatioOptions}，默认 1:1；resolution：可选 ${imageResolutions.join(" / ")}，默认 1K；quality：可选 auto / low / medium / high，默认 auto；n：每次生成 1–${maxImageOutputs} 张图片，默认 1；images：最多 ${maxImageReferences} 张参考图`,
-    }, billingExpr: 'u("image_count") * 0.02',
+    }, billingExpr: `u("image_count") * ${imageCatalog[model].price}`,
     imageSpecs: imageResolutions.map(resolution => ({ resolution, minImages: 0, maxImages: maxImageReferences, maxOutputs: maxImageOutputs })) };
 }
 usageProfiles.push({ models: images, schema: { image_count: { type: "number", unit: "count", unitLabel: { en: "image", zh: "张" }, description: { en: "Image generation unit price", zh: "图片生成单价" } } } });
+export function listConfiguredModelRoutes() {
+  return { ...Object.fromEntries(Object.entries(videos).map(([name, spec]) => [name, spec.wires ?? [spec.wire ?? name]])),
+    ...Object.fromEntries(Object.entries(imageModels).map(([name, wire]) => [name, [wire]])) };
+}
+
 export const meta = {
   apiVersion: 1, key: "mjapi", name: "MJAPI", baseUrl: "https://mjapi.top", website: "https://mjapi.top", version: offerBook.version, author: { name: "QuantumNous" },
   description: { en: "Video and image generation", zh: "视频与图像生成" }, fetchMode: "per_task", upstreams: ["vendor"],
@@ -102,7 +118,7 @@ const imageFields = ["model", "prompt", "n", "size", "resolution", "aspect_ratio
 function selectedModel(ctx) {
   const model = Object.hasOwn(modelDefaults, ctx.model) ? ctx.model : ctx.upstreamModel;
   if (!Object.hasOwn(modelDefaults, model)) throw new Error("Unknown MJAPI model");
-  if (ctx.upstreamModel && ctx.upstreamModel !== model && ctx.upstreamModel !== videos[model]?.wire &&
+  if (ctx.upstreamModel && ctx.upstreamModel !== model && ctx.upstreamModel !== imageModels[model] && ctx.upstreamModel !== videos[model]?.wire &&
       !videos[model]?.wires?.includes(ctx.upstreamModel)) throw new Error("Model mapping is outside this price tier");
   return model;
 }

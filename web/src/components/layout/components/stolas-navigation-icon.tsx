@@ -65,6 +65,7 @@ const DESTINATION_ICONS = [
   ['/redemption-codes', Ticket01Icon],
   ['/subscriptions', CreditCardIcon],
   ['/system-info', InformationCircleIcon],
+  ['/task-plugins/models', Link01Icon],
   ['/task-plugins', CodeIcon],
   ['/system-settings', Settings02Icon],
   ['general', CodeIcon],

@@ -106,6 +106,31 @@ func taskOfferChannelChange(ch Channel, before, after []TaskPriceOffer, edited T
 // Preview and commit use exactly the same channel projection. The commit computes
 // the diff under row locks and compares it to the preview before writing anything.
 func taskOfferChannels(db *gorm.DB, key string, before, after, edited []TaskPriceOffer, lock bool) ([]OfferChannelChange, map[int]Channel, error) {
+	return taskPluginChannelChanges(db, key, lock, func(ch Channel) (OfferChannelChange, error) {
+		change := OfferChannelChange{ID: ch.Id, Name: ch.Name}
+		for _, offer := range edited {
+			part, err := taskOfferChannelChange(ch, before, after, offer)
+			if err != nil {
+				return change, err
+			}
+			for _, id := range part.Add {
+				if !slices.Contains(change.Add, id) {
+					change.Add = append(change.Add, id)
+				}
+			}
+			for _, id := range part.Remove {
+				if !slices.Contains(change.Remove, id) {
+					change.Remove = append(change.Remove, id)
+				}
+			}
+		}
+		return change, nil
+	})
+}
+
+type taskPluginChannelProjection func(*gorm.DB, bool) ([]OfferChannelChange, map[int]Channel, error)
+
+func taskPluginChannelChanges(db *gorm.DB, key string, lock bool, project func(Channel) (OfferChannelChange, error)) ([]OfferChannelChange, map[int]Channel, error) {
 	var channels []Channel
 	query := db.Select("id", "type", "name", "setting", "models", "model_mapping", "status", "group", "priority", "weight", "tag").Where("type IN ?", []int{constant.ChannelTypeTaskPlugin, constant.ChannelTypeNewAPI}).Order("id")
 	if lock {
@@ -124,22 +149,9 @@ func taskOfferChannels(db *gorm.DB, key string, before, after, edited []TaskPric
 		if !settings.BindsTaskPlugin(key) {
 			continue
 		}
-		change := OfferChannelChange{ID: ch.Id, Name: ch.Name}
-		for _, offer := range edited {
-			part, err := taskOfferChannelChange(ch, before, after, offer)
-			if err != nil {
-				return nil, nil, err
-			}
-			for _, id := range part.Add {
-				if !slices.Contains(change.Add, id) {
-					change.Add = append(change.Add, id)
-				}
-			}
-			for _, id := range part.Remove {
-				if !slices.Contains(change.Remove, id) {
-					change.Remove = append(change.Remove, id)
-				}
-			}
+		change, err := project(ch)
+		if err != nil {
+			return nil, nil, err
 		}
 		if len(change.Add)+len(change.Remove) == 0 {
 			continue
@@ -159,6 +171,12 @@ func PreviewTaskOfferChannels(key string, before, after, edited []TaskPriceOffer
 }
 
 func PublishTaskOffer(plugin TaskPlugin, activeHash string, factory *TaskPlugin, before, after, edited []TaskPriceOffer, preview []OfferChannelChange) error {
+	return publishTaskPluginCatalog(plugin, activeHash, factory, preview, func(db *gorm.DB, lock bool) ([]OfferChannelChange, map[int]Channel, error) {
+		return taskOfferChannels(db, plugin.Key, before, after, edited, lock)
+	})
+}
+
+func publishTaskPluginCatalog(plugin TaskPlugin, activeHash string, factory *TaskPlugin, preview []OfferChannelChange, project taskPluginChannelProjection) error {
 	return DB.Transaction(func(tx *gorm.DB) error {
 		// The first edit has no override row to lock. Persist the immutable factory
 		// version under the existing unique (key,version) constraint as the baseline.
@@ -175,7 +193,7 @@ func PublishTaskOffer(plugin TaskPlugin, activeHash string, factory *TaskPlugin,
 		if len(serving) != 1 || serving[0].SourceHash != activeHash || !serving[0].Enabled {
 			return errors.New("plugin changed after preview; reload its offers")
 		}
-		changes, channels, err := taskOfferChannels(tx, plugin.Key, before, after, edited, true)
+		changes, channels, err := project(tx, true)
 		if err != nil {
 			return err
 		}

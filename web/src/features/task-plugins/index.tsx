@@ -79,6 +79,7 @@ export function TaskPlugins() {
       <SectionPageLayout fixedContent>
         <SectionPageLayout.Title>{t('Task Plugins')}</SectionPageLayout.Title>
         <SectionPageLayout.Actions>
+          <Button variant='outline' render={<a href='/task-plugins/models' />}>{t('Upstream model management')}</Button>
           <div className='flex items-center gap-2'>
             <Switch
               id='task-plugin-enabled-switch'

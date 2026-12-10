@@ -2164,3 +2164,107 @@ func TestLecAPIModelRoutePublicationDatabaseMatrix(t *testing.T) {
 		})
 	}
 }
+
+func TestTaskModelConfigPublicationDatabaseMatrix(t *testing.T) {
+	const key, tableID, routeID, publicModel = "lecapi", "routes", "lec-console-seedance-2-5", "console-seedance-2-5"
+	for _, dialect := range []struct{ kind, env string }{{"sqlite", ""}, {"mysql", "TEST_MYSQL_DSN"}, {"postgres", "TEST_POSTGRES_DSN"}} {
+		t.Run(dialect.kind, func(t *testing.T) {
+			if dialect.env != "" && os.Getenv(dialect.env) == "" {
+				t.Skip("set " + dialect.env + " to run this database")
+			}
+			db := modelManagementDB(t, dialect.kind, os.Getenv(dialect.env))
+			require.NoError(t, db.AutoMigrate(&model.TaskPlugin{}, &model.Log{}))
+			cleanupTaskPluginControllerRuntime(t, key)
+
+			state, err := activeTaskModelConfig(t.Context(), key)
+			require.NoError(t, err)
+			routeTableIndex := slices.IndexFunc(state.Tables, func(table taskModelConfigTable) bool { return table.ID == tableID })
+			require.NotEqual(t, -1, routeTableIndex)
+			const template = "lec-qora-seedance-2-5-flash"
+			var profile map[string]any
+			require.NoError(t, common.Unmarshal(state.Tables[routeTableIndex].Rows[template], &profile))
+			delete(profile, "retired")
+			delete(profile, "privateRoute")
+			profile["publicId"] = publicModel
+			profile["capabilityTemplate"] = template
+			profile["billing"] = gin.H{"billing_unit": "second", "resolution_prices": gin.H{"480p": 0.17, "1080p": 0.21}}
+			profile["parameters"].(map[string]any)["duration"].(map[string]any)["max"] = 12
+
+			channel := model.Channel{
+				Name:    "All LecAPI models",
+				Key:     "fixture",
+				Type:    constant.ChannelTypeTaskPlugin,
+				Models:  strings.Join(state.Meta.Models, ","),
+				Group:   "default",
+				Status:  common.ChannelStatusEnabled,
+				Setting: common.GetPointer(`{"task_plugin_key":"lecapi"}`),
+			}
+			require.NoError(t, channel.Insert())
+
+			router := gin.New()
+			router.POST("/model-config/:key", UpdateTaskModelConfig)
+			type reply struct {
+				Success bool
+				Message string
+				Data    taskModelConfigPreview
+			}
+			post := func(payload gin.H) reply {
+				t.Helper()
+				data, marshalErr := common.Marshal(payload)
+				require.NoError(t, marshalErr)
+				req := httptest.NewRequest(http.MethodPost, "/model-config/"+key, bytes.NewReader(data))
+				req.Header.Set("Content-Type", "application/json")
+				res := httptest.NewRecorder()
+				router.ServeHTTP(res, req)
+				require.Equal(t, http.StatusOK, res.Code)
+				var response reply
+				require.NoError(t, common.Unmarshal(res.Body.Bytes(), &response))
+				return response
+			}
+
+			edits := []gin.H{{"table": tableID, "id": routeID, "value": profile}}
+			draft := gin.H{"revision": state.Revision, "edits": edits}
+			preview := post(draft)
+			require.True(t, preview.Success, preview.Message)
+			assert.Equal(t, []string{publicModel}, preview.Data.Added)
+			assert.Equal(t, []model.OfferChannelChange{{ID: channel.Id, Name: channel.Name, Add: []string{publicModel}}}, preview.Data.Channels)
+			_, err = model.GetTaskPluginVersion(key, "")
+			require.ErrorIs(t, err, gorm.ErrRecordNotFound, "preview must not publish a plugin version")
+
+			draft["confirmation"] = preview.Data.Confirmation
+			published := post(draft)
+			require.True(t, published.Success, published.Message)
+			persisted, err := model.GetTaskPluginVersion(key, "")
+			require.NoError(t, err)
+			assert.Equal(t, preview.Data.Version, persisted.Version)
+			updatedChannel, err := model.GetChannelById(channel.Id, false)
+			require.NoError(t, err)
+			assert.Contains(t, updatedChannel.GetModels(), publicModel)
+
+			active, ok := jsplugin.DefaultRegistry.Get(key)
+			require.True(t, ok)
+			require.Contains(t, active.Meta.Models, publicModel)
+			expression := active.Meta.ModelDefaults[publicModel].BillingExpr
+			assert.Contains(t, expression, `tier("480p", u("seconds") * 0.21)`)
+			assert.Contains(t, expression, `tier("1080p", u("seconds") * 0.26)`)
+			ctx := gin.H{"model": publicModel, "baseUrl": "https://example.test", "requestBody": gin.H{"prompt": "boat", "duration": 7, "resolution": "1080p"}}
+			var submitted struct {
+				Body struct {
+					Model, Resolution string
+					Duration          int
+				}
+			}
+			require.NoError(t, active.Engine.CallInto(t.Context(), &submitted, "buildSubmitRequest", ctx))
+			assert.Equal(t, routeID, submitted.Body.Model)
+			assert.Equal(t, 7, submitted.Body.Duration)
+			assert.Equal(t, "1080p", submitted.Body.Resolution)
+			ctx["requestBody"] = gin.H{"prompt": "boat", "duration": 13}
+			_, err = active.Engine.Call(t.Context(), "buildSubmitRequest", ctx)
+			require.Error(t, err)
+			assert.False(t, post(draft).Success, "stale drafts cannot overwrite a published version")
+			var routes model.TaskModelRoutes
+			require.NoError(t, active.Engine.CallInto(t.Context(), &routes, "listConfiguredModelRoutes"))
+			assert.Equal(t, []string{routeID}, routes[publicModel])
+		})
+	}
+}

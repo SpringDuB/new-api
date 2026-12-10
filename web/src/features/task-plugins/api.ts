@@ -19,6 +19,7 @@ For commercial licensing, please contact support@quantumnous.com
 import { api, type ApiRequestConfig } from '@/lib/api'
 import { createServerError } from '@/lib/server-error-message'
 
+import type { ConfigEdit, ConfigPreview, ConfigState } from './config-console/config-types'
 import type {
   ApiResponse,
   MarketplaceSource,
@@ -262,5 +263,15 @@ export async function importTaskOffers(
     { revision, imports, confirmation },
     mutationConfig
   )
+  return requireSuccess(response.data)
+}
+
+export async function getTaskModelConfig(key: string) {
+  const response = await api.get<ApiResponse<ConfigState>>(`/api/plugin/task/${encodeURIComponent(key)}/model-config`, mutationConfig)
+  return requireSuccess(response.data)
+}
+
+export async function updateTaskModelConfig(key: string, revision: string, edits: ConfigEdit[], confirmation?: string) {
+  const response = await api.post<ApiResponse<ConfigPreview>>(`/api/plugin/task/${encodeURIComponent(key)}/model-config`, { revision, edits, confirmation }, mutationConfig)
   return requireSuccess(response.data)
 }

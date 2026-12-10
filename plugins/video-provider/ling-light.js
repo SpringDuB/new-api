@@ -4,9 +4,9 @@ const ratioField = "aspect_ratio";
 // The PM listing rules out video. Its structured request limits cap images and audio.
 const seedance = { family: "sd25", min: 4, max: 30, media: [9, 0, 3], total: 12,
   ratios: ["16:9", "9:16", "1:1", "4:3", "3:4", "21:9"] };
-const catalog = {
+const catalog = configureModelTable("routes", {
   "seedance2.5-LL-PM": { ...seedance, costs: { "720p": 460 } },
-};
+}, { kind: "videoRoutes", retire: true, optional: ["publicModel", "salePrices", "perSecond", "title", "defaultResolution", "defaultSeconds"] }, validateConfigVideoSpec);
 
 function addProviderMedia(body, req, spec, ctx) {
   if (ctx.files?.length) throw new Error("Supply Ling Light reference media as HTTPS URLs");

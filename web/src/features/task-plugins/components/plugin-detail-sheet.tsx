@@ -219,6 +219,7 @@ function PluginDetailContent(props: { plugin: TaskPluginListItem }) {
         <SheetDescription className='max-h-24 overflow-y-auto text-xs leading-relaxed break-words'>
           {description || t('Not declared')}
         </SheetDescription>
+        <Button variant='outline' className='w-fit' render={<a href={`/task-plugins/models?plugin=${encodeURIComponent(key)}`} />}>{t('Upstream model management')}</Button>
       </SheetHeader>
       <Tabs
         value={activeTab}
