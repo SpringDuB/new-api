@@ -399,6 +399,7 @@ function ConfigWorkspace({
           onStage={stage}
           tokenRows={tokenRows}
           routeOptions={wires}
+          pluginKey={key}
         />
       )}
       <ConfirmDialog

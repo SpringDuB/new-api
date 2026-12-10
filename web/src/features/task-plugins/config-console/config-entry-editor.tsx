@@ -1,6 +1,8 @@
+import { useQuery } from '@tanstack/react-query'
 import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import { MultiSelect } from '@/components/multi-select'
 import { Button } from '@/components/ui/button'
 import { Combobox } from '@/components/ui/combobox'
 import { Field, FieldDescription, FieldLabel } from '@/components/ui/field'
@@ -14,7 +16,9 @@ import {
   SheetTitle,
 } from '@/components/ui/sheet'
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs'
+import { getServerErrorMessage } from '@/lib/server-error-message'
 
+import { fetchTaskModelCatalog, listTaskModelCatalogChannels } from '../api'
 import { ConfigFields } from './config-fields'
 import {
   cloneEntry,
@@ -25,6 +29,16 @@ import {
   type ConfigRecord,
   type ConfigTable,
 } from './config-types'
+
+function validConfigID(id: string) {
+  return (
+    id.trim() !== '' &&
+    id === id.trim() &&
+    new TextEncoder().encode(id).length <= 160 &&
+    !['__proto__', 'prototype', 'constructor'].includes(id) &&
+    !/[\p{Cc},/\\]/u.test(id)
+  )
+}
 
 function mergeSuggestions(
   left: ConfigRecord,
@@ -39,6 +53,42 @@ function mergeSuggestions(
   return merged
 }
 
+function ConfigIDInput(props: {
+  id: string
+  value: string
+  onChange: (value: string) => void
+  options: { value: string; label: string }[]
+  disabled?: boolean
+  invalid?: boolean
+}) {
+  const { t } = useTranslation()
+  if (!props.disabled && props.options.length > 0) {
+    return (
+      <Combobox
+        id={props.id}
+        value={props.value}
+        onValueChange={(value) => props.onChange(value ?? '')}
+        options={props.options}
+        placeholder={t('Search or enter an ID')}
+        allowCustomValue
+        className='font-mono'
+        aria-invalid={props.invalid}
+      />
+    )
+  }
+  return (
+    <Input
+      id={props.id}
+      value={props.value}
+      disabled={props.disabled}
+      onChange={(event) => props.onChange(event.target.value)}
+      placeholder={t('Enter exact upstream or public model ID')}
+      className='font-mono'
+      aria-invalid={props.invalid}
+    />
+  )
+}
+
 export function ConfigEntryEditor(props: {
   table: ConfigTable
   rows: Record<string, ConfigRecord>
@@ -46,6 +96,7 @@ export function ConfigEntryEditor(props: {
   template?: string
   tokenRows?: Record<string, ConfigRecord>
   routeOptions: string[]
+  pluginKey: string
   onClose: () => void
   onStage: (edits: ConfigEdit[]) => void
 }) {
@@ -73,13 +124,93 @@ export function ConfigEntryEditor(props: {
     () => Object.values(props.rows).reduce(mergeSuggestions, {}),
     [props.rows]
   )
-  const validID =
-    id.trim() !== '' &&
-    id === id.trim() &&
-    id.length <= 160 &&
-    !['__proto__', 'prototype', 'constructor'].includes(id) &&
-    !/[,/\\]/.test(id) &&
-    [...id].every((char) => char.charCodeAt(0) >= 32)
+  const { kind, optional } = props.table
+  const routeDefinition = kind === 'mediaRoutes' || kind === 'videoRoutes'
+  const modelDefinition = kind === 'videoModels' || kind === 'imageModels'
+  // Pool members reference configured routes. Their choices come from the
+  // existing route table, while a model's own route can use any upstream ID.
+  let identityField:
+    | 'publicId'
+    | 'publicModel'
+    | 'routes'
+    | 'wires'
+    | 'wire'
+    | undefined
+  if (!props.entry) {
+    if (kind === 'mediaRoutes') identityField = 'publicId'
+    else if (kind === 'videoRoutes') identityField = 'publicModel'
+    else if (modelDefinition) {
+      identityField = (['routes', 'wires', 'wire'] as const).find(
+        (key) => key in suggestions || optional?.includes(key)
+      )
+    }
+  }
+  const multiple = identityField === 'routes' || identityField === 'wires'
+  const requiredUpstream =
+    multiple || (identityField === 'wire' && !optional?.includes('wire'))
+  const [secondaryID, setSecondaryID] = useState<string | string[]>(() => {
+    const initial =
+      props.template && identityField && !routeDefinition
+        ? props.rows[props.template]?.[identityField]
+        : undefined
+    if (multiple) return Array.isArray(initial) ? initial.map(String) : []
+    return typeof initial === 'string' ? initial : ''
+  })
+  const canFetchCatalog = !props.entry && (routeDefinition || modelDefinition)
+  const [selectedChannel, setSelectedChannel] = useState<string | null>(null)
+  const channels = useQuery({
+    queryKey: ['task-model-catalog-channels', props.pluginKey],
+    queryFn: ({ signal }) =>
+      listTaskModelCatalogChannels(props.pluginKey, signal),
+    enabled: canFetchCatalog,
+    retry: false,
+    refetchOnWindowFocus: false,
+  })
+  const availableChannels = channels.data ?? []
+  const defaultChannel =
+    availableChannels.length === 1 ? String(availableChannels[0].id) : ''
+  const channel =
+    selectedChannel &&
+    availableChannels.some(({ id }) => String(id) === selectedChannel)
+      ? selectedChannel
+      : defaultChannel
+  const catalog = useQuery({
+    queryKey: ['task-model-upstream-catalog', props.pluginKey, channel],
+    queryFn: ({ signal }) =>
+      fetchTaskModelCatalog(props.pluginKey, channel, signal),
+    enabled: false,
+    retry: false,
+  })
+  const upstreamOptions = useMemo(
+    () => (catalog.data ?? []).map((id) => ({ value: id, label: id })),
+    [catalog.data]
+  )
+  const modelOptions = useMemo(
+    () => upstreamOptions.filter(({ value }) => validConfigID(value)),
+    [upstreamOptions]
+  )
+  const entryOptions = useMemo(
+    () => modelOptions.filter(({ value }) => !Object.hasOwn(props.rows, value)),
+    [modelOptions, props.rows]
+  )
+  let entryLabel = t('Model or route ID')
+  if (routeDefinition) entryLabel = t('Upstream model ID')
+  else if (modelDefinition) entryLabel = t('Public model ID')
+  const secondaryLabel = routeDefinition
+    ? t('Public model ID')
+    : t('Upstream model ID')
+  const catalogError = channels.error ?? catalog.error
+  let catalogStatus: string | undefined
+  if (!channels.isFetching && channels.data?.length === 0) {
+    catalogStatus = t(
+      'No enabled channel is linked to this plugin. You can enter IDs manually.'
+    )
+  } else if (catalog.data && !catalog.isFetching) {
+    catalogStatus = t(
+      'Upstream models loaded. Search in the ID fields or enter your own.'
+    )
+  }
+  const validID = validConfigID(id)
   const duplicate = !props.entry && Object.hasOwn(props.rows, id)
   const allGroups: { id: ConfigGroup; label: string }[] = [
     { id: 'general', label: t('General') },
@@ -119,8 +250,11 @@ export function ConfigEntryEditor(props: {
           <div className='space-y-4'>
             {!props.entry && (
               <Field>
-                <FieldLabel>{t('Capability profile')}</FieldLabel>
+                <FieldLabel htmlFor='config-capability-profile'>
+                  {t('Capability profile')}
+                </FieldLabel>
                 <Combobox
+                  id='config-capability-profile'
                   value={template}
                   onValueChange={chooseTemplate}
                   options={Object.keys(props.rows).map((key) => ({
@@ -132,25 +266,106 @@ export function ConfigEntryEditor(props: {
                 />
               </Field>
             )}
-            <Field>
-              <FieldLabel htmlFor='config-entry-id'>
-                {t('Model or route ID')}
-              </FieldLabel>
-              <Input
-                id='config-entry-id'
-                value={id}
-                disabled={!!props.entry}
-                onChange={(event) => setID(event.target.value)}
-                placeholder={t('Enter exact upstream or public model ID')}
-                className='font-mono'
-                aria-invalid={duplicate || (id !== '' && !validID)}
-              />
-              {duplicate && (
-                <FieldDescription className='text-destructive'>
-                  {t('This upstream model is already configured')}
-                </FieldDescription>
+            {canFetchCatalog && (
+              <section className='space-y-2 rounded-lg border p-3'>
+                <Field>
+                  <FieldLabel htmlFor='config-catalog-channel'>
+                    {t('Upstream model catalog')}
+                  </FieldLabel>
+                  <div className='flex flex-wrap items-start gap-2'>
+                    <Combobox
+                      id='config-catalog-channel'
+                      className='min-w-40 flex-1'
+                      disabled={!channels.data?.length}
+                      value={channel}
+                      onValueChange={setSelectedChannel}
+                      options={availableChannels.map(({ id, name }) => ({
+                        value: String(id),
+                        label: `${name} (#${id})`,
+                      }))}
+                      placeholder={
+                        channels.isFetching
+                          ? t('Loading...')
+                          : t('Choose an upstream channel')
+                      }
+                    />
+                    <Button
+                      variant='outline'
+                      disabled={!channel || catalog.isFetching}
+                      onClick={() => void catalog.refetch()}
+                    >
+                      {catalog.isFetching
+                        ? t('Loading...')
+                        : t('Fetch upstream models')}
+                    </Button>
+                  </div>
+                  {catalogError ? (
+                    <FieldDescription role='alert' className='text-destructive'>
+                      {getServerErrorMessage(catalogError)}
+                    </FieldDescription>
+                  ) : (
+                    catalogStatus && (
+                      <FieldDescription role='status'>
+                        {catalogStatus}
+                      </FieldDescription>
+                    )
+                  )}
+                </Field>
+              </section>
+            )}
+            <div className='grid gap-3 sm:grid-cols-2'>
+              <Field className={identityField ? undefined : 'sm:col-span-2'}>
+                <FieldLabel htmlFor='config-entry-id'>{entryLabel}</FieldLabel>
+                <ConfigIDInput
+                  id='config-entry-id'
+                  value={id}
+                  options={entryOptions}
+                  onChange={setID}
+                  disabled={!!props.entry}
+                  invalid={duplicate || (id !== '' && !validID)}
+                />
+                {duplicate && (
+                  <FieldDescription className='text-destructive'>
+                    {t('This upstream model is already configured')}
+                  </FieldDescription>
+                )}
+                {!duplicate &&
+                  modelDefinition &&
+                  !props.entry &&
+                  !identityField && (
+                    <FieldDescription>
+                      {t(
+                        'This plugin uses the same ID for the public model and the upstream model.'
+                      )}
+                    </FieldDescription>
+                  )}
+              </Field>
+              {identityField && (
+                <Field>
+                  <FieldLabel htmlFor='config-secondary-id'>
+                    {multiple ? t('Upstream model IDs') : secondaryLabel}
+                  </FieldLabel>
+                  {Array.isArray(secondaryID) ? (
+                    <MultiSelect
+                      id='config-secondary-id'
+                      ariaLabel={t('Upstream model IDs')}
+                      selected={secondaryID}
+                      options={upstreamOptions}
+                      onChange={setSecondaryID}
+                      allowCreate
+                      placeholder={t('Select or enter values')}
+                    />
+                  ) : (
+                    <ConfigIDInput
+                      id='config-secondary-id'
+                      value={secondaryID}
+                      onChange={setSecondaryID}
+                      options={routeDefinition ? modelOptions : upstreamOptions}
+                    />
+                  )}
+                </Field>
               )}
-            </Field>
+            </div>
             <Tabs
               value={group}
               onValueChange={(value) => setGroup(value as ConfigGroup)}
@@ -221,6 +436,8 @@ export function ConfigEntryEditor(props: {
                   candidates.publicId = ''
                   candidates.privateRoute = true
                 }
+                if (identityField) delete candidates[identityField]
+                const visibleKeys = keys.filter((key) => key !== identityField)
                 return (
                   <TabsContent
                     key={item.id}
@@ -229,7 +446,7 @@ export function ConfigEntryEditor(props: {
                   >
                     <ConfigFields
                       value={row}
-                      keys={keys}
+                      keys={visibleKeys}
                       suggestions={candidates}
                       onChange={setRow}
                       routeOptions={props.routeOptions}
@@ -258,7 +475,7 @@ export function ConfigEntryEditor(props: {
                         )}
                       </section>
                     )}
-                    {keys.length === 0 &&
+                    {visibleKeys.length === 0 &&
                       !(item.id === 'prices' && props.tokenRows) && (
                         <p className='text-muted-foreground text-sm'>
                           {t('Add the fields needed by this configuration.')}
@@ -275,15 +492,23 @@ export function ConfigEntryEditor(props: {
             {t('Cancel')}
           </Button>
           <Button
-            disabled={!validID || duplicate}
+            disabled={
+              !validID || duplicate || (requiredUpstream && !secondaryID.length)
+            }
             onClick={() => {
-              const value =
+              const value = { ...row }
+              if (identityField) {
+                if (secondaryID.length > 0) value[identityField] = secondaryID
+                else delete value[identityField]
+              }
+              if (
                 !props.entry &&
-                props.table.kind === 'mediaRoutes' &&
-                !row.privateRoute &&
-                !row.publicId
-                  ? { ...row, publicId: id.replace(/^lec-/, '') }
-                  : row
+                kind === 'mediaRoutes' &&
+                !value.privateRoute &&
+                !value.publicId
+              ) {
+                value.publicId = id.replace(/^lec-/, '')
+              }
               const changes: ConfigEdit[] = [
                 { table: props.table.id, id, value },
               ]

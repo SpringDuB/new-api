@@ -60,6 +60,7 @@ interface MultiSelectProps {
   onChange: (values: string[]) => void
   placeholder?: string
   className?: string
+  ariaLabel?: string
   allowCreate?: boolean
   /**
    * Label shown for the "create" item in the dropdown.
@@ -412,7 +413,7 @@ export function MultiSelect(props: MultiSelectProps) {
           }
           onKeyDown={handleKeyDown}
           onPaste={handlePaste}
-          aria-label={placeholder}
+          aria-label={props.ariaLabel ?? placeholder}
         />
       </ComboboxChips>
 

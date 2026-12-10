@@ -282,6 +282,8 @@ func SetApiRouter(router *gin.Engine) {
 			taskPluginRoute.GET("/:key", controller.GetTaskPlugin)
 			taskPluginRoute.GET("/:key/icon", controller.GetTaskPluginIcon)
 			taskPluginRoute.GET("/:key/model-config", controller.GetTaskModelConfig)
+			taskPluginRoute.GET("/:key/catalog-channels", middleware.DisableCache(), controller.ListTaskModelCatalogChannels)
+			taskPluginRoute.GET("/:key/upstream-models/:id", middleware.DisableCache(), controller.FetchTaskModelCatalog)
 			taskPluginRoute.POST("/:key/model-config", controller.UpdateTaskModelConfig)
 			taskPluginRoute.GET("/:key/offers", controller.GetTaskOffers)
 			taskPluginRoute.POST("/:key/offers", controller.UpdateTaskOffer)

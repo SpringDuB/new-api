@@ -266,6 +266,7 @@ function ConfigField(props: {
       control = (
         <MultiSelect
           id={id}
+          ariaLabel={label}
           options={candidates.map((item) => ({ value: item, label: item }))}
           selected={values}
           onChange={props.onChange}

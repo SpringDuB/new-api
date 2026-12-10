@@ -2268,3 +2268,83 @@ func TestTaskModelConfigPublicationDatabaseMatrix(t *testing.T) {
 		})
 	}
 }
+
+func TestTaskModelUpstreamCatalogDatabaseMatrix(t *testing.T) {
+	const pluginKey, channelKey = "g7zy", "catalog-fixture-key"
+	for _, dialect := range []struct{ kind, env string }{{"sqlite", ""}, {"mysql", "TEST_MYSQL_DSN"}, {"postgres", "TEST_POSTGRES_DSN"}} {
+		t.Run(dialect.kind, func(t *testing.T) {
+			if dialect.env != "" && os.Getenv(dialect.env) == "" {
+				t.Skip("set " + dialect.env + " to run this database")
+			}
+			db := modelManagementDB(t, dialect.kind, os.Getenv(dialect.env))
+			cleanupTaskPluginControllerRuntime(t, pluginKey)
+			source, err := plugins.Source(pluginKey)
+			require.NoError(t, err)
+			plugin, err := jsplugin.DefaultRegistry.RegisterFactory(source, jsplugin.Options{Key: pluginKey})
+			require.NoError(t, err)
+			assert.NotContains(t, plugin.Meta.Models, "jw-happywan")
+
+			var requests atomic.Int32
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				requests.Add(1)
+				assert.Equal(t, "Bearer "+channelKey, r.Header.Get("Authorization"))
+				assert.Equal(t, http.MethodGet, r.Method)
+				switch r.URL.Path {
+				case "/v1/models":
+					_, _ = w.Write([]byte(`{"data":[{"id":"jw-happywan"},{"id":"g7/alias"},{"id":"jw-happywan"},{"id":""},{"id":"catalog-fixture-key"}]}`))
+				case "/redirect/v1/models":
+					http.Redirect(w, r, "/v1/models", http.StatusTemporaryRedirect)
+				default:
+					t.Errorf("unexpected catalog URL path %s", r.URL.Path)
+					http.NotFound(w, r)
+				}
+			}))
+			defer upstream.Close()
+			channels := []model.Channel{
+				{Name: "G7", Key: channelKey, Type: constant.ChannelTypeTaskPlugin, BaseURL: common.GetPointer(upstream.URL + "/v1/"), Status: common.ChannelStatusEnabled, Setting: common.GetPointer(`{"task_plugin_key":"g7zy"}`)},
+				{Name: "Unbound", Key: channelKey, Type: constant.ChannelTypeTaskPlugin, BaseURL: common.GetPointer(upstream.URL), Status: common.ChannelStatusEnabled, Setting: common.GetPointer(`{"task_plugin_key":"lecapi"}`)},
+				{Name: "Disabled", Key: channelKey, Type: constant.ChannelTypeTaskPlugin, BaseURL: common.GetPointer(upstream.URL), Status: common.ChannelStatusManuallyDisabled, Setting: common.GetPointer(`{"task_plugin_key":"g7zy"}`)},
+				{Name: "Gateway", Key: channelKey, Type: constant.ChannelTypeNewAPI, BaseURL: common.GetPointer(upstream.URL + "/redirect"), Status: common.ChannelStatusEnabled, Setting: common.GetPointer(`{"task_extend_plugin_keys":["g7zy"]}`)},
+			}
+			require.NoError(t, db.Create(&channels).Error)
+			router := gin.New()
+			router.GET("/:key/catalog-channels", ListTaskModelCatalogChannels)
+			router.GET("/:key/upstream-models/:id", FetchTaskModelCatalog)
+			type response struct {
+				Success bool              `json:"success"`
+				Message string            `json:"message"`
+				Data    common.RawMessage `json:"data"`
+			}
+			get := func(path string) response {
+				t.Helper()
+				recorder := httptest.NewRecorder()
+				router.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, path, nil))
+				require.Equal(t, http.StatusOK, recorder.Code)
+				assert.NotContains(t, recorder.Body.String(), channelKey)
+				var body response
+				require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &body))
+				return body
+			}
+			listed := get("/g7zy/catalog-channels")
+			require.True(t, listed.Success, listed.Message)
+			var refs []model.TaskPluginChannelRef
+			require.NoError(t, common.Unmarshal(listed.Data, &refs))
+			assert.Equal(t, []model.TaskPluginChannelRef{{Id: channels[0].Id, Name: "G7", Type: channels[0].Type}, {Id: channels[3].Id, Name: "Gateway", Type: channels[3].Type}}, refs)
+
+			for _, channel := range channels[1:3] {
+				rejected := get(fmt.Sprintf("/g7zy/upstream-models/%d", channel.Id))
+				assert.False(t, rejected.Success)
+			}
+			assert.Zero(t, requests.Load())
+			catalog := get(fmt.Sprintf("/g7zy/upstream-models/%d", channels[0].Id))
+			require.True(t, catalog.Success, catalog.Message)
+			var ids []string
+			require.NoError(t, common.Unmarshal(catalog.Data, &ids))
+			assert.Equal(t, []string{"g7/alias", "jw-happywan"}, ids)
+
+			redirected := get(fmt.Sprintf("/g7zy/upstream-models/%d", channels[3].Id))
+			assert.False(t, redirected.Success)
+			assert.EqualValues(t, 2, requests.Load(), "catalog requests must stop at redirects")
+		})
+	}
+}

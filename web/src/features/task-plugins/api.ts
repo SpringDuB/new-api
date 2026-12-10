@@ -266,6 +266,29 @@ export async function importTaskOffers(
   return requireSuccess(response.data)
 }
 
+export async function listTaskModelCatalogChannels(
+  key: string,
+  signal?: AbortSignal
+) {
+  const response = await api.get<ApiResponse<TaskPluginUsage['channels']>>(
+    `/api/plugin/task/${encodeURIComponent(key)}/catalog-channels`,
+    { ...mutationConfig, signal }
+  )
+  return requireSuccess(response.data)
+}
+
+export async function fetchTaskModelCatalog(
+  key: string,
+  channel: string,
+  signal?: AbortSignal
+) {
+  const response = await api.get<ApiResponse<string[]>>(
+    `/api/plugin/task/${encodeURIComponent(key)}/upstream-models/${encodeURIComponent(channel)}`,
+    { ...mutationConfig, signal }
+  )
+  return requireSuccess(response.data)
+}
+
 export async function getTaskModelConfig(key: string) {
   const response = await api.get<ApiResponse<ConfigState>>(`/api/plugin/task/${encodeURIComponent(key)}/model-config`, mutationConfig)
   return requireSuccess(response.data)
