@@ -84,8 +84,14 @@ export function LoadingSkeleton(props: LoadingSkeletonProps) {
                   </>
                 ) : (
                   <>
-                    <Skeleton className='stolas-model-artwork-frame rounded-none' />
-                    <div className='flex flex-col gap-4 p-6'>
+                    <div className='flex items-center gap-3 p-4'>
+                      <Skeleton className='size-10 shrink-0 rounded-xl' />
+                      <div className='flex min-w-0 flex-1 flex-col gap-2'>
+                        <Skeleton className='h-4 w-3/4 max-w-full' />
+                        <Skeleton className='h-3 w-full max-w-48' />
+                      </div>
+                    </div>
+                    <div className='flex flex-col gap-4 px-4 pb-4'>
                       <Skeleton className='h-6 w-3/4' />
                       <Skeleton className='h-3 w-24' />
                       <Skeleton className='h-10 w-full' />

@@ -31,7 +31,6 @@ import {
 import { CachedPriceCell } from '../components/cached-price-cell'
 import { ModelCard } from '../components/model-card'
 import { ModelCardGrid } from '../components/model-card-grid'
-import { assignCatalogCovers } from '../lib/catalog-covers'
 import { filterBySearch } from '../lib/filters'
 import { applyModelSquareDisplay } from '../lib/model-square-display'
 import type { PricingModel } from '../types'
@@ -103,6 +102,21 @@ describe('model cards', () => {
     render(
       <ModelCardGrid
         models={[first, second]}
+        activity={{
+          status: 'success',
+          models: new Map([
+            [
+              second.model_name,
+              {
+                model_name: second.model_name,
+                request_count: 7,
+                success_rate: 100,
+                avg_latency_ms: 820,
+                avg_tps: 0,
+              },
+            ],
+          ]),
+        }}
         presentation='directory'
         onModelClick={onClick}
       />
@@ -112,6 +126,9 @@ describe('model cards', () => {
     const [firstCard, secondCard] = cards.map((card) => within(card))
     expect(firstCard.getByText(first.model_name)).toBeVisible()
     expect(secondCard.getByText(second.model_name)).toBeVisible()
+    expect(firstCard.getByText('No recorded requests')).toBeVisible()
+    expect(secondCard.getByText('100.00%')).toBeVisible()
+    expect(secondCard.getByText('820ms')).toBeVisible()
     expect(firstCard.getByRole('group', { name: 'Pricing' })).toHaveTextContent(
       '$3'
     )
@@ -125,6 +142,54 @@ describe('model cards', () => {
       [first.model_name],
       [second.model_name],
     ])
+  })
+
+  it('shows compact language model capabilities and keeps the API id copyable without repeating it', () => {
+    render(
+      <ModelCard
+        presentation='directory'
+        model={pricingModel({
+          context_length: 128000,
+          max_output_tokens: 8000,
+          input_modalities: ['text', 'image'],
+          output_modalities: ['text'],
+          capabilities: ['streaming', 'vision'],
+        })}
+        onClick={vi.fn()}
+      />
+    )
+    expect(screen.getByText(/Text \/ Image → Text/)).toHaveTextContent(
+      'Context 128K · Max output 8K · Streaming · Vision'
+    )
+    expect(screen.getAllByText('example-model')).toHaveLength(1)
+  })
+
+  it.each([
+    ['支持 4–30 秒，默认 5 秒', '4–30 s'],
+    ['可选 5 / 10 / 15 秒', '5 / 10 / 15 s'],
+    ['支持 15–15 秒', '15 s'],
+    ['可选 15 秒，默认 15 秒', '15 s'],
+    ['默认 5 秒', undefined],
+  ])('shows only documented video durations for %s', (note, expected) => {
+    render(
+      <ModelCard
+        presentation='directory'
+        model={pricingModel({
+          description: `prompt：提示词，必填；duration：生成时长，${note}；videos：参考片段支持 1–10 秒`,
+          video_specs: [
+            {
+              resolution: '720p',
+              combinations: [],
+              without_reference: [{ unit: 'request', amount: 1 }],
+            },
+          ],
+        })}
+        onClick={vi.fn()}
+      />
+    )
+    expect(screen.queryByText(/prompt：/)).toBeNull()
+    if (expected) expect(screen.getByText(expected)).toBeVisible()
+    else expect(screen.queryByText('Video duration')).toBeNull()
   })
 
   it('quotes the selected image tier, with the lowest first and no invented reference cap', async () => {
@@ -216,9 +281,17 @@ describe('model cards', () => {
       nativeFace: true,
     } as const
     const model = pricingModel({
+      description: 'duration: 4–30 seconds',
       video_specs: [
         {
           resolution: '1080p',
+          controls: {
+            minSeconds: 5,
+            maxSeconds: 10,
+            defaultSeconds: 5,
+            aspectRatios: ['16:9'],
+            defaultAspectRatio: '16:9',
+          },
           combinations: [
             { minima: [0, 0, 0], maxima: [30, 0, 0], total: 30 },
             { minima: [0, 1, 0], maxima: [0, 1, 0], total: 1 },
@@ -251,12 +324,14 @@ describe('model cards', () => {
       'aria-pressed',
       'true'
     )
+    expect(screen.getByText('4–30 s')).toBeVisible()
     expect(prices()).toHaveTextContent('¥0.39')
     expect(prices()).toHaveTextContent('¥0.31')
     expect(screen.getByText('Native face support')).toBeVisible()
     expect(screen.getAllByText('Images ≤9')).toHaveLength(1)
     expect(screen.queryByText('or')).not.toBeInTheDocument()
     await user.click(screen.getByRole('button', { name: '1080p' }))
+    expect(screen.getByText('5–10 s')).toBeVisible()
     expect(prices()).toHaveTextContent('¥0.65')
     expect(prices()).not.toHaveTextContent('¥0.31')
     const limits = screen.getByRole('group', {
@@ -577,7 +652,7 @@ describe('model cards', () => {
     expect(within(entry).getByText('Available today')).toBeVisible()
     expect(
       within(entry).getByText('A video model with an actual duration price.')
-    ).toHaveClass('line-clamp-3')
+    ).toBeVisible()
     expect(within(entry).getByText('default +1')).toBeVisible()
     expect(within(entry).queryByText('openai-video')).not.toBeInTheDocument()
     expect(
@@ -687,7 +762,7 @@ describe('model cards', () => {
       />
     )
     const heading = screen.getByRole('heading', { name })
-    expect(heading).toHaveClass('truncate')
+    expect(screen.getAllByText(name)).toHaveLength(1)
     expect(heading).toHaveAttribute('title', name)
     await user.click(screen.getByRole('button', { name: 'Copy model name' }))
     expect(await navigator.clipboard.readText()).toBe(name)
@@ -997,9 +1072,9 @@ describe('model cards', () => {
       )
       if (presentation === 'directory') {
         expect(screen.queryByText(/480p · 5s ≈/)).not.toBeInTheDocument()
-        expect(screen.getByRole('group', { name: 'Pricing' })).toHaveClass(
-          'truncate'
-        )
+        expect(
+          screen.getByRole('group', { name: 'Pricing' })
+        ).toHaveTextContent('$42 – $70 / 1M token')
       } else {
         expect(screen.getByText(/480p · 5s ≈/)).toBeVisible()
       }
@@ -1023,7 +1098,7 @@ describe('model cards', () => {
     expect(screen.getByText(expression)).toBeVisible()
   })
 
-  it('opens model details without displaying or requesting health statistics', async () => {
+  it('keeps the grid independent of the shared activity request when opening details', async () => {
     const request = vi.spyOn(api, 'get').mockResolvedValue({
       data: { success: true, data: { models: [] } },
     })
@@ -1049,32 +1124,6 @@ describe('model cards', () => {
     } finally {
       request.mockRestore()
     }
-  })
-
-  it('replaces repeated artwork without taking a later card’s cover', () => {
-    const models = [
-      'haya-seedance-2-5-m',
-      'ty-seedance-2-5-1050-flxd',
-      'mj-seedance-2-5-fd-720p',
-    ].map((model_name, index) =>
-      pricingModel({ id: index + 1, model_name, square_category: 'video' })
-    )
-    const covers = assignCatalogCovers(models)
-    render(
-      <ModelCardGrid
-        presentation='directory'
-        models={models}
-        covers={covers}
-        onModelClick={vi.fn()}
-      />
-    )
-    const grid = screen.getByRole('list', { name: 'Models' })
-    const images = [...grid.querySelectorAll('[data-slot="model-cover"] img')]
-    expect(images).toHaveLength(3)
-    const sources = images.map((image) => image.getAttribute('src'))
-    expect(new Set(sources).size).toBe(3)
-    expect(sources[0]).toBe(covers.get(models[0].model_name))
-    expect(sources[2]).toBe(covers.get(models[2].model_name))
   })
 
   it('paginates the model cards and disables navigation at both boundaries', async () => {

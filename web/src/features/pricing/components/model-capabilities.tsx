@@ -66,16 +66,39 @@ const CAPABILITY_LABELS: Record<string, string> = {
   embeddings: 'Embeddings',
 }
 
-export function ModelCapabilities(props: { model: PricingModel }) {
+export function ModelCapabilities(props: {
+  model: PricingModel
+  compact?: boolean
+}) {
   const { t, i18n } = useTranslation()
   const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
-  const parameters = getDocumentedParameters(props.model, t, locale)
   const input = props.model.input_modalities?.map((modality) =>
     t(MODALITY_LABELS[modality])
   )
   const output = props.model.output_modalities?.map((modality) =>
     t(MODALITY_LABELS[modality])
   )
+  if (props.compact) {
+    const { context_length, max_output_tokens, capabilities } = props.model
+    const details = [
+      input?.length &&
+        output?.length &&
+        `${input.join(' / ')} → ${output.join(' / ')}`,
+      context_length &&
+        `${t('Context')} ${formatCompactNumber(context_length, locale)}`,
+      max_output_tokens &&
+        `${t('Max output')} ${formatCompactNumber(max_output_tokens, locale)}`,
+      ...(capabilities ?? [])
+        .slice(0, 3)
+        .map((key) => t(CAPABILITY_LABELS[key] ?? key)),
+    ].filter(Boolean)
+    return details.length ? (
+      <p className='text-muted-foreground text-xs leading-5 [overflow-wrap:anywhere]'>
+        {details.join(' · ')}
+      </p>
+    ) : null
+  }
+  const parameters = getDocumentedParameters(props.model, t, locale)
   const highlights = parameters.filter((parameter) =>
     ['duration', 'seconds', 'resolution', 'aspect_ratio', 'size'].includes(
       parameter.name

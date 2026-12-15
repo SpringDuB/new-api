@@ -138,6 +138,13 @@ describe('model series', () => {
     ['seedance_v2.0_fast', 'Seedance 2.0'],
     ['seedance-2-5-special', 'Seedance 2.5'],
     ['magi-2-per-second', 'Magi-2'],
+    ['mg-magi2-v2', 'Magi-2'],
+    ['jw-happywan', 'HappyWan'],
+    ['happy-wan-turbo', 'HappyWan'],
+    ['kling-v3', 'Kling'],
+    ['proxy-kling2.1', 'Kling'],
+    ['vidu-q2', 'Vidu'],
+    ['vidu1.5', 'Vidu'],
     ['mg-magi-20', undefined],
     ['jl-wan-3-0-1055-720p', 'Wan'],
     ['jl-wan3.0-fast', 'Wan'],
@@ -378,6 +385,29 @@ describe('model series', () => {
     ).toHaveLength(3)
     await user.click(screen.getByRole('button', { name: /^Images\s*1$/ }))
     expect(screen.getByRole('button', { name: /^Image 2/ })).toBeVisible()
+  })
+
+  it('offers the added Magi-2, HappyWan, Kling, and Vidu series for filtering', async () => {
+    const catalog = ['mg-magi-2', 'jw-happywan', 'kling-v3', 'vidu1.5'].map(
+      (model_name, id) => ({ ...models[0], id: id + 1, model_name })
+    )
+    renderCatalog('/pricing/?category=video', catalog)
+    const series = await screen.findByRole('group', { name: 'Model series' })
+    const user = userEvent.setup()
+    const list = within(screen.getByRole('list', { name: 'Visible models' }))
+    for (const [index, name] of [
+      'Magi-2',
+      'HappyWan',
+      'Kling',
+      'Vidu',
+    ].entries()) {
+      await user.click(
+        within(series).getByRole('button', { name: new RegExp(`^${name}`) })
+      )
+      expect(list.getByRole('listitem')).toHaveTextContent(
+        catalog[index].model_name
+      )
+    }
   })
 
   it('loads a series query and updates its count with search', async () => {

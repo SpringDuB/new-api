@@ -27,9 +27,11 @@ import {
 import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { ReactNode } from 'react'
+import { toast } from 'sonner'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { api } from '@/lib/api'
+import { createAppQueryClient } from '@/lib/query-client'
 import { useAuthStore } from '@/stores/auth-store'
 
 import { Pricing } from '..'
@@ -178,30 +180,15 @@ describe('model library layout', () => {
     const model = within(directory).getByRole('article', {
       name: 'seedance-2-5-studio',
     })
-    const videoArtwork = model.querySelector('[data-slot="model-cover"] img')
-    const imageArtwork = within(directory)
-      .getByRole('article', { name: 'image-2' })
-      .querySelector('[data-slot="model-cover"] img')
-    expect(videoArtwork?.getAttribute('src')).toMatch(
-      /^\/stolas\/art\/collection\/covers\/.+\.webp$/
-    )
-    expect(imageArtwork?.getAttribute('src')).toMatch(
-      /^\/stolas\/art\/collection\/covers\/.+\.webp$/
-    )
-    expect(videoArtwork?.getAttribute('src')).not.toBe(
-      imageArtwork?.getAttribute('src')
-    )
-    for (const image of [videoArtwork, imageArtwork]) {
-      expect(image).toHaveAttribute('width', '640')
-      expect(image).toHaveAttribute('height', '480')
-    }
+    expect(directory.querySelector('.stolas-model-cover-image')).toBeNull()
+    expect(within(model).getByText('Videos')).toBeVisible()
     const textModel = within(directory).getByRole('article', {
       name: 'studio-chat',
     })
-    expect(textModel.querySelector('.stolas-model-cover-image')).toBeNull()
     expect(
-      textModel.querySelector('.stolas-model-cover-icon img')
+      textModel.querySelector('.stolas-model-card-icon img')
     ).toHaveAttribute('src', expect.stringContaining('wan.png'))
+    expect(within(textModel).getByText('Conversations')).toBeVisible()
     expect(
       within(model).getByText('Create video from a prompt or reference image.')
     ).toBeVisible()
@@ -212,6 +199,88 @@ describe('model library layout', () => {
     expect(
       within(model).queryByRole('img', { name: 'Latest active hours' })
     ).not.toBeInTheDocument()
+  })
+
+  it('loads one 24-hour summary for the gallery and leaves gaps in the actual activity timeline', async () => {
+    const hour = 1_800_000_000
+    vi.mocked(api.get).mockResolvedValueOnce({
+      data: {
+        success: true,
+        data: {
+          window_end: hour + 30,
+          models: [
+            {
+              model_name: 'seedance-2-5-studio',
+              request_count: 3,
+              success_rate: 0,
+              avg_latency_ms: 28230,
+              recent_success_series: [
+                { ts: hour - 25 * 3600, success_rate: 100 },
+                { ts: hour - 2 * 3600, success_rate: 0 },
+                { ts: hour, success_rate: 0 },
+              ],
+            },
+          ],
+        },
+      },
+    })
+    renderCatalog()
+    const card = within(
+      await screen.findByRole('article', { name: 'seedance-2-5-studio' })
+    )
+    expect(await card.findByText('0.00%')).toBeVisible()
+    expect(card.getByText('3')).toBeVisible()
+    expect(card.getByText('28.23s')).toBeVisible()
+    const history = card.getByRole('img', {
+      name: '2 of 24 hours have recorded requests',
+    })
+    expect(history.children).toHaveLength(24)
+    expect(history.children[21]).toHaveAttribute('data-observed', 'true')
+    expect(history.children[22]).toHaveAttribute('data-observed', 'false')
+    expect(history.children[23]).toHaveAttribute('data-observed', 'true')
+    expect(screen.getAllByText('No recorded requests')).toHaveLength(3)
+    expect(api.get).toHaveBeenCalledOnce()
+    expect(api.get).toHaveBeenCalledWith(
+      '/api/perf-metrics/summary',
+      expect.objectContaining({ params: { hours: 24 } })
+    )
+  })
+
+  it('distinguishes failed refreshes from empty traffic and retries from the toolbar', async () => {
+    vi.mocked(api.get).mockResolvedValueOnce({
+      data: { success: false, message: 'Unavailable' },
+    })
+    renderCatalog()
+    const model = within(
+      await screen.findByRole('article', { name: 'image-2' })
+    )
+    expect(await model.findByText('Refresh failed')).toBeVisible()
+    expect(model.queryByText('No recorded requests')).toBeNull()
+    await userEvent
+      .setup()
+      .click(screen.getByRole('button', { name: /^Refresh · Performance/ }))
+    expect(await model.findByText('No recorded requests')).toBeVisible()
+    expect(model.queryByText(/%/)).toBeNull()
+    expect(api.get).toHaveBeenCalledTimes(2)
+  })
+
+  it('keeps the gallery open without a global notification when the metrics endpoint returns 500', async () => {
+    const redirect = vi.fn()
+    const notify = vi.spyOn(toast, 'error').mockReturnValue('metrics-error')
+    queryClient = createAppQueryClient(redirect)
+    vi.mocked(api.get).mockRejectedValueOnce({ response: { status: 500 } })
+    renderCatalog()
+    const card = within(await screen.findByRole('article', { name: 'image-2' }))
+    expect(await card.findByText('Refresh failed')).toBeVisible()
+    expect(redirect).not.toHaveBeenCalled()
+    expect(notify).not.toHaveBeenCalled()
+    expect(card.getByRole('button', { name: 'Details' })).toBeEnabled()
+  })
+
+  it('skips the activity request for table view', async () => {
+    renderCatalog('/pricing/?view=table')
+    expect(await screen.findByRole('table')).toBeVisible()
+    expect(api.get).not.toHaveBeenCalled()
   })
 
   it('filters from the always-open sidebar and resets the group without clearing the model category', async () => {

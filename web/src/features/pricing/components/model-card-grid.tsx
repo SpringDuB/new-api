@@ -24,13 +24,13 @@ import { Button } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
 
 import { DEFAULT_PRICING_PAGE_SIZE, DEFAULT_TOKEN_UNIT } from '../constants'
-import { assignCatalogPageCovers } from '../lib/catalog-covers'
 import type { PricingModel, TokenUnit } from '../types'
 import { ModelCard } from './model-card'
+import type { CatalogActivity } from './model-perf-badge'
 
 export interface ModelCardGridProps {
   models: PricingModel[]
-  covers?: ReadonlyMap<string, string>
+  activity?: CatalogActivity
   onModelClick: (modelName: string) => void
   priceRate?: number
   usdExchangeRate?: number
@@ -54,10 +54,6 @@ export const ModelCardGrid = memo(function ModelCardGrid(
     const start = (currentPage - 1) * pageSize
     return props.models.slice(start, start + pageSize)
   }, [currentPage, pageSize, props.models])
-  const pageCovers = useMemo(
-    () => props.covers && assignCatalogPageCovers(pagedModels, props.covers),
-    [pagedModels, props.covers]
-  )
 
   if (props.models.length === 0) {
     return null
@@ -84,7 +80,7 @@ export const ModelCardGrid = memo(function ModelCardGrid(
             <ModelCard
               presentation={props.presentation}
               model={model}
-              cover={pageCovers?.get(model.model_name)}
+              activity={props.activity}
               tokenUnit={tokenUnit}
               priceRate={props.priceRate}
               usdExchangeRate={props.usdExchangeRate}

@@ -18,6 +18,8 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { Settings02Icon } from '@hugeicons/core-free-icons'
 import { HugeiconsIcon } from '@hugeicons/react'
+import { useQuery } from '@tanstack/react-query'
+import { RefreshCw } from 'lucide-react'
 import { lazy, Suspense, useCallback, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -25,7 +27,10 @@ import { PublicLayout } from '@/components/layout'
 import { LoadingState } from '@/components/loading-state'
 import { PageTransition } from '@/components/page-transition'
 import { Button } from '@/components/ui/button'
+import { getPerfMetricsSummary } from '@/features/performance-metrics/api'
+import { toIntlLocale } from '@/i18n/languages'
 import { ROLE } from '@/lib/roles'
+import { requireServerSuccess } from '@/lib/server-error-message'
 import { useAuthStore } from '@/stores/auth-store'
 
 import '@/styles/stolas-catalog.css'
@@ -40,17 +45,19 @@ import {
   ModelCardGrid,
   ModelDetailsDrawer,
 } from './components'
+import type { CatalogActivity } from './components/model-perf-badge'
 import { EXCLUDED_GROUPS, VIEW_MODES } from './constants'
 import { useFilters } from './hooks/use-filters'
 import { usePricingData } from './hooks/use-pricing-data'
-import { assignCatalogCovers } from './lib/catalog-covers'
+
+const METRICS_REFRESH_SECONDS = 30
 
 const ModelSquareManager = lazy(
   () => import('./components/model-square-manager')
 )
 
 export function Pricing() {
-  const { t } = useTranslation()
+  const { t, i18n } = useTranslation()
   const canManage = useAuthStore(
     (state) => (state.auth.user?.role ?? 0) >= ROLE.ADMIN
   )
@@ -71,7 +78,6 @@ export function Pricing() {
     usdExchangeRate,
     refetch,
   } = usePricingData(true, { refetchOnMount: 'always' })
-  const covers = useMemo(() => assignCatalogCovers(models), [models])
 
   const {
     categoryFilter,
@@ -98,6 +104,45 @@ export function Pricing() {
     clearFilters,
     clearSearch,
   } = useFilters(models || [])
+
+  const showActivity = viewMode === VIEW_MODES.CARD && filteredModels.length > 0
+  const metrics = useQuery({
+    queryKey: ['perf-metrics-summary', 24, 'pricing'],
+    // A failed poll is shown on the cards and must not trigger the global 500 page.
+    queryFn: () =>
+      getPerfMetricsSummary(24)
+        .then((response) => requireServerSuccess(response).data)
+        .catch(() => null),
+    enabled: showActivity,
+    refetchInterval: METRICS_REFRESH_SECONDS * 1000,
+    staleTime: METRICS_REFRESH_SECONDS * 1000,
+    retry: false,
+  })
+  const activity = useMemo<CatalogActivity>(() => {
+    const data = metrics.data
+    if (metrics.status !== 'success' || !Array.isArray(data?.models)) {
+      return {
+        status: metrics.status === 'pending' ? 'pending' : 'error',
+        models: new Map(),
+      }
+    }
+    return {
+      status: 'success',
+      windowEnd: data.window_end,
+      models: new Map(data.models.map((item) => [item.model_name, item])),
+    }
+  }, [metrics.data, metrics.status])
+  const updatedAt =
+    activity.windowEnd &&
+    new Date(activity.windowEnd * 1000).toLocaleTimeString(
+      toIntlLocale(i18n.resolvedLanguage || i18n.language),
+      { hour: '2-digit', minute: '2-digit', second: '2-digit' }
+    )
+
+  let refreshLabel = updatedAt
+    ? `${t('Last updated')} ${updatedAt}`
+    : t('Refresh')
+  if (activity.status === 'error') refreshLabel = t('Refresh failed')
 
   const handleModelClick = useCallback(
     (modelName: string) => {
@@ -146,8 +191,8 @@ export function Pricing() {
         <ModelCardGrid
           key={`${categoryFilter}:${familyFilter}`}
           presentation='directory'
+          activity={activity}
           models={filteredModels}
-          covers={covers}
           onModelClick={handleModelClick}
           priceRate={priceRate}
           usdExchangeRate={usdExchangeRate}
@@ -247,6 +292,32 @@ export function Pricing() {
                   onClear={clearSearch}
                   placeholder={t('Search models...')}
                 />
+              }
+              activity={
+                showActivity && (
+                  <Button
+                    type='button'
+                    variant='ghost'
+                    size='sm'
+                    className='text-muted-foreground gap-1.5 px-1 text-xs font-normal tabular-nums'
+                    aria-label={`${t('Refresh')} · ${t('Performance metrics for the last 24 hours')}`}
+                    title={t('Auto-refreshing every {{seconds}}s', {
+                      seconds: METRICS_REFRESH_SECONDS,
+                    })}
+                    onClick={() => void metrics.refetch()}
+                    disabled={metrics.isFetching}
+                  >
+                    <RefreshCw
+                      aria-hidden='true'
+                      className={
+                        metrics.isFetching
+                          ? 'motion-safe:animate-spin'
+                          : undefined
+                      }
+                    />
+                    {t('Performance')} · {refreshLabel}
+                  </Button>
+                )
               }
               filteredCount={filteredModels.length}
               sortBy={sortBy}

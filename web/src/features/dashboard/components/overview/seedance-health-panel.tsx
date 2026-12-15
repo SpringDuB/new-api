@@ -28,10 +28,10 @@ import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { getPerfMetricsSummary } from '@/features/performance-metrics/api'
+import { HourlySuccessHistory } from '@/features/performance-metrics/components/hourly-success-history'
 import {
   formatLatency,
   formatUptimePct,
-  getSuccessRateDotClass,
 } from '@/features/performance-metrics/lib/format'
 import type { PerfModelSummary } from '@/features/performance-metrics/types'
 import { isSeedanceModelName } from '@/features/pricing/lib/model-families'
@@ -71,22 +71,6 @@ function SeedanceModelActivity(props: {
   const hasMetrics =
     metrics != null &&
     (metrics.request_count == null || metrics.request_count > 0)
-  const latestHour = Math.floor((props.windowEnd ?? 0) / 3600) * 3600
-  const points = new Map(
-    (metrics?.recent_success_series ?? [])
-      .filter(
-        (point) =>
-          Number.isFinite(point.success_rate) &&
-          point.success_rate >= 0 &&
-          point.success_rate <= 100
-      )
-      .map((point) => [Math.floor(point.ts / 3600) * 3600, point.success_rate])
-  )
-  const slots = Array.from({ length: HOURS }, (_, index) => {
-    const ts = latestHour - (HOURS - index - 1) * 3600
-    return { ts, rate: points.get(ts) }
-  })
-  const observedHours = slots.filter((slot) => slot.rate != null).length
   const titleId = `seedance-${encodeURIComponent(props.name)}`
 
   return (
@@ -110,32 +94,12 @@ function SeedanceModelActivity(props: {
             <dd>{hasMetrics ? formatUptimePct(metrics.success_rate) : '—'}</dd>
           </div>
         </dl>
-        <div
+        <HourlySuccessHistory
+          points={metrics?.recent_success_series ?? []}
+          windowEnd={props.windowEnd ?? 0}
           className='stolas-health-slots'
-          role='img'
-          aria-label={t('{{count}} of 24 hours have recorded requests', {
-            count: observedHours,
-          })}
-        >
-          {slots.map((slot) => (
-            <span
-              key={slot.ts}
-              data-observed={slot.rate != null}
-              className={cn(
-                'stolas-health-slot',
-                slot.rate != null && getSuccessRateDotClass(slot.rate)
-              )}
-              title={
-                slot.rate == null
-                  ? t('No recorded requests')
-                  : `${new Date(slot.ts * 1000).toLocaleTimeString(locale, {
-                      hour: '2-digit',
-                      minute: '2-digit',
-                    })} · ${formatUptimePct(slot.rate)}`
-              }
-            />
-          ))}
-        </div>
+          slotClassName='stolas-health-slot'
+        />
         <span className='stolas-health-history-caption'>
           {t('Past 24 hours')}
         </span>

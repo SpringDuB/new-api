@@ -47,6 +47,7 @@ export interface PricingToolbarProps {
   categoryCounts: ModelCategoryCounts
   onCategoryChange: (value: CategoryFilter) => void
   search?: React.ReactNode
+  activity?: React.ReactNode
   filteredCount: number
   sortBy: string
   onSortChange: (value: string) => void
@@ -89,6 +90,7 @@ export function PricingToolbar(props: PricingToolbarProps) {
             </span>{' '}
             {props.filteredCount === 1 ? t('model') : t('models')}
           </p>
+          {props.activity}
           {props.hasActiveFilters && (
             <Button
               type='button'

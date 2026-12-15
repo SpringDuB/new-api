@@ -43,6 +43,7 @@ import {
   getModelCategory,
   getModelCategoryLabels,
 } from '../lib/model-categories'
+import { parseModelDescription } from '../lib/model-documentation'
 import { isTokenBasedModel } from '../lib/model-helpers'
 import { MODEL_SQUARE_COLORS } from '../lib/model-square-display'
 import { formatPrice, formatRequestPrice } from '../lib/price'
@@ -50,12 +51,14 @@ import { taskPriceLabel, taskUsageUnitLabel } from '../lib/task-price-display'
 import type { PricingModel, PriceType, TokenUnit } from '../types'
 import { ImageSpecPanel } from './image-spec-panel'
 import { ModelBillingModeBadge } from './model-billing-mode-badge'
+import { ModelCapabilities } from './model-capabilities'
+import { ModelPerfBadge, type CatalogActivity } from './model-perf-badge'
 import { ModelPromotionBadge } from './model-promotion-badge'
 import { VideoSpecPanel } from './video-spec-panel'
 
 export interface ModelCardProps {
   model: PricingModel
-  cover?: string
+  activity?: CatalogActivity
   onClick: (modelName: string) => void
   priceRate?: number
   usdExchangeRate?: number
@@ -89,6 +92,13 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
   const { t, i18n } = useTranslation()
   const isDirectory = props.presentation === 'directory'
   const displayName = props.model.display_name || props.model.model_name
+  const description = useMemo(
+    () =>
+      isDirectory
+        ? parseModelDescription(props.model.description ?? '')
+        : undefined,
+    [isDirectory, props.model.description]
+  )
   const tokenUnit = props.tokenUnit ?? DEFAULT_TOKEN_UNIT
   const priceRate = props.priceRate ?? 1
   const usdExchangeRate = props.usdExchangeRate ?? 1
@@ -96,13 +106,14 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
   const isTokenBased = isTokenBasedModel(props.model)
   const tokenUnitLabel = tokenUnit === 'K' ? '1K' : '1M'
   const groups = props.model.enable_groups || []
+  const showGroup =
+    groups.length > 1 || (groups.length === 1 && groups[0] !== 'default')
   const endpoints = props.model.supported_endpoint_types || []
   const modelIconKey =
     props.model.icon?.trim() || props.model.vendor_icon?.trim()
   const modelIcon = modelIconKey
-    ? getLobeIcon(modelIconKey, isDirectory ? 16 : 28)
+    ? getLobeIcon(modelIconKey, isDirectory ? 20 : 28)
     : null
-  const vendorIconKey = props.model.vendor_icon?.trim()
   const initial = props.model.model_name?.charAt(0).toUpperCase() || '?'
   const isUnconfiguredTaskUsage = isUnconfiguredTaskUsageModel(props.model)
   const billingTime = useBillingTime(props.model.billing_expr)
@@ -110,10 +121,20 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
   const videoSpecs = props.model.video_specs
   const imageSpecs = props.model.image_specs
   const hasSpecs = !!videoSpecs?.length || !!imageSpecs?.length
-  const imageFallback = !hasSpecs && getModelCategory(props.model) === 'image'
+  const summary =
+    description?.summary ||
+    (!hasSpecs &&
+      description?.parameters
+        .find(
+          (field) =>
+            !field.unsupported &&
+            ['resolution', 'size', 'mode'].includes(field.name)
+        )
+        ?.description.split(/[;；\n]/, 1)[0])
+  const imageFallback =
+    !isDirectory && !hasSpecs && getModelCategory(props.model) === 'image'
   const inPanel = hasSpecs || imageFallback
   const tags = isDirectory ? [] : parseTags(props.model.tags)
-  const artwork = isDirectory ? props.cover : undefined
   const dynamicPriceOptions = useMemo(
     () => ({
       now: billingTime === undefined ? undefined : new Date(billingTime),
@@ -359,7 +380,7 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
     <div
       role='group'
       aria-label={t('Pricing')}
-      className='min-w-0 truncate text-xs'
+      className='stolas-model-prices flex min-w-0 flex-wrap gap-x-3 gap-y-1 text-xs'
     >
       {priceSummary}
     </div>
@@ -401,8 +422,8 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
     <CopyButton
       value={props.model.model_name}
       tooltip={t('Copy model name')}
-      className={isDirectory ? 'ms-auto size-5' : 'size-7'}
-      iconClassName={isDirectory ? 'size-3' : 'size-3.5'}
+      className={isDirectory ? 'size-6 shrink-0' : 'size-7'}
+      iconClassName='size-3.5'
     />
   )
 
@@ -411,7 +432,6 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
       role={isDirectory ? 'article' : undefined}
       aria-label={isDirectory ? displayName : undefined}
       data-highlight={props.model.square_display?.highlight || undefined}
-      data-artwork={artwork ? true : undefined}
       className={cn(
         'hover:ring-foreground/20 h-full min-w-0 gap-3 transition-colors',
         isDirectory && 'stolas-model-tile',
@@ -419,49 +439,6 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
           MODEL_SQUARE_COLORS[props.model.square_display.color ?? 'red'].ring
       )}
     >
-      {isDirectory && (
-        <div
-          data-slot='model-cover'
-          className={cn(
-            'stolas-model-cover',
-            artwork && 'stolas-model-artwork-frame'
-          )}
-        >
-          {artwork ? (
-            <img
-              className='stolas-model-cover-image'
-              src={artwork}
-              alt=''
-              width={640}
-              height={480}
-              loading='lazy'
-              decoding='async'
-            />
-          ) : (
-            <div aria-hidden='true' className='stolas-model-cover-icon'>
-              {(vendorIconKey && getLobeIcon(vendorIconKey, 48)) ||
-                (modelIconKey && getLobeIcon(modelIconKey, 48)) || (
-                  <span>{initial}</span>
-                )}
-            </div>
-          )}
-          {props.model.square_display?.badge && (
-            <div className='stolas-model-cover-promotion'>
-              <ModelPromotionBadge decoration={props.model.square_display} />
-            </div>
-          )}
-          {groups.length > 0 && (
-            <Badge
-              variant='secondary'
-              className='stolas-model-cover-group'
-              title={groups.join(', ')}
-            >
-              {groups[0]}
-              {groups.length > 1 && ` +${groups.length - 1}`}
-            </Badge>
-          )}
-        </div>
-      )}
       {!isDirectory && props.model.square_display?.badge && (
         <div className='px-4 pb-1'>
           <ModelPromotionBadge decoration={props.model.square_display} />
@@ -473,58 +450,91 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
           isDirectory && 'stolas-model-identity'
         )}
       >
-        {(!isDirectory || artwork) && (
+        <div
+          className={cn(
+            'flex min-w-0 gap-3',
+            isDirectory && 'stolas-model-identity-main'
+          )}
+        >
           <div
             aria-hidden
             className={cn(
               'bg-muted/50 flex shrink-0 items-center justify-center rounded-lg',
-              isDirectory ? 'size-6 rounded-md' : 'size-10'
+              isDirectory
+                ? 'stolas-model-card-icon size-10 rounded-xl'
+                : 'size-10'
             )}
           >
-            {(artwork && vendorIconKey && getLobeIcon(vendorIconKey, 16)) ||
-              modelIcon || (
-                <span className='text-muted-foreground text-sm font-bold'>
-                  {initial}
-                </span>
-              )}
+            {modelIcon || (
+              <span className='text-muted-foreground text-sm font-bold'>
+                {initial}
+              </span>
+            )}
           </div>
-        )}
-        <div className='min-w-0 flex-1'>
-          <h3
-            className={cn(
-              'text-[15px] leading-snug font-semibold',
-              !props.model.display_name && 'font-mono',
-              isDirectory ? 'truncate' : 'line-clamp-2 [overflow-wrap:anywhere]'
-            )}
-            title={displayName}
-          >
-            {displayName}
-          </h3>
-          {isDirectory ? (
-            <div className='stolas-model-meta'>
-              {artwork && (
+          <div className='min-w-0 flex-1'>
+            <div className='flex min-w-0 items-center gap-1.5'>
+              <h3
+                className={cn(
+                  'line-clamp-2 text-[15px] leading-snug font-semibold [overflow-wrap:anywhere]',
+                  !props.model.display_name && 'font-mono'
+                )}
+                title={displayName}
+              >
+                {displayName}
+              </h3>
+              {isDirectory &&
+                displayName === props.model.model_name &&
+                copyAction}
+              {isDirectory &&
+                (props.model.square_display?.badge || showGroup) && (
+                  <div className='stolas-model-card-flags'>
+                    {props.model.square_display?.badge && (
+                      <ModelPromotionBadge
+                        compact
+                        decoration={props.model.square_display}
+                      />
+                    )}
+                    {showGroup && (
+                      <Badge
+                        variant='secondary'
+                        className='stolas-model-card-group'
+                        title={groups.join(', ')}
+                      >
+                        {groups[0]}
+                        {groups.length > 1 && ` +${groups.length - 1}`}
+                      </Badge>
+                    )}
+                  </div>
+                )}
+            </div>
+            {isDirectory ? (
+              <div className='stolas-model-meta'>
                 <span className='stolas-model-category'>
                   {getModelCategoryLabels(t)[getModelCategory(props.model)]}
                 </span>
-              )}
-              <code
-                className='min-w-0 truncate font-mono'
-                title={props.model.model_name}
-              >
-                {props.model.model_name}
-              </code>
-              {copyAction}
-            </div>
-          ) : (
-            props.model.vendor_name && (
-              <p
-                className='text-muted-foreground mt-1 truncate text-xs'
-                title={props.model.vendor_name}
-              >
-                {props.model.vendor_name}
-              </p>
-            )
-          )}
+                {displayName !== props.model.model_name && (
+                  <>
+                    <code
+                      className='line-clamp-2 min-w-0 font-mono leading-4 [overflow-wrap:anywhere]'
+                      title={props.model.model_name}
+                    >
+                      {props.model.model_name}
+                    </code>
+                    {copyAction}
+                  </>
+                )}
+              </div>
+            ) : (
+              props.model.vendor_name && (
+                <p
+                  className='text-muted-foreground mt-1 truncate text-xs'
+                  title={props.model.vendor_name}
+                >
+                  {props.model.vendor_name}
+                </p>
+              )
+            )}
+          </div>
         </div>
         {!isDirectory && copyAction}
       </CardHeader>
@@ -534,7 +544,7 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
           isDirectory && 'stolas-model-content'
         )}
       >
-        {endpoints.includes(ARK_VIDEO_TYPE) && (
+        {!isDirectory && endpoints.includes(ARK_VIDEO_TYPE) && (
           <code className='text-muted-foreground text-xs break-all'>
             POST {ARK_VIDEO_PATH}
           </code>
@@ -543,6 +553,13 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
           <VideoSpecPanel
             key={props.model.model_name}
             specs={videoSpecs}
+            durationNote={
+              description?.parameters.find(
+                (field) =>
+                  !field.unsupported &&
+                  (field.name === 'seconds' || field.name === 'duration')
+              )?.description
+            }
             priceOptions={dynamicPriceOptions}
           />
         )}
@@ -553,45 +570,54 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
             priceOptions={dynamicPriceOptions}
           />
         )}
+        {isDirectory && !hasSpecs && (
+          <ModelCapabilities model={props.model} compact />
+        )}
         {imageFallback && (
           <div className='bg-muted/30 min-w-0 rounded-xl border px-3 py-2'>
             {pricing}
           </div>
         )}
-        <div
-          className={cn(
-            'flex min-w-0 flex-col gap-1.5',
-            isDirectory && 'stolas-model-description'
-          )}
-        >
-          <p
-            className={cn(
-              'text-muted-foreground text-[13px] leading-5 break-words',
-              isDirectory && !inPanel ? 'line-clamp-3' : 'line-clamp-2',
-              inPanel && 'text-xs leading-4'
+        {isDirectory ? (
+          <>
+            {summary && (!hasSpecs || summary.length <= 72) && (
+              <p className='text-muted-foreground line-clamp-2 text-xs leading-5 [overflow-wrap:anywhere]'>
+                {summary}
+              </p>
             )}
-          >
-            {props.model.description || t('No description available.')}
-          </p>
-          {(isDirectory || hasSpecs) && promotionNote}
-          {tags.length > 0 && (
-            <div
-              role='group'
-              aria-label={t('Tags')}
-              className='text-muted-foreground flex min-w-0 items-baseline gap-1.5 text-xs'
-            >
-              <span className='shrink-0'>{t('Tags')}</span>
-              <span className='truncate' title={tags.join(', ')}>
-                {tags.slice(0, 2).join(', ')}
-              </span>
-              {tags.length > 2 && (
-                <span className='shrink-0' title={tags.slice(2).join(', ')}>
-                  +{tags.length - 2}
-                </span>
+            {promotionNote}
+          </>
+        ) : (
+          <div className='flex min-w-0 flex-col gap-1.5'>
+            <p
+              className={cn(
+                'text-muted-foreground text-[13px] leading-5 break-words',
+                'line-clamp-2',
+                inPanel && 'text-xs leading-4'
               )}
-            </div>
-          )}
-        </div>
+            >
+              {props.model.description || t('No description available.')}
+            </p>
+            {hasSpecs && promotionNote}
+            {tags.length > 0 && (
+              <div
+                role='group'
+                aria-label={t('Tags')}
+                className='text-muted-foreground flex min-w-0 items-baseline gap-1.5 text-xs'
+              >
+                <span className='shrink-0'>{t('Tags')}</span>
+                <span className='truncate' title={tags.join(', ')}>
+                  {tags.slice(0, 2).join(', ')}
+                </span>
+                {tags.length > 2 && (
+                  <span className='shrink-0' title={tags.slice(2).join(', ')}>
+                    +{tags.length - 2}
+                  </span>
+                )}
+              </div>
+            )}
+          </div>
+        )}
         {!inPanel && pricing}
         {!isDirectory && (groups.length > 0 || endpoints.length > 0) && (
           <dl
@@ -649,7 +675,16 @@ export const ModelCard = memo(function ModelCard(props: ModelCardProps) {
           isDirectory && 'stolas-model-footer'
         )}
       >
-        {detailsAction}
+        {isDirectory && props.activity ? (
+          <ModelPerfBadge
+            activity={props.activity}
+            modelName={props.model.model_name}
+          >
+            {detailsAction}
+          </ModelPerfBadge>
+        ) : (
+          detailsAction
+        )}
       </CardFooter>
     </Card>
   )

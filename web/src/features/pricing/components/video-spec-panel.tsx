@@ -16,7 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { ImageIcon, Music2, ScanFace, Video } from 'lucide-react'
+import { ImageIcon, Music2, ScanFace, Timer, Video } from 'lucide-react'
 import { useState, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -63,7 +63,7 @@ function MaterialLimits({
     <div
       role='group'
       aria-label={t('Reference material limits')}
-      className='flex flex-wrap items-center gap-1'
+      className='stolas-material-limits flex flex-wrap items-center gap-1'
     >
       {sum === 0 && <Badge variant='outline'>{t('No reference files')}</Badge>}
       {materials.map(({ kind, label, Icon }, index) => {
@@ -176,11 +176,62 @@ function outputPrice(
   return min === max ? min : `${min} – ${max}`
 }
 
+// Only explicit output ranges and choices belong here. A default or a reference
+// clip limit does not establish what durations a model can generate.
+function videoDurationLabel(
+  rows: CatalogVideoSpec[],
+  note: string | undefined,
+  locale?: string
+) {
+  const controls = rows[0]?.controls
+  let values: number[]
+  let separator = '–'
+  if (rows.some((row) => row.controls)) {
+    if (
+      !controls ||
+      rows.some(
+        (row) =>
+          row.controls?.minSeconds !== controls.minSeconds ||
+          row.controls.maxSeconds !== controls.maxSeconds
+      )
+    ) {
+      return
+    }
+    values = [controls.minSeconds, controls.maxSeconds]
+  } else {
+    const field = note?.split(/[;；\n]/, 1)[0]
+    const range = field?.match(
+      /(?<![\d.])(\d+)\s*[–—~-]\s*(\d+)\s*(?:秒|s(?:econds?)?\b)/i
+    )
+    if (range) {
+      values = [Number(range[1]), Number(range[2])]
+    } else {
+      const choices =
+        field?.match(
+          /(?<![\d.])(\d+(?:\s*\/\s*\d+)+)\s*(?:秒|s(?:econds?)?\b)/i
+        ) ??
+        field?.match(
+          /(?:可选|固定(?:为)?|fixed(?: at)?)\s*(\d+)\s*(?:秒|s(?:econds?)?\b)/i
+        )
+      if (!choices) return
+      values = choices[1].split('/').map(Number)
+      separator = ' / '
+    }
+  }
+  if (!values.every((value) => Number.isSafeInteger(value) && value > 0)) return
+  if (separator === '–' && values[0] > values[1]) return
+  return [...new Set(values)]
+    .map((value) => formatNumber(value, locale))
+    .join(separator)
+}
+
 export function VideoSpecPanel({
   specs,
+  durationNote,
   priceOptions,
 }: {
   specs: CatalogVideoSpec[]
+  durationNote?: string
   priceOptions: DynamicPriceOptions
 }) {
   const { t, i18n } = useTranslation()
@@ -238,8 +289,11 @@ export function VideoSpecPanel({
     resolutionPrices.set(spec.resolution, rate.amount)
   }
   const showResolutionPrices = new Set(resolutionPrices.values()).size > 1
+  const durationLabel =
+    !activeDuration &&
+    videoDurationLabel(rows, durationNote, toIntlLocale(i18n.language))
   const controls = (
-    <>
+    <div className='flex flex-wrap items-center gap-x-4 gap-y-1.5'>
       <SpecOptions
         label={t('Output resolution')}
         values={resolutions}
@@ -257,6 +311,21 @@ export function VideoSpecPanel({
             : undefined
         }
       />
+      {durationLabel && (
+        <span
+          className='flex items-center gap-1 text-xs'
+          title={t('Video duration')}
+        >
+          <Timer
+            aria-hidden='true'
+            className='text-muted-foreground size-3.5'
+          />
+          <span className='sr-only'>{t('Video duration')}</span>
+          <span className='font-medium tabular-nums'>
+            {durationLabel} {t('s')}
+          </span>
+        </span>
+      )}
       {activeDuration && (
         <SpecOptions
           label={t('Duration')}
@@ -266,7 +335,7 @@ export function VideoSpecPanel({
           display={(value) => durations.get(value) ?? value}
         />
       )}
-    </>
+    </div>
   )
   return (
     <div className='grid min-w-0 gap-2'>

@@ -145,7 +145,7 @@ function ImageMaterialLimits({ spec }: { spec: CatalogImageSpec }) {
     <div
       role='group'
       aria-label={t('Reference material limits')}
-      className='flex flex-wrap gap-1'
+      className='stolas-material-limits flex flex-wrap gap-1'
     >
       <Badge variant='outline' className='gap-1 font-normal'>
         <ImageIcon aria-hidden='true' />

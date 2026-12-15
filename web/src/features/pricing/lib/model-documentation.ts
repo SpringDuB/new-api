@@ -32,13 +32,7 @@ export type DocumentedParameter = {
   fromCatalog?: boolean
 }
 
-/** Resolve authored notes and structured catalog capabilities without using billing facts as inputs. */
-export function getDocumentedParameters(
-  model: PricingModel,
-  t: TFunction = translate,
-  locale?: string
-): DocumentedParameter[] {
-  const description = model.description ?? ''
+export function parseModelDescription(description = '') {
   const matches = [
     ...description.matchAll(/(?:^|[\n;；])\s*([a-z][a-z0-9_]*)\s*[：:]\s*/g),
   ]
@@ -64,6 +58,16 @@ export function getDocumentedParameters(
       }
     })
     .filter((parameter) => parameter.description.length > 0)
+  return { summary: description.slice(0, matches[0]?.index).trim(), parameters }
+}
+
+/** Resolve authored notes and structured catalog capabilities without using billing facts as inputs. */
+export function getDocumentedParameters(
+  model: PricingModel,
+  t: TFunction = translate,
+  locale?: string
+): DocumentedParameter[] {
+  const { parameters } = parseModelDescription(model.description ?? '')
   for (const parameter of getVideoDocumentedParameters(
     model.video_specs ?? [],
     t,
