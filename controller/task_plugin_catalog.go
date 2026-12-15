@@ -39,6 +39,8 @@ type taskModelConfigTable struct {
 }
 
 type taskModelConfigState struct {
+	SourceChannel int                    `json:"-"`
+	Loaded        *jsplugin.LoadedPlugin `json:"-"`
 	Revision      string                 `json:"revision"`
 	Meta          jsplugin.Meta          `json:"meta"`
 	Tables        []taskModelConfigTable `json:"tables"`
@@ -73,6 +75,7 @@ func compiledModelConfig(ctx context.Context, key, source string) (taskModelConf
 	if err != nil {
 		return state, err
 	}
+	state.Loaded = loaded
 	state.Meta = loaded.Meta
 	state.DriverVersion = loaded.Meta.Version
 	state.Offers = strings.Count(source, offerStart) == 1 && strings.Count(source, offerEnd) == 1 && loaded.Engine.HasExport("listPricingOffers")
@@ -315,7 +318,7 @@ func prepareTaskModelConfig(ctx context.Context, state taskModelConfigState, edi
 			preview.Removed = append(preview.Removed, name)
 		}
 	}
-	preview.Channels, err = model.PreviewTaskModelCatalog(state.Meta.Key, state.Meta.ChannelTypes, state.Routes, next.Routes)
+	preview.Channels, err = model.PreviewTaskModelCatalog(state.Meta.Key, state.Meta.ChannelTypes, state.Routes, next.Routes, state.SourceChannel)
 	if err != nil {
 		return preview, release, err
 	}
@@ -365,23 +368,29 @@ func UpdateTaskModelConfig(c *gin.Context) {
 			common.ApiErrorT(c, "The channel changes no longer match the preview. Preview again.")
 			return
 		}
-		var factory *model.TaskPlugin
-		var activeHash string
-		if state.Active == nil {
-			factory = &model.TaskPlugin{Key: release.Key, APIVersion: state.Meta.APIVersion, Version: state.Meta.Version, Source: model.LongText(state.Source), SourceHash: state.Revision, Active: true, Enabled: true}
-		} else {
-			activeHash = state.Active.SourceHash
-		}
-		if err = model.PublishTaskModelCatalog(release, activeHash, factory, state.Meta.ChannelTypes, state.Routes, preview.State.Routes, preview.Channels); err != nil {
+		if err = publishModelConfig(c.Request.Context(), state, preview, release); err != nil {
 			common.ApiError(c, err)
 			return
 		}
-		if err = syncTaskPluginsOnceContext(c.Request.Context()); err != nil {
-			common.ApiError(c, err)
-			return
-		}
-		model.InitChannelCache()
 		recordManageAudit(c, "task_plugin.model_configuration.publish", map[string]any{"plugin": release.Key, "version": release.Version, "entries": len(request.Edits), "added": preview.Added, "removed": preview.Removed})
 	}
 	common.ApiSuccess(c, preview)
+}
+
+func publishModelConfig(ctx context.Context, state taskModelConfigState, preview taskModelConfigPreview, release model.TaskPlugin) error {
+	var factory *model.TaskPlugin
+	var activeHash string
+	if state.Active == nil {
+		factory = &model.TaskPlugin{Key: release.Key, APIVersion: state.Meta.APIVersion, Version: state.Meta.Version, Source: model.LongText(state.Source), SourceHash: state.Revision, Active: true, Enabled: true}
+	} else {
+		activeHash = state.Active.SourceHash
+	}
+	if err := model.PublishTaskModelCatalog(release, activeHash, factory, state.Meta.ChannelTypes, state.Routes, preview.State.Routes, state.SourceChannel, preview.Channels); err != nil {
+		return err
+	}
+	if err := syncTaskPluginsOnceContext(ctx); err != nil {
+		return err
+	}
+	model.InitChannelCache()
+	return nil
 }

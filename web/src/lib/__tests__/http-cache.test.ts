@@ -16,7 +16,8 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { AxiosError, type AxiosAdapter } from 'axios'
+import { waitFor } from '@testing-library/react'
+import { AxiosError, CanceledError, type AxiosAdapter } from 'axios'
 import { afterEach, expect, it, vi } from 'vitest'
 
 import { api, getNotice } from '../api'
@@ -62,6 +63,54 @@ it('a retry after 404 revalidates HTTP caches instead of accepting a stored erro
     expect(directives).toContain('no-cache')
     expect(directives).toContain('no-store')
   }
+})
+
+it('does not reuse a canceled GET when React Query remounts it', async () => {
+  const pending: Array<() => void> = []
+  const adapter = vi.fn<AxiosAdapter>(
+    (config) =>
+      new Promise((resolve, reject) => {
+        const onAbort = () => reject(new CanceledError('canceled', config))
+        config.signal?.addEventListener?.('abort', onAbort, { once: true })
+        pending.push(() => {
+          config.signal?.removeEventListener?.('abort', onAbort)
+          resolve({
+            data: { success: true, data: { models: [] } },
+            status: 200,
+            statusText: 'OK',
+            headers: {},
+            config,
+          })
+        })
+      })
+  )
+  api.defaults.adapter = adapter
+
+  const firstController = new AbortController()
+  const first = api.get('/api/plugin/task/lecapi/monitor', {
+    signal: firstController.signal,
+    skipErrorHandler: true,
+  })
+  const firstRejected = expect(first).rejects.toMatchObject({
+    code: 'ERR_CANCELED',
+  })
+  await waitFor(() => expect(adapter).toHaveBeenCalledTimes(1))
+
+  firstController.abort()
+  const secondController = new AbortController()
+  const second = api.get('/api/plugin/task/lecapi/monitor', {
+    signal: secondController.signal,
+    skipErrorHandler: true,
+  })
+  await waitFor(() => expect(adapter).toHaveBeenCalledTimes(2))
+  await firstRejected
+
+  const resolveSecond = pending[1]
+  expect(resolveSecond).toBeDefined()
+  resolveSecond?.()
+  await expect(second).resolves.toMatchObject({
+    data: { success: true, data: { models: [] } },
+  })
 })
 
 it('public notices keep their existing ETag revalidation policy', async () => {

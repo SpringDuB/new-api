@@ -386,6 +386,20 @@ func newAccessTokenScopeTestEngine(t *testing.T) *gin.Engine {
 	return engine
 }
 
+func TestLecAPIMonitorRequiresPluginPermissions(t *testing.T) {
+	engine := newAccessTokenScopeTestEngine(t)
+	const path = "/api/plugin/task/lecapi/monitor"
+	for method, scope := range map[string]string{"GET": "plugin:read", "POST": "plugin:write"} {
+		rule, ok := middleware.AccessTokenRouteRule(method + " " + path)
+		require.True(t, ok)
+		assert.Equal(t, "scope", rule.Kind())
+		assert.Equal(t, scope, rule.Scope())
+		rec := httptest.NewRecorder()
+		engine.ServeHTTP(rec, httptest.NewRequest(method, path, nil))
+		assert.Equal(t, http.StatusUnauthorized, rec.Code)
+	}
+}
+
 func TestAccessTokenRouteRulesCoverEveryDashboardRoute(t *testing.T) {
 	engine := newAccessTokenScopeTestEngine(t)
 	exempt := map[string]bool{}

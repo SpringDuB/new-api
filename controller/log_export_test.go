@@ -56,14 +56,24 @@ func seedExportLogs(t *testing.T, mainDB *gorm.DB, logDB *gorm.DB, now int64) {
 	t.Helper()
 	require.NoError(t, mainDB.Create(&model.Channel{Id: 9, Name: "primary"}).Error)
 	logs := []model.Log{
-		{UserId: 1, Username: "alice", CreatedAt: now - 3600, Type: model.LogTypeConsume, ModelName: "gpt-a", ChannelId: 9, Quota: 10, RequestId: "a-1", Other: `{"admin_info":{"use_channel":["9"]}}`},
-		{UserId: 2, Username: "bob", CreatedAt: now - 1800, Type: model.LogTypeConsume, ModelName: "gpt-b", ChannelId: 9, Quota: 20, RequestId: "b-1"},
+		{UserId: 1, Username: "alice", CreatedAt: now - 3600, Type: model.LogTypeConsume, ModelName: "gpt-a", ChannelId: 9, Quota: 10, RequestId: "a-1", Other: "{\"admin_info\":{\"use_channel\":[\"9\"]},\"task_id\":\"a-task\",\"stream_status\":{\"status\":\"ok\"}}"},
+		{UserId: 2, Username: "bob", CreatedAt: now - 1800, Type: model.LogTypeConsume, ModelName: "gpt-b", ChannelId: 9, Quota: 20, RequestId: "b-1", Other: "{\"task_id\":\"b-task\",\"stream_status\":{\"status\":\"error\"}}"},
 		{UserId: 1, Username: "alice", CreatedAt: now - 60, Type: model.LogTypeError, ModelName: "gpt-a", RequestId: "a-2"},
 		{UserId: 1, Username: "alice", CreatedAt: now - 400*24*3600, Type: model.LogTypeConsume, ModelName: "gpt-a", RequestId: "a-old"},
 	}
 	for i := range logs {
 		require.NoError(t, logDB.Create(&logs[i]).Error)
 	}
+	tasks := []model.Task{
+		{TaskID: "task-model-a", UserId: 1, SubmitTime: now - 3000, Properties: model.Properties{OriginModelName: "task-model"}},
+		{TaskID: "task-model-b", UserId: 1, SubmitTime: now - 2000, Properties: model.Properties{OriginModelName: "task-model"}},
+		{TaskID: "video-model", UserId: 1, SubmitTime: now - 1000, Properties: model.Properties{OriginModelName: "video-model"}},
+		{TaskID: "old-model", UserId: 1, SubmitTime: now - 400*24*3600, Properties: model.Properties{OriginModelName: "old-model"}},
+	}
+	for i := range tasks {
+		require.NoError(t, mainDB.Create(&tasks[i]).Error)
+	}
+	require.NoError(t, mainDB.Create(&model.Midjourney{UserId: 1, MjId: "mj-task", Action: "IMAGINE", SubmitTime: (now - 500) * 1000}).Error)
 }
 
 func useLogExportDatabases(t *testing.T, mainDB *gorm.DB, logDB *gorm.DB, mainType common.DatabaseType, logType common.DatabaseType) {
@@ -107,7 +117,7 @@ func TestLogExportDatabaseMatrix(t *testing.T) {
 				mainType = common.DatabaseTypeSQLite
 			}
 			useLogExportDatabases(t, mainDB, db, mainType, tc.typ)
-			require.NoError(t, mainDB.AutoMigrate(&model.Channel{}))
+			require.NoError(t, mainDB.AutoMigrate(&model.Channel{}, &model.Task{}, &model.Midjourney{}))
 			if tc.kind == "clickhouse" {
 				t.Setenv("LOG_SQL_DSN", isolatedDSN)
 				require.NoError(t, model.InitLogDB())
@@ -128,6 +138,26 @@ func TestLogExportDatabaseMatrix(t *testing.T) {
 			listed := callLogHandler(t, GetUserLogs, 1, common.RoleCommonUser, query)[0]
 			require.Equal(t, true, listed["success"])
 			assert.EqualValues(t, 2, listed["data"].(map[string]any)["total"])
+			filtered := callLogHandler(t, GetUserLogs, 1, common.RoleCommonUser, query+"&task_id=a-task&status=success")[0]
+			require.Equal(t, true, filtered["success"])
+			assert.EqualValues(t, 1, filtered["data"].(map[string]any)["total"])
+			filtered = callLogHandler(t, GetUserLogs, 2, common.RoleCommonUser, query+"&task_id=b-task&status=failed")[0]
+			require.Equal(t, true, filtered["success"])
+			assert.EqualValues(t, 1, filtered["data"].(map[string]any)["total"])
+			filtered = callLogHandler(t, GetUserLogs, 1, common.RoleCommonUser, query+"&task_id=a-task&status=failed")[0]
+			require.Equal(t, true, filtered["success"])
+			assert.Zero(t, filtered["data"].(map[string]any)["total"])
+
+			modelsQuery := fmt.Sprintf("start_timestamp=%d&end_timestamp=%d", now-2*24*3600, now+3600)
+			allModels := callLogHandler(t, GetAllLogModels, 3, common.RoleAdminUser, modelsQuery)[0]
+			require.Equal(t, true, allModels["success"])
+			assert.Equal(t, []any{"gpt-a", "gpt-b", "mj_imagine", "task-model", "video-model"}, allModels["data"])
+			userModels := callLogHandler(t, GetUserLogModels, 1, common.RoleCommonUser, modelsQuery)[0]
+			require.Equal(t, true, userModels["success"])
+			assert.Equal(t, []any{"gpt-a", "mj_imagine", "task-model", "video-model"}, userModels["data"])
+			userModels = callLogHandler(t, GetUserLogModels, 2, common.RoleCommonUser, modelsQuery)[0]
+			require.Equal(t, true, userModels["success"])
+			assert.Equal(t, []any{"gpt-b"}, userModels["data"])
 			listed = callLogHandler(t, GetAllLogs, 3, common.RoleAdminUser, query+"&username=alice")[0]
 			require.Equal(t, true, listed["success"])
 			assert.EqualValues(t, 2, listed["data"].(map[string]any)["total"])
@@ -154,7 +184,7 @@ func TestLogExportRules(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	db, _ := newAuditTestDatabase(t, "sqlite", "")
 	useLogExportDatabases(t, db, db, common.DatabaseTypeSQLite, common.DatabaseTypeSQLite)
-	require.NoError(t, db.AutoMigrate(&model.Channel{}, &model.Log{}, &model.QuotaData{}))
+	require.NoError(t, db.AutoMigrate(&model.Channel{}, &model.Log{}, &model.QuotaData{}, &model.Task{}, &model.Midjourney{}))
 	now := time.Now().Unix()
 	seedExportLogs(t, db, db, now)
 	logSetting := operation_setting.GetLogSetting()

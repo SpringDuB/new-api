@@ -24,6 +24,8 @@ func logFilterFromQuery(c *gin.Context, admin bool) model.LogFilter {
 		StartTimestamp:    startTimestamp,
 		EndTimestamp:      endTimestamp,
 		ModelName:         c.Query("model_name"),
+		TaskID:            c.Query("task_id"),
+		Status:            c.Query("status"),
 		TokenName:         c.Query("token_name"),
 		Group:             c.Query("group"),
 		RequestId:         c.Query("request_id"),
@@ -34,6 +36,29 @@ func logFilterFromQuery(c *gin.Context, admin bool) model.LogFilter {
 		filter.Channel, _ = strconv.Atoi(c.Query("channel"))
 	}
 	return filter
+}
+
+func GetAllLogModels(c *gin.Context) {
+	getLogModels(c, true)
+}
+
+func GetUserLogModels(c *gin.Context) {
+	getLogModels(c, false)
+}
+
+func getLogModels(c *gin.Context, admin bool) {
+	startTimestamp, _ := strconv.ParseInt(c.Query("start_timestamp"), 10, 64)
+	endTimestamp, _ := strconv.ParseInt(c.Query("end_timestamp"), 10, 64)
+	userID := 0
+	if !admin {
+		userID = c.GetInt("id")
+	}
+	models, err := model.GetLogModels(userID, startTimestamp, endTimestamp)
+	if err != nil {
+		common.ApiErrorT(c, "Failed to query logs")
+		return
+	}
+	common.ApiSuccess(c, models)
 }
 
 // limitLogTimeRange returns the start of a log or dashboard search kept within
@@ -209,7 +234,8 @@ func GetLogsStat(c *gin.Context) {
 	modelName := c.Query("model_name")
 	channel, _ := strconv.Atoi(c.Query("channel"))
 	group := c.Query("group")
-	stat, err := model.SumUsedQuota(logType, startTimestamp, endTimestamp, modelName, username, tokenName, channel, group)
+	taskID := c.Query("task_id")
+	stat, err := model.SumUsedQuota(logType, startTimestamp, endTimestamp, modelName, username, tokenName, channel, group, taskID, c.Query("status"))
 	if err != nil {
 		common.ApiError(c, err)
 		return
@@ -243,7 +269,8 @@ func GetLogsSelfStat(c *gin.Context) {
 	modelName := c.Query("model_name")
 	channel, _ := strconv.Atoi(c.Query("channel"))
 	group := c.Query("group")
-	quotaNum, err := model.SumUsedQuota(logType, startTimestamp, endTimestamp, modelName, username, tokenName, channel, group)
+	taskID := c.Query("task_id")
+	quotaNum, err := model.SumUsedQuota(logType, startTimestamp, endTimestamp, modelName, username, tokenName, channel, group, taskID, c.Query("status"))
 	if err != nil {
 		common.ApiError(c, err)
 		return

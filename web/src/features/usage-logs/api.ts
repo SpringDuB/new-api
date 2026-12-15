@@ -30,6 +30,8 @@ import type {
   GetLogsResponse,
   GetLogStatsParams,
   GetLogStatsResponse,
+  GetLogModelsParams,
+  GetLogModelsResponse,
   GetMidjourneyLogsParams,
   GetTaskLogsParams,
   TaskArtifactsResponse,
@@ -92,6 +94,17 @@ export const getLogStats = (params: GetLogStatsParams = {}) =>
 export const getUserLogStats = (
   params: Omit<GetLogStatsParams, 'username' | 'channel'> = {}
 ) => fetchLogStats('/api/log', params, false)
+
+export async function getLogModels(
+  params: GetLogModelsParams,
+  isAdmin: boolean
+): Promise<GetLogModelsResponse> {
+  const queryParams = buildQueryParams({ ...params })
+  const response = await api.get<GetLogModelsResponse>(
+    `/api/log/${isAdmin ? 'models' : 'self/models'}?${queryParams}`
+  )
+  return response.data
+}
 
 /**
  * Stream the logs matching params, newest first. The server sends one JSON

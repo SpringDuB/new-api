@@ -152,13 +152,12 @@ function NavBadge({ children }: { children: ReactNode }) {
  */
 function SidebarMenuLink({ item, href }: { item: NavLink; href: string }) {
   const { isMobile, setOpenMobile } = useSidebar()
+  const isActive = !item.external && checkIsActive(href, item)
   return (
     <SidebarMenuItem>
       <SidebarMenuButton
-        isActive={!item.external && checkIsActive(href, item)}
-        aria-current={
-          !item.external && checkIsActive(href, item) ? 'page' : undefined
-        }
+        isActive={isActive}
+        aria-current={isActive ? 'page' : undefined}
         tooltip={item.title}
         render={
           item.external ? (
@@ -171,6 +170,7 @@ function SidebarMenuLink({ item, href }: { item: NavLink; href: string }) {
           ) : (
             <Link
               to={item.url}
+              activeOptions={item.exact ? { exact: true } : undefined}
               preload={isMobile ? false : undefined}
               onClick={() => setOpenMobile(false)}
             />

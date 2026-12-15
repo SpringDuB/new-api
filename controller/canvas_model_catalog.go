@@ -153,6 +153,9 @@ func canvasCatalogTags(decoration model.ModelSquareDecoration) []canvasCatalogTa
 }
 
 var canvasFamilySeparators = regexp.MustCompile(`[^a-z0-9]+`)
+var canvasVersionedBrands = map[string]string{
+	"kling": "Kling", "vidu": "Vidu", "veo": "Veo", "sora": "Sora", "grok": "Grok", "pixverse": "PixVerse",
+}
 
 // Public display names help classify gateway aliases (e.g. ac-image-2).
 // Match a specific variant before falling back to the site's broader series.
@@ -172,13 +175,27 @@ func canvasModelFamily(id, name, series string) string {
 			return family.label
 		}
 	}
-	if series == "" {
-		switch strings.ToLower(id) {
-		case "mf-magi-2", "mg-magi-2", "magi-2-per-second", "vm-magi2", "fh-magi2":
-			return "Magi-2"
+	// A square editor's explicit series wins over automatic grouping for
+	// new providers. Match the product, not a list of known channel prefixes.
+	if series != "" {
+		return series
+	}
+	for _, family := range []struct{ key, label string }{
+		{"magi-2", "Magi-2"}, {"magi2", "Magi-2"},
+		{"happywan", "HappyWan"}, {"happy-wan", "HappyWan"},
+		{"happyhorse", "HappyHorse"}, {"happy-horse", "HappyHorse"},
+		{"midjourney", "Midjourney"}, {"video-upscale", "画质与人脸工具"}, {"face-processing", "画质与人脸工具"},
+	} {
+		if strings.Contains(label, "-"+family.key+"-") {
+			return family.label
 		}
 	}
-	return series
+	for word := range strings.SplitSeq(label, "-") {
+		if brand := canvasVersionedBrands[strings.TrimRight(word, "0123456789")]; brand != "" {
+			return brand
+		}
+	}
+	return ""
 }
 
 // The model library's endpoints aggregate across channels (including plugin

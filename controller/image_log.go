@@ -418,7 +418,7 @@ func GetUserImageLogs(c *gin.Context) { getImageLogs(c, false) }
 
 func getImageLogs(c *gin.Context, admin bool) {
 	page := common.GetPageQuery(c)
-	params := model.ImageLogQuery{TaskID: c.Query("task_id"), ChannelID: c.Query("channel_id"), StartTimestamp: c.Query("start_timestamp"), EndTimestamp: c.Query("end_timestamp")}
+	params := model.ImageLogQuery{TaskID: c.Query("task_id"), ModelName: c.Query("model_name"), Status: c.Query("status"), ChannelID: c.Query("channel_id"), StartTimestamp: c.Query("start_timestamp"), EndTimestamp: c.Query("end_timestamp")}
 	if !admin {
 		params.UserID = c.GetInt("id")
 		params.ChannelID = ""

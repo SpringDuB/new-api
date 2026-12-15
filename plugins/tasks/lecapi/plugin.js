@@ -69,14 +69,13 @@ function validateConfigVideoSpec(spec, key, previous) {
     throw new Error("Use a new model ID when changing its protocol or billing unit: " + key);
 }
 // @end model-config.js
-// LecAPI public media catalog and pricing snapshot: 2026-12-02.
+// LecAPI public media catalog and pricing snapshot: 2026-12-14.
 // Sources: https://api.lecapi.net/api/media-models/catalog, /api/pricing, and authenticated /v1/models.
-// Catalog version: sha256:c67c74cc24f52e622e51e4f2d926627d7962bf7dc74fe418fb5f32e61c5898e2.
+// Catalog version: sha256:157886883713980fc1ee7a4e8d0c68e502e1d43c95c2849a06d5e4e973978fea.
 // Pricing version: a42d372ccf0b5dd13ecf71203521f9d2.
 // New routes were cross-checked against public pricing and the authenticated /v1/models list.
 // The catalog determines media kinds; this plugin serves only image and video generation.
-// Standalone model pricing: published CNY price +20%, with a temporary ¥0.50 per-request markup cap.
-// Seedance pools publish their own platform prices for the 1:1 CNY setup.
+// Prices use the platform’s 1:1 CNY accounting unit. Apply the fixed fee once to each upstream rate.
 // Retired profiles remain readable for historical tasks but cannot accept new submissions.
 // TinySnow Image 2 follows its Base64-only docs rather than the url capability.
 // Missing or unverifiable prices remain unconfigured.
@@ -3427,12 +3426,7 @@ const FIXED_VIDEO_OUTPUTS = {
   "lec-vw-seedance-2-0-fast": { resolution: "720p", duration: 15 },
 };
 
-// Seedance vendor IDs and costs verified against LecAPI's authenticated model
-// list, media catalog and public pricing on 2026-12-06. These IDs are private
-// pool routes. Keep the existing Seedance-facing names and retail prices.
-// MJS charges for reference clip duration. Only its text, image and audio
-// generation requests are included until that input fee is metered by the pool.
-const QN_VIDEO_ROUTES = {
+const QN_VIDEO_MODELS = {
   "lec-ap-qn-2-5-yz": {
     kind: "video", icon: "Doubao.Color",
     tags: ["image", "video", "audio", "per_second"],
@@ -3687,6 +3681,22 @@ const QN_VIDEO_ROUTES = {
       audios: { type: "array", constraints: { max_items: 10, url_schemes: ["https"] } },
     },
     billing: { billing_unit: "second", resolution_prices: { "1080p": 0.6, "480p": 0.28, "720p": 0.44 }, video_reference_prices: { "1080p": 1.2, "480p": 0.56, "720p": 0.88 } },
+  },
+  "lec-mg-qn-2-5": {
+    kind: "video", icon: "QN.Color",
+    tags: ["image", "video", "audio", "per_request"],
+    face_policy: "native",
+    fixedOutput: { resolution: "720p" },
+    parameters: {
+      prompt: { type: "string", required: true, maxLength: 20000 },
+      duration: { type: "integer", required: true, default: 5, min: 5, max: 30 },
+      aspect_ratio: { type: "enum", default: "16:9", values: ["21:9", "16:9", "4:3", "1:1", "3:4", "9:16"] },
+      resolution: { type: "enum", default: "720p", values: ["720p"] },
+      images: { type: "array", constraints: { max_items: 30, url_schemes: ["https"] } },
+      videos: { type: "array", constraints: { max_items: 10, url_schemes: ["https"] } },
+      audios: { type: "array", constraints: { max_items: 10, url_schemes: ["https"] } },
+    },
+    billing: { billing_unit: "request", resolution_prices: { "720p": 4.5 } },
   },
   "lec-mg-qn-2-5-6": {
     kind: "video", icon: "Doubao.Color",
@@ -4005,35 +4015,98 @@ const QN_VIDEO_ROUTES = {
   },
 };
 
-// The older profiles are retained for polling and historical usage settlement.
-const LEGACY_SEEDANCE_WIRE = /^lec-.*(?:seedance|sd)-2-[05](?:-|$)/;
+// Seedance routes were renamed upstream from Seedance to QN. Keep the old
+// profiles queryable for historical tasks, but never use them for new work.
+const LEGACY_SEEDANCE_WIRE = /^lec-(?:.*-)?(?:seedance|sd)-2-[05](?:-|$)/i;
 for (const [wire, profile] of Object.entries(MODELS)) {
   if (LEGACY_SEEDANCE_WIRE.test(wire)) profile.retired = true;
 }
-for (const [wire, profile] of Object.entries(QN_VIDEO_ROUTES)) {
+for (const [wire, profile] of Object.entries(QN_VIDEO_MODELS)) {
   MODELS[wire] = profile;
   if (profile.fixedOutput) FIXED_VIDEO_OUTPUTS[wire] = profile.fixedOutput;
 }
+// Upstream QN replaced the old Seedance spelling for the token-priced AP route.
+// Keep the historical Seedance wire readable, but publish and submit through QN.
+MODELS["lec-ap-qn-2-5-ot"] = {
+  ...MODELS["lec-ap-seedance-2-5-ot"],
+  name: "Seedance 2.5 官转（AP）",
+  retired: false,
+};
 
-// Private vendor IDs are submitted only through their public pool.
-const INTERNAL_VIDEO_MODELS = new Set([
-  ...Object.keys(QN_VIDEO_ROUTES),
-  "lec-qora-seedance-2-5-flash", "lec-vg-sd-2-0-mini-cc",
-  "lec-rs-seedance-2-0-fast", "lec-vw-seedance-2-0-fast", "lec-vg-seedance-2-0-full-933",
-  "lec-vp-seedance-2-0-fast", "lec-jw-seedance-2-0-fast", "lec-mw-seedance-2-0-fast-stable", "lec-vg-sd-2-0-900-720p-fast", "lec-vg-sd-2-0-900-720p-mini",
-]);
-// The operator edits the same upstream profile data the request builder uses.
-const configuredRoutes = configureModelTable("routes", Object.fromEntries(Object.entries(MODELS).map(([wire, profile]) => [wire, {
-  ...profile,
-  ...(FIXED_VIDEO_OUTPUTS[wire] ? { fixedOutput: FIXED_VIDEO_OUTPUTS[wire] } : {}),
-  ...(INTERNAL_VIDEO_MODELS.has(wire) ? { privateRoute: true } : {}),
-  ...(["lec-sl-midjourney", "lec-sl-midjourney-niji", "lec-ty-seedream-5-pro", "lec-ty-seedream-5-5"].includes(wire) ? { asyncImage: true } : {}),
-}])), { kind: "mediaRoutes", retire: true, optional: ["capabilityTemplate", "publicId"] }, (profile, wire, previous) => {
+// Newly published routable image and video models from the authenticated catalog.
+const UPSTREAM_CATALOG_MODELS = {
+  "lec-ac-image-2": {"kind":"image","displayName":"Image 2（AC）","icon":"OpenAI","tags":["image","per_request"],"parameters":{"prompt":{"type":"string","required":true,"constraints":{}},"aspect_ratio":{"type":"enum","default":"16:9","values":["1:1","16:9","9:16","4:3","3:4","3:2","2:3"],"constraints":{}},"resolution":{"type":"enum","default":"1K","values":["1K","2K","4K"],"constraints":{}},"output_format":{"type":"enum","default":"jpeg","values":["jpeg","png"],"constraints":{}},"output_compression":{"type":"integer","min":0,"max":100,"constraints":{}},"background":{"type":"enum","default":"auto","values":["auto","transparent","opaque"],"constraints":{}},"response_format":{"type":"enum","default":"url","values":["url","b64_json"],"constraints":{}},"images":{"type":"array","constraints":{"max_items":16,"url_schemes":["https"],"mime_types":["image/png","image/jpeg","image/webp"],"max_bytes":52428799}},"mask":{"type":"string","constraints":{"url_schemes":["https"],"mime_types":["image/png"]}},"input_fidelity":{"type":"enum","default":"low","values":["low","high"],"constraints":{}}},"billing":{"billing_unit":"request","price_per_request":0.08,"resolution_prices":{"1K":0.08,"2K":0.08,"4K":0.08}},"max_reference_images":16},
+  "lec-ac-image-2-5-flare": {"kind":"image","displayName":"Image 2.5 Flare（AC）","icon":"OpenAI","tags":["image","per_request"],"parameters":{"prompt":{"type":"string","required":true,"constraints":{},"maxLength":32000},"aspect_ratio":{"type":"enum","default":"16:9","values":["1:1","16:9","9:16","4:3","3:4","3:2","2:3"],"constraints":{}},"resolution":{"type":"enum","default":"1K","values":["1K","2K","4K"],"constraints":{}},"output_format":{"type":"enum","default":"jpeg","values":["jpeg","png"],"constraints":{}},"output_compression":{"type":"integer","min":0,"max":100,"constraints":{}},"background":{"type":"enum","default":"auto","values":["auto","transparent","opaque"],"constraints":{}},"response_format":{"type":"enum","default":"url","values":["url","b64_json"],"constraints":{}},"images":{"type":"array","constraints":{"max_items":16,"url_schemes":["https"],"mime_types":["image/png","image/jpeg","image/webp"],"max_bytes":52428799}},"mask":{"type":"string","constraints":{"url_schemes":["https"],"mime_types":["image/png"]}},"input_fidelity":{"type":"enum","default":"low","values":["low","high"],"constraints":{}}},"billing":{"billing_unit":"request","price_per_request":0.05,"resolution_prices":{"1K":0.05,"2K":0.1,"4K":0.1}},"max_reference_images":16},
+  "lec-ac-image-2-5-sunburst": {"kind":"image","displayName":"Image 2.5 Sunburst（AC）","icon":"OpenAI","tags":["image","per_request"],"parameters":{"prompt":{"type":"string","required":true,"constraints":{},"maxLength":32000},"aspect_ratio":{"type":"enum","default":"16:9","values":["1:1","16:9","9:16","4:3","3:4","3:2","2:3"],"constraints":{}},"resolution":{"type":"enum","default":"1K","values":["1K","2K","4K"],"constraints":{}},"output_format":{"type":"enum","default":"jpeg","values":["jpeg","png"],"constraints":{}},"output_compression":{"type":"integer","min":0,"max":100,"constraints":{}},"background":{"type":"enum","default":"auto","values":["auto","transparent","opaque"],"constraints":{}},"response_format":{"type":"enum","default":"url","values":["url","b64_json"],"constraints":{}},"images":{"type":"array","constraints":{"max_items":16,"url_schemes":["https"],"mime_types":["image/png","image/jpeg","image/webp"],"max_bytes":52428799}},"mask":{"type":"string","constraints":{"url_schemes":["https"],"mime_types":["image/png"]}},"input_fidelity":{"type":"enum","default":"low","values":["low","high"],"constraints":{}}},"billing":{"billing_unit":"request","price_per_request":0.05,"resolution_prices":{"1K":0.05,"2K":0.1,"4K":0.1}},"max_reference_images":16},
+  "lec-aj-happywan-preview": {"kind":"video","displayName":"HappyWan Preview（AJ）","icon":"AlibabaCloud.Color","tags":["multi","image","video","audio"],"parameters":{"prompt":{"type":"string","constraints":{},"maxLength":20000},"duration":{"type":"integer","default":5,"min":2,"max":45,"step":1,"constraints":{"allow_auto":true}},"aspect_ratio":{"type":"enum","default":"adaptive","values":["adaptive","21:9","16:9","4:3","1:1","3:4","9:16"],"constraints":{}},"resolution":{"type":"enum","default":"720p","values":["480p","720p","1080p"],"constraints":{}},"images":{"type":"array","constraints":{"max_items":50,"url_schemes":["https"]}},"videos":{"type":"array","constraints":{"max_items":10,"url_schemes":["https"]}},"audios":{"type":"array","constraints":{"max_items":10,"url_schemes":["https"]}},"reference_task_type":{"type":"enum","default":"auto","values":["auto","reference","extend"],"constraints":{}},"return_last_frame":{"type":"boolean","constraints":{}},"output_format":{"type":"enum","default":"mp4","values":["mp4","mov"],"constraints":{}},"first_frame":{"type":"string","constraints":{"url_schemes":["https"]}},"last_frame":{"type":"string","constraints":{"url_schemes":["https"]}}},"billing":{"billing_unit":"second","resolution_prices":{"1080p":0.75,"480p":0.21,"720p":0.39},"equivalent_second_price":0.39},"max_reference_images":50},
+  "lec-am-gemini-omni-1-2-flash": {"kind":"video","displayName":"Gemini Omni 1.2 Flash（AM）","icon":"Gemini.Color","tags":["multi","image"],"parameters":{"prompt":{"type":"string","required":true,"constraints":{},"maxLength":20000},"duration":{"type":"integer","default":5,"min":3,"max":15,"constraints":{}},"aspect_ratio":{"type":"enum","default":"9:16","values":["9:16","16:9"],"constraints":{}},"resolution":{"type":"enum","default":"720p","values":["720p","1080p"],"constraints":{}},"images":{"type":"array","required":true,"constraints":{"min_items":1,"max_items":3,"url_schemes":["https"]}},"videos":{"type":"array","constraints":{"max_items":0,"url_schemes":["https"]}},"audios":{"type":"array","constraints":{"max_items":0,"url_schemes":["https"]}}},"billing":{"billing_unit":"request","price_per_request":1,"resolution_prices":{"1080p":1.3,"720p":1}},"max_reference_total":3,"max_reference_images":3},
+  "lec-am-happywan-hh": {"kind":"video","displayName":"HappyWan HH（AM）","icon":"AlibabaCloud.Color","tags":["discount","multi","image","video","audio"],"parameters":{"prompt":{"type":"string","required":true,"constraints":{},"maxLength":15000},"duration":{"type":"integer","default":5,"min":4,"max":45,"constraints":{}},"aspect_ratio":{"type":"enum","default":"16:9","values":["16:9","9:16","3:4","4:3","1:1","21:9"],"constraints":{}},"resolution":{"type":"enum","default":"480p","values":["480p","720p"],"constraints":{}},"images":{"type":"array","constraints":{"max_items":50,"url_schemes":["https"]}},"videos":{"type":"array","constraints":{"max_items":10,"url_schemes":["https"]}},"audios":{"type":"array","constraints":{"max_items":10,"url_schemes":["https"]}},"first_frame":{"type":"string","constraints":{"url_schemes":["https"]}},"last_frame":{"type":"string","constraints":{"url_schemes":["https"]}}},"billing":{"billing_unit":"request","price_per_request":3,"resolution_prices":{"480p":3,"720p":4.5},"video_reference_prices":{"480p":6,"720p":9}},"max_reference_total":70,"max_reference_images":50,"bill_reference_videos":true},
+  "lec-ap-qn-2-5-yz": {"kind":"video","displayName":"QN 2.5（AP）","icon":"QN.Color","tags":["per_second"],"parameters":{"prompt":{"type":"string","required":true,"constraints":{}},"duration":{"type":"integer","default":5,"min":4,"max":30,"step":1,"constraints":{}},"aspect_ratio":{"type":"enum","default":"16:9","values":["16:9","9:16","1:1","4:3","3:4","4:5","5:4","21:9","9:21"],"constraints":{}},"resolution":{"type":"enum","default":"480p","values":["480p","720p","1080p"],"constraints":{}},"videos":{"type":"array","constraints":{"max_items":10,"url_schemes":["https"]}},"images":{"type":"array","constraints":{"max_items":30,"url_schemes":["https"]}},"audios":{"type":"array","constraints":{"max_items":10,"url_schemes":["https"]}}},"billing":{"billing_unit":"second","resolution_prices":{"1080p":1.75,"480p":0.32,"720p":0.45},"equivalent_second_price":0.32},"max_reference_images":30,"face_policy":"supported"},
+  "lec-gt-happywan": {"kind":"video","displayName":"HappyWan（官渠）","icon":"AlibabaCloud.Color","tags":["multi","image","video","audio"],"parameters":{"prompt":{"type":"string","required":true,"constraints":{},"maxLength":20000},"duration":{"type":"integer","default":5,"min":4,"max":45,"step":1,"constraints":{}},"aspect_ratio":{"type":"enum","default":"16:9","values":["16:9","9:16","4:3","3:4","1:1","21:9","adaptive"],"constraints":{}},"resolution":{"type":"enum","default":"720p","values":["480p","720p","1080p"],"constraints":{}},"images":{"type":"array","constraints":{"max_items":50,"url_schemes":["https"]}},"videos":{"type":"array","constraints":{"max_items":10,"url_schemes":["https"]}},"audios":{"type":"array","constraints":{"max_items":10,"url_schemes":["https"]}},"first_frame":{"type":"string","constraints":{"url_schemes":["https"]}},"last_frame":{"type":"string","constraints":{"url_schemes":["https"]}},"omni_reference_task_type":{"type":"enum","default":"auto","values":["auto","reference","edit","extend"],"constraints":{}}},"billing":{"billing_unit":"second","resolution_prices":{"1080p":0.5,"480p":0.14,"720p":0.26},"equivalent_second_price":0.26},"max_reference_images":50,"max_reference_video_seconds":45,"audio_requires_image_or_video":true},
+  "lec-gt-happywan-prime": {"kind":"video","displayName":"HappyWan Prime（官渠）","icon":"AlibabaCloud.Color","tags":["multi","image","video","audio"],"parameters":{"prompt":{"type":"string","required":true,"constraints":{},"maxLength":20000},"duration":{"type":"integer","default":5,"min":4,"max":45,"step":1,"constraints":{}},"aspect_ratio":{"type":"enum","default":"16:9","values":["16:9","9:16","4:3","3:4","1:1","21:9","adaptive"],"constraints":{}},"resolution":{"type":"enum","default":"720p","values":["480p","720p","1080p"],"constraints":{}},"images":{"type":"array","constraints":{"max_items":50,"url_schemes":["https"]}},"videos":{"type":"array","constraints":{"max_items":10,"url_schemes":["https"]}},"audios":{"type":"array","constraints":{"max_items":10,"url_schemes":["https"]}},"first_frame":{"type":"string","constraints":{"url_schemes":["https"]}},"last_frame":{"type":"string","constraints":{"url_schemes":["https"]}},"omni_reference_task_type":{"type":"enum","default":"auto","values":["auto","reference","edit","extend"],"constraints":{}}},"billing":{"billing_unit":"second","resolution_prices":{"1080p":0.77,"480p":0.22,"720p":0.4},"equivalent_second_price":0.4},"max_reference_images":50,"max_reference_video_seconds":45,"audio_requires_image_or_video":true},
+  "lec-gt-qn-2-0-fast-sdj": {"kind":"video","displayName":"QN 2.0 Fast SDJ（官渠）","icon":"QN.Color","tags":["multi","image","video","audio"],"parameters":{"prompt":{"type":"string","constraints":{},"maxLength":20000},"duration":{"type":"integer","default":5,"min":4,"max":15,"step":1,"constraints":{"allow_auto":true}},"aspect_ratio":{"type":"enum","default":"16:9","values":["16:9","9:16","4:3","3:4","1:1","21:9","adaptive"],"constraints":{}},"resolution":{"type":"enum","default":"720p","values":["480p","720p"],"constraints":{}},"images":{"type":"array","constraints":{"max_items":9,"url_schemes":["https"]}},"videos":{"type":"array","constraints":{"max_items":3,"url_schemes":["https"]}},"audios":{"type":"array","constraints":{"max_items":3,"url_schemes":["https"]}},"first_frame":{"type":"string","constraints":{"url_schemes":["https"]}},"last_frame":{"type":"string","constraints":{"url_schemes":["https"]}}},"billing":{"billing_unit":"second","resolution_prices":{"480p":0.1589,"720p":0.2236},"equivalent_second_price":0.2236},"max_reference_images":9,"audio_requires_image_or_video":true},
+  "lec-gt-qn-2-0-full-sdj": {"kind":"video","displayName":"QN 2.0 满血 SDJ（官渠）","icon":"QN.Color","tags":["multi","image","video","audio"],"parameters":{"prompt":{"type":"string","constraints":{},"maxLength":20000},"duration":{"type":"integer","default":5,"min":4,"max":15,"step":1,"constraints":{"allow_auto":true}},"aspect_ratio":{"type":"enum","default":"16:9","values":["16:9","9:16","4:3","3:4","1:1","21:9","adaptive"],"constraints":{}},"resolution":{"type":"enum","default":"720p","values":["480p","720p","1080p","4k"],"constraints":{}},"images":{"type":"array","constraints":{"max_items":9,"url_schemes":["https"]}},"videos":{"type":"array","constraints":{"max_items":3,"url_schemes":["https"]}},"audios":{"type":"array","constraints":{"max_items":3,"url_schemes":["https"]}},"first_frame":{"type":"string","constraints":{"url_schemes":["https"]}},"last_frame":{"type":"string","constraints":{"url_schemes":["https"]}}},"billing":{"billing_unit":"second","resolution_prices":{"1080p":0.6618,"480p":0.2236,"4k":1.8236,"720p":0.2706},"equivalent_second_price":0.2706,"video_reference_prices":{"1080p":1.0824,"4k":2.8236,"480p":0,"720p":0}},"max_reference_images":9,"audio_requires_image_or_video":true,"bill_reference_videos":true},
+  "lec-gt-qn-2-0-mini-sdj": {"kind":"video","displayName":"QN 2.0 Mini SDJ（官渠）","icon":"QN.Color","tags":["multi","image","video","audio"],"parameters":{"prompt":{"type":"string","constraints":{},"maxLength":20000},"duration":{"type":"integer","default":5,"min":4,"max":15,"step":1,"constraints":{"allow_auto":true}},"aspect_ratio":{"type":"enum","default":"16:9","values":["16:9","9:16","4:3","3:4","1:1","21:9","adaptive"],"constraints":{}},"resolution":{"type":"enum","default":"720p","values":["480p","720p"],"constraints":{}},"images":{"type":"array","constraints":{"max_items":9,"url_schemes":["https"]}},"videos":{"type":"array","constraints":{"max_items":3,"url_schemes":["https"]}},"audios":{"type":"array","constraints":{"max_items":3,"url_schemes":["https"]}},"first_frame":{"type":"string","constraints":{"url_schemes":["https"]}},"last_frame":{"type":"string","constraints":{"url_schemes":["https"]}}},"billing":{"billing_unit":"second","resolution_prices":{"480p":0.1118,"720p":0.153},"equivalent_second_price":0.153},"max_reference_images":9,"audio_requires_image_or_video":true},
+  "lec-gt-qn-2-5-flash-sdj": {"kind":"video","displayName":"QN 2.5 Flash SDJ（官渠）","icon":"QN.Color","tags":["multi","image","video","audio"],"parameters":{"prompt":{"type":"string","constraints":{},"maxLength":20000},"duration":{"type":"integer","default":5,"min":4,"max":30,"step":1,"constraints":{"allow_auto":true}},"aspect_ratio":{"type":"enum","default":"16:9","values":["16:9","9:16","4:3","3:4","1:1","21:9","adaptive"],"constraints":{}},"resolution":{"type":"enum","default":"720p","values":["480p","720p"],"constraints":{}},"images":{"type":"array","constraints":{"max_items":30,"url_schemes":["https"]}},"videos":{"type":"array","constraints":{"max_items":5,"url_schemes":["https"]}},"audios":{"type":"array","constraints":{"max_items":10,"url_schemes":["https"]}},"first_frame":{"type":"string","constraints":{"url_schemes":["https"]}},"last_frame":{"type":"string","constraints":{"url_schemes":["https"]}},"omni_reference_task_type":{"type":"enum","default":"auto","values":["auto","reference","edit"],"constraints":{}}},"billing":{"billing_unit":"second","resolution_prices":{"480p":0.2118,"720p":0.3412},"equivalent_second_price":0.3412},"max_reference_images":30,"audio_requires_image_or_video":true},
+  "lec-gt-qn-2-5-full-sdj": {"kind":"video","displayName":"QN 2.5 满血 SDJ（官渠）","icon":"QN.Color","tags":["multi","image","video","audio"],"parameters":{"prompt":{"type":"string","constraints":{},"maxLength":20000},"duration":{"type":"integer","default":5,"min":4,"max":30,"step":1,"constraints":{"allow_auto":true}},"aspect_ratio":{"type":"enum","default":"16:9","values":["16:9","9:16","4:3","3:4","1:1","21:9","adaptive"],"constraints":{}},"resolution":{"type":"enum","default":"720p","values":["480p","720p","1080p","4k"],"constraints":{}},"images":{"type":"array","constraints":{"max_items":30,"url_schemes":["https"]}},"videos":{"type":"array","constraints":{"max_items":10,"url_schemes":["https"]}},"audios":{"type":"array","constraints":{"max_items":10,"url_schemes":["https"]}},"first_frame":{"type":"string","constraints":{"url_schemes":["https"]}},"last_frame":{"type":"string","constraints":{"url_schemes":["https"]}},"omni_reference_task_type":{"type":"enum","default":"auto","values":["auto","reference","edit","extend"],"constraints":{}}},"billing":{"billing_unit":"second","resolution_prices":{"1080p":1.4118,"480p":0.2471,"4k":3.3765,"720p":0.3883},"equivalent_second_price":0.3883,"video_reference_prices":{"1080p":1.8589,"4k":4.5295,"720p":0.4,"480p":0}},"max_reference_images":30,"audio_requires_image_or_video":true,"bill_reference_videos":true},
+  "lec-gt-wan-3-0": {"kind":"video","displayName":"Wan 3.0（官渠）","icon":"AlibabaCloud.Color","tags":["full","multi","image","video","audio","per_second"],"parameters":{"prompt":{"type":"string","required":true,"constraints":{}},"duration":{"type":"integer","default":5,"min":2,"max":30,"step":1,"constraints":{"allow_auto":true}},"resolution":{"type":"enum","default":"720p","values":["480p","720p","1080p"],"constraints":{}},"aspect_ratio":{"type":"enum","default":"adaptive","values":["adaptive","auto","16:9","9:16","1:1","4:3","3:4","21:9"],"constraints":{}},"first_frame":{"type":"string","constraints":{"url_schemes":["https"]}},"last_frame":{"type":"string","constraints":{"url_schemes":["https"]}},"images":{"type":"array","constraints":{"max_items":10,"url_schemes":["https"]}},"videos":{"type":"array","constraints":{"max_items":5,"url_schemes":["https"]}},"audios":{"type":"array","constraints":{"max_items":5,"url_schemes":["https"]}}},"billing":{"billing_unit":"second","resolution_prices":{"1080p":0.5,"480p":0.15,"720p":0.26},"equivalent_second_price":0.26},"max_reference_images":10},
+  "lec-gt-wan-3-0-prime": {"kind":"video","displayName":"Wan 3.0 Prime（官渠）","icon":"AlibabaCloud.Color","tags":["full","multi","image","video","audio","per_second"],"parameters":{"prompt":{"type":"string","required":true,"constraints":{}},"duration":{"type":"integer","default":5,"min":2,"max":30,"step":1,"constraints":{"allow_auto":true}},"resolution":{"type":"enum","default":"720p","values":["480p","720p","1080p"],"constraints":{}},"aspect_ratio":{"type":"enum","default":"adaptive","values":["adaptive","auto","16:9","9:16","1:1","4:3","3:4","21:9"],"constraints":{}},"first_frame":{"type":"string","constraints":{"url_schemes":["https"]}},"last_frame":{"type":"string","constraints":{"url_schemes":["https"]}},"images":{"type":"array","constraints":{"max_items":10,"url_schemes":["https"]}},"videos":{"type":"array","constraints":{"max_items":5,"url_schemes":["https"]}},"audios":{"type":"array","constraints":{"max_items":5,"url_schemes":["https"]}}},"billing":{"billing_unit":"second","resolution_prices":{"1080p":0.97,"480p":0.25,"720p":0.5},"equivalent_second_price":0.5},"max_reference_images":10},
+  "lec-hc-qn-2-5-t": {"kind":"video","displayName":"QN 2.5 T（HC）","icon":"QN.Color","tags":["720p","image","audio"],"parameters":{"prompt":{"type":"string","required":true,"constraints":{},"maxLength":15000},"duration":{"type":"integer","required":true,"default":5,"min":5,"max":30,"step":1,"constraints":{}},"aspect_ratio":{"type":"enum","default":"16:9","values":["16:9","9:16","1:1"],"constraints":{}},"images":{"type":"array","constraints":{"max_items":30,"url_schemes":["https"]}},"videos":{"type":"array","constraints":{"max_items":0,"url_schemes":["https"]}},"audios":{"type":"array","constraints":{"max_items":10,"url_schemes":["https"]}}},"billing":{"billing_unit":"request","price_per_request":5.5,"resolution_prices":{"720p":5.5}},"max_reference_total":40,"max_reference_images":30,"face_policy":"native"},
+  "lec-jl-kling-4": {"kind":"video","displayName":"Kling 4.0（JL）","icon":"Kling.Color","tags":["multi","image","video"],"parameters":{"prompt":{"type":"string","required":true,"constraints":{},"maxLength":5000},"duration":{"type":"integer","default":5,"min":3,"max":30,"step":1,"constraints":{}},"aspect_ratio":{"type":"enum","default":"16:9","values":["16:9","9:16","1:1","21:9","adaptive"],"constraints":{}},"resolution":{"type":"enum","default":"720p","values":["720p","1080p"],"constraints":{}},"images":{"type":"array","constraints":{"max_items":7,"url_schemes":["https"],"mime_types":["image/png","image/jpeg"],"max_bytes":31457280}},"videos":{"type":"array","constraints":{"max_items":1,"url_schemes":["https"],"mime_types":["video/mp4","video/quicktime"],"max_bytes":314572800}},"audios":{"type":"array","constraints":{"max_items":0,"url_schemes":["https"],"mime_types":["audio/mpeg","audio/wav","audio/x-wav"],"max_bytes":52428800}}},"billing":{"billing_unit":"second","resolution_prices":{"1080p":0.2,"720p":0.14},"equivalent_second_price":0.14},"max_reference_total":7,"max_reference_images":7},
+  "lec-jw-qn-2-5-full": {"kind":"video","displayName":"QN 2.5 满血（JW）","icon":"QN.Color","tags":["image","video","audio","720p"],"parameters":{"prompt":{"type":"string","required":true,"constraints":{},"maxLength":20000},"duration":{"type":"integer","default":5,"min":5,"max":30,"step":1,"constraints":{}},"aspect_ratio":{"type":"enum","default":"16:9","values":["16:9","9:16","1:1","4:3","3:4","21:9","auto"],"constraints":{}},"images":{"type":"array","constraints":{"max_items":30,"url_schemes":["https"]}},"videos":{"type":"array","constraints":{"max_items":10,"url_schemes":["https"]}},"audios":{"type":"array","constraints":{"max_items":10,"url_schemes":["https"]}}},"billing":{"billing_unit":"request","price_per_request":4,"resolution_prices":{"720p":4}},"max_reference_total":50,"max_reference_images":30},
+  "lec-jw-qn-2-5-flash": {"kind":"video","displayName":"QN 2.5 Flash（JW）","icon":"QN.Color","tags":["image","video","audio","720p"],"parameters":{"prompt":{"type":"string","required":true,"constraints":{},"maxLength":20000},"duration":{"type":"integer","default":5,"min":5,"max":30,"step":1,"constraints":{}},"aspect_ratio":{"type":"enum","default":"16:9","values":["16:9","9:16","1:1","4:3","3:4","21:9","auto"],"constraints":{}},"images":{"type":"array","constraints":{"max_items":10,"url_schemes":["https"]}},"videos":{"type":"array","constraints":{"max_items":5,"url_schemes":["https"]}},"audios":{"type":"array","constraints":{"max_items":5,"url_schemes":["https"]}}},"billing":{"billing_unit":"request","price_per_request":2.5,"resolution_prices":{"720p":2.5}},"max_reference_total":20,"max_reference_images":10,"max_reference_video_total_seconds":30,"max_reference_audio_total_seconds":30},
+  "lec-kr-image-2-5-flare": {"kind":"image","displayName":"Image 2.5 Flare（KR）","icon":"OpenAI","tags":["per_request","multi","image"],"parameters":{"prompt":{"type":"string","required":true,"constraints":{}},"images":{"type":"array","constraints":{"max_items":16,"url_schemes":["https"],"mime_types":["image/png","image/jpeg","image/webp"]}},"n":{"type":"integer","default":1,"min":1,"max":1,"constraints":{}},"aspect_ratio":{"type":"enum","default":"1:1","values":["1:1","16:9","9:16","4:3","3:4","3:2","2:3"],"constraints":{}},"resolution":{"type":"enum","default":"2K","values":["2K","4K"],"constraints":{}},"response_format":{"type":"enum","default":"url","values":["url","b64_json"],"constraints":{}}},"billing":{"billing_unit":"request","price_per_request":0.01,"resolution_prices":{"2K":0.01,"4K":0.01}},"max_reference_images":16},
+  "lec-kr-image-2-5-sunburst": {"kind":"image","displayName":"Image 2.5 Sunburst（KR）","icon":"OpenAI","tags":["per_request","multi","image"],"parameters":{"prompt":{"type":"string","required":true,"constraints":{}},"images":{"type":"array","constraints":{"max_items":16,"url_schemes":["https"],"mime_types":["image/png","image/jpeg","image/webp"]}},"n":{"type":"integer","default":1,"min":1,"max":1,"constraints":{}},"aspect_ratio":{"type":"enum","default":"1:1","values":["1:1","16:9","9:16","4:3","3:4","3:2","2:3"],"constraints":{}},"resolution":{"type":"enum","default":"2K","values":["2K","4K"],"constraints":{}},"response_format":{"type":"enum","default":"url","values":["url","b64_json"],"constraints":{}}},"billing":{"billing_unit":"request","price_per_request":0.01,"resolution_prices":{"2K":0.01,"4K":0.01}},"max_reference_images":16},
+  "lec-kr-image-2-6-flare": {"kind":"image","displayName":"Image 2.6 Flare（KR）","icon":"OpenAI","tags":["per_request","multi","image"],"parameters":{"prompt":{"type":"string","required":true,"constraints":{}},"images":{"type":"array","constraints":{"max_items":16,"url_schemes":["https"],"mime_types":["image/png","image/jpeg","image/webp"]}},"n":{"type":"integer","default":1,"min":1,"max":1,"constraints":{}},"aspect_ratio":{"type":"enum","default":"1:1","values":["1:1","16:9","9:16","4:3","3:4","3:2","2:3"],"constraints":{}},"resolution":{"type":"enum","default":"2K","values":["2K","4K"],"constraints":{}},"response_format":{"type":"enum","default":"url","values":["url","b64_json"],"constraints":{}}},"billing":{"billing_unit":"request","price_per_request":0.02,"resolution_prices":{"2K":0.02,"4K":0.02}},"max_reference_images":16},
+  "lec-kr-image-2-6-sunburst": {"kind":"image","displayName":"Image 2.6 Sunburst（KR）","icon":"OpenAI","tags":["per_request","multi","image"],"parameters":{"prompt":{"type":"string","required":true,"constraints":{}},"images":{"type":"array","constraints":{"max_items":16,"url_schemes":["https"],"mime_types":["image/png","image/jpeg","image/webp"]}},"n":{"type":"integer","default":1,"min":1,"max":1,"constraints":{}},"aspect_ratio":{"type":"enum","default":"1:1","values":["1:1","16:9","9:16","4:3","3:4","3:2","2:3"],"constraints":{}},"resolution":{"type":"enum","default":"2K","values":["2K","4K"],"constraints":{}},"response_format":{"type":"enum","default":"url","values":["url","b64_json"],"constraints":{}}},"billing":{"billing_unit":"request","price_per_request":0.02,"resolution_prices":{"2K":0.02,"4K":0.02}},"max_reference_images":16},
+  "lec-mf-gemini-omni-1-2-flash": {"kind":"video","displayName":"Gemini Omni 1.2 Flash（MF）","icon":"Gemini.Color","tags":["flash","per_request","multi","image","video"],"parameters":{"prompt":{"type":"string","required":true,"constraints":{},"maxLength":5000},"duration":{"type":"integer","default":5,"min":3,"max":15,"step":1,"constraints":{}},"aspect_ratio":{"type":"enum","default":"16:9","values":["16:9","9:16","auto"],"constraints":{}},"resolution":{"type":"enum","default":"720p","values":["720p","1080p","4k","360p"],"constraints":{}},"images":{"type":"array","constraints":{"max_items":10}},"videos":{"type":"array","constraints":{"max_items":3}},"first_frame":{"type":"string","constraints":{"url_schemes":["https"]}},"last_frame":{"type":"string","constraints":{"url_schemes":["https"]}}},"billing":{"billing_unit":"request","price_per_request":1.5,"resolution_prices":{"1080p":1.5,"360p":1.5,"4k":1.5,"720p":1.5}},"max_reference_total":13,"max_reference_images":10},
+  "lec-mm-qn-2-5-full": {"kind":"video","displayName":"QN 2.5 满血（MM）","icon":"QN.Color","tags":["30-ref","full","per_request","720p","image","video","audio"],"parameters":{"prompt":{"type":"string","required":true,"constraints":{}},"duration":{"type":"integer","default":5,"min":5,"max":30,"step":1,"constraints":{}},"aspect_ratio":{"type":"enum","default":"16:9","values":["auto","16:9","9:16","1:1","4:3","3:4","21:9"],"constraints":{}},"images":{"type":"array","constraints":{"max_items":30,"url_schemes":["https"]}},"videos":{"type":"array","constraints":{"max_items":10,"url_schemes":["https"]}},"audios":{"type":"array","constraints":{"max_items":10,"url_schemes":["https"]}}},"billing":{"billing_unit":"request","price_per_request":4.5,"resolution_prices":{"720p":4.5}},"max_reference_total":50,"max_reference_images":30},
+  "lec-ms-minimax-h3-image": {"kind":"image","displayName":"MiniMax-H3 Image（MS）","icon":"Minimax.Color","tags":["per_request","image"],"parameters":{"prompt":{"type":"string","required":true,"constraints":{}},"aspect_ratio":{"type":"enum","default":"1:1","values":["1:1","16:9","9:16","4:3","3:4","3:2","2:3","21:9","3:1","1:3"],"constraints":{}},"resolution":{"type":"enum","default":"1K","values":["1K","2K","4K"],"constraints":{}},"quality":{"type":"enum","default":"auto","values":["auto","low","medium","high"],"constraints":{}},"images":{"type":"array","constraints":{"max_items":3,"url_schemes":["https"],"mime_types":["image/png","image/jpeg","image/webp"]}}},"billing":{"billing_unit":"request","price_per_request":0.05,"resolution_prices":{"1K":0.05,"2K":0.05,"4K":0.05}},"max_reference_images":3},
+  "lec-mw-happywan-deal": {"kind":"video","displayName":"HappyWan（MW）","icon":"AlibabaCloud.Color","tags":["multi","image","video","audio"],"parameters":{"prompt":{"type":"string","required":true,"constraints":{},"maxLength":20000},"duration":{"type":"integer","default":5,"min":4,"max":45,"step":1,"constraints":{}},"resolution":{"type":"enum","default":"480p","values":["480p","720p","1080p"],"constraints":{}},"aspect_ratio":{"type":"enum","default":"16:9","values":["16:9","9:16","1:1","4:3","3:4","21:9"],"constraints":{}},"images":{"type":"array","constraints":{"max_items":50,"url_schemes":["http","https"]}},"videos":{"type":"array","constraints":{"max_items":10,"url_schemes":["http","https"]}},"audios":{"type":"array","constraints":{"max_items":10,"url_schemes":["http","https"]}}},"billing":{"billing_unit":"second","resolution_prices":{"1080p":0.45,"480p":0.14,"720p":0.2},"equivalent_second_price":0.14},"max_reference_total":70,"max_reference_images":50},
+  "lec-mw-midjourney-8-2": {"kind":"image","displayName":"Midjourney 8.2（MW）","icon":"Midjourney","tags":["1K","image","per_request"],"parameters":{"prompt":{"type":"string","required":true,"constraints":{},"maxLength":8000},"aspect_ratio":{"type":"enum","default":"1:1","values":["1:1","16:9","9:16","4:3","3:4"],"constraints":{}},"resolution":{"type":"enum","default":"1K","values":["1K"],"constraints":{}},"images":{"type":"array","constraints":{"max_items":5,"url_schemes":["http","https"]}},"iw":{"type":"number","min":0,"max":3,"constraints":{}},"sref":{"type":"array","constraints":{"max_items":5,"url_schemes":["http","https"]}},"sw":{"type":"integer","min":0,"max":1000,"constraints":{}},"oref":{"type":"string","constraints":{}},"ow":{"type":"integer","min":0,"max":1000,"constraints":{}},"negative_prompt":{"type":"string","constraints":{}},"stylize":{"type":"integer","min":0,"max":1000,"constraints":{}},"chaos":{"type":"integer","min":0,"max":100,"constraints":{}},"weird":{"type":"integer","min":0,"max":3000,"constraints":{}},"seed":{"type":"integer","min":0,"max":4294967295,"constraints":{}},"exp":{"type":"integer","min":0,"max":100,"constraints":{}},"raw":{"type":"boolean","constraints":{}},"tile":{"type":"boolean","constraints":{}},"draft":{"type":"boolean","constraints":{}},"response_format":{"type":"enum","default":"url","values":["url","b64_json"],"constraints":{}}},"billing":{"billing_unit":"request","price_per_request":0.2},"max_reference_images":5,"asyncImage":true},
+  "lec-mw-vidu-q4": {"kind":"video","displayName":"Vidu Q4 标准版（MW）","icon":"Vidu.Color","tags":["multi","image","audio"],"parameters":{"prompt":{"type":"string","required":true,"constraints":{},"maxLength":5000},"duration":{"type":"integer","default":5,"min":4,"max":10,"step":1,"constraints":{}},"resolution":{"type":"enum","default":"720p","values":["720p","1080p"],"constraints":{}},"aspect_ratio":{"type":"enum","default":"1:1","values":["1:1","16:9","9:16","4:3","3:4","21:9"],"constraints":{}},"images":{"type":"array","constraints":{"max_items":15,"url_schemes":["http","https"]}},"videos":{"type":"array","constraints":{"max_items":0,"url_schemes":["http","https"]}},"audios":{"type":"array","constraints":{"max_items":3,"url_schemes":["http","https"]}}},"billing":{"billing_unit":"request","price_per_request":0.7,"resolution_prices":{"1080p":1,"720p":0.7}},"max_reference_total":18,"max_reference_images":15},
+  "lec-nw-grok-video-1-5": {"kind":"video","displayName":"Grok Video 1.5（NW）","icon":"XAI","tags":["multi","image"],"parameters":{"prompt":{"type":"string","required":true,"constraints":{},"maxLength":10000},"duration":{"type":"integer","default":6,"min":4,"max":15,"step":1,"constraints":{}},"aspect_ratio":{"type":"enum","default":"16:9","values":["16:9","9:16","1:1","4:3","3:4","3:2","2:3"],"constraints":{}},"resolution":{"type":"enum","default":"720p","values":["720p","480p","1080p"],"constraints":{}},"images":{"type":"array","constraints":{"max_items":7,"url_schemes":["https"]}},"videos":{"type":"array","constraints":{"max_items":0,"url_schemes":["https"]}},"audios":{"type":"array","constraints":{"max_items":0,"url_schemes":["https"]}}},"billing":{"billing_unit":"request","price_per_request":1.5,"resolution_prices":{"1080p":2,"480p":1.5,"720p":1.5}},"max_reference_total":7,"max_reference_images":7},
+  "lec-qora-happywan": {"kind":"video","displayName":"HappyWan（QORA）","icon":"AlibabaCloud.Color","tags":["multi","image","video","audio"],"parameters":{"prompt":{"type":"string","required":true,"constraints":{},"maxLength":16000},"duration":{"type":"integer","default":5,"min":5,"max":45,"step":1,"constraints":{}},"aspect_ratio":{"type":"enum","default":"16:9","values":["16:9","9:16","1:1","4:3","3:4"],"constraints":{}},"resolution":{"type":"enum","default":"480p","values":["480p","720p","1080p","1080p-native"],"constraints":{}},"images":{"type":"array","constraints":{"max_items":24,"url_schemes":["https"]}},"videos":{"type":"array","constraints":{"max_items":10,"url_schemes":["https"]}},"audios":{"type":"array","constraints":{"max_items":10,"url_schemes":["https"]}}},"billing":{"billing_unit":"second","resolution_prices":{"1080p":0.14,"1080p-native":0.4,"480p":0.12,"720p":0.2},"equivalent_second_price":0.12},"max_reference_total":24,"max_reference_images":24,"max_reference_video_total_seconds":45,"max_reference_audio_total_seconds":45},
+  "lec-s5-qn-2-0": {"kind":"video","displayName":"QN 2.0（S5）","icon":"QN.Color","tags":["multi","image","video","audio"],"parameters":{"prompt":{"type":"string","required":true,"constraints":{}},"duration":{"type":"integer","default":5,"min":4,"max":15,"step":1,"constraints":{}},"aspect_ratio":{"type":"enum","default":"16:9","values":["16:9","9:16","3:4","4:3","1:1"],"constraints":{}},"resolution":{"type":"enum","default":"720p","values":["480p","720p","1080p","4k"],"constraints":{}},"images":{"type":"array","constraints":{"max_items":9,"url_schemes":["https"]}},"videos":{"type":"array","constraints":{"max_items":3,"url_schemes":["https"]}},"audios":{"type":"array","constraints":{"max_items":3,"url_schemes":["https"]}}},"billing":{"billing_unit":"second","resolution_prices":{"1080p":0.28,"480p":0.16,"4k":0.33,"720p":0.21},"equivalent_second_price":0.21},"max_reference_total":15,"max_reference_images":9},
+  "lec-s5-qn-2-5": {"kind":"video","displayName":"QN 2.5（S5）","icon":"QN.Color","tags":["image","video","audio","multi"],"parameters":{"prompt":{"type":"string","required":true,"constraints":{}},"duration":{"type":"integer","default":5,"min":5,"max":30,"step":1,"constraints":{}},"aspect_ratio":{"type":"enum","default":"16:9","values":["16:9","9:16","3:4","4:3","1:1","21:9"],"constraints":{}},"resolution":{"type":"enum","default":"720p","values":["480p","720p","1080p","4k"],"constraints":{}},"images":{"type":"array","constraints":{"max_items":30,"url_schemes":["https"]}},"videos":{"type":"array","constraints":{"max_items":10,"url_schemes":["https"]}},"audios":{"type":"array","constraints":{"max_items":10,"url_schemes":["https"]}}},"billing":{"billing_unit":"second","resolution_prices":{"1080p":0.29,"480p":0.2,"4k":0.33,"720p":0.23},"equivalent_second_price":0.23},"max_reference_total":50,"max_reference_images":30,"max_reference_video_total_seconds":30,"max_reference_audio_total_seconds":30},
+  "lec-s5-qn-2-5-flash": {"kind":"video","displayName":"QN 2.5 Flash（S5）","icon":"QN.Color","tags":["multi","image","video","audio"],"parameters":{"prompt":{"type":"string","required":true,"constraints":{}},"duration":{"type":"integer","default":5,"min":5,"max":30,"constraints":{}},"aspect_ratio":{"type":"enum","default":"16:9","values":["16:9","9:16","3:4","4:3","1:1","21:9"],"constraints":{}},"resolution":{"type":"enum","default":"720p","values":["480p","720p"],"constraints":{}},"images":{"type":"array","constraints":{"max_items":10,"url_schemes":["https"]}},"videos":{"type":"array","constraints":{"max_items":5,"url_schemes":["https"]}},"audios":{"type":"array","constraints":{"max_items":5,"url_schemes":["https"]}}},"billing":{"billing_unit":"second","resolution_prices":{"480p":0.15,"720p":0.2},"equivalent_second_price":0.2},"max_reference_total":20,"max_reference_images":10},
+  "lec-tk-qn-2-5": {"kind":"video","displayName":"QN 2.5（TK）","icon":"QN.Color","tags":["image","video","audio","multi"],"parameters":{"prompt":{"type":"string","required":true,"constraints":{},"maxLength":15000},"duration":{"type":"integer","default":5,"values":[4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,25,30],"constraints":{}},"aspect_ratio":{"type":"enum","default":"16:9","values":["16:9","9:16","1:1","4:3","3:4","21:9","adaptive"],"constraints":{}},"resolution":{"type":"enum","default":"480p","values":["480p","720p","1080p"],"constraints":{}},"images":{"type":"array","constraints":{"max_items":30,"url_schemes":["https"]}},"videos":{"type":"array","constraints":{"max_items":10,"url_schemes":["https"]}},"audios":{"type":"array","constraints":{"max_items":10,"url_schemes":["https"]}},"first_frame":{"type":"string","constraints":{"url_schemes":["https"]}},"last_frame":{"type":"string","constraints":{"url_schemes":["https"]}}},"billing":{"billing_unit":"request","price_per_request":3,"resolution_prices":{"1080p":7,"480p":3,"720p":4.2}},"max_reference_total":50,"max_reference_images":30},
+  "lec-tk-happywan": {"kind":"video","displayName":"HappyWan（TK）","icon":"AlibabaCloud.Color","tags":["image","video","audio","multi"],"parameters":{"prompt":{"type":"string","constraints":{},"maxLength":20000},"duration":{"type":"integer","default":5,"min":4,"max":45,"constraints":{}},"aspect_ratio":{"type":"enum","default":"adaptive","values":["adaptive","16:9","9:16","1:1","4:3","3:4","21:9"],"constraints":{}},"resolution":{"type":"enum","default":"720p","values":["720p","1080p"],"constraints":{}},"images":{"type":"array","constraints":{"max_items":50,"url_schemes":["https"]}},"videos":{"type":"array","constraints":{"max_items":10,"url_schemes":["https"]}},"audios":{"type":"array","constraints":{"max_items":10,"url_schemes":["https"]}},"first_frame":{"type":"string","constraints":{"url_schemes":["https"]}},"last_frame":{"type":"string","constraints":{"url_schemes":["https"]}}},"billing":{"billing_unit":"second","resolution_prices":{"1080p":0.5,"720p":0.26},"equivalent_second_price":0.26},"max_reference_total":70,"max_reference_images":50},
+  "lec-tk-magi-2-official": {"kind":"video","displayName":"MAGI-2（TK）","icon":"SandAI.Color","tags":["1080p","image","video","audio"],"parameters":{"prompt":{"type":"string","required":true,"constraints":{},"maxLength":15000},"duration":{"type":"integer","default":5,"min":4,"max":30,"step":1,"constraints":{}},"aspect_ratio":{"type":"enum","default":"16:9","values":["16:9","9:16","3:4","4:3","1:1","21:9"],"constraints":{}},"images":{"type":"array","constraints":{"max_items":10,"url_schemes":["https"]}},"videos":{"type":"array","constraints":{"max_items":5,"url_schemes":["https"]}},"audios":{"type":"array","constraints":{"max_items":5,"url_schemes":["https"]}},"first_frame":{"type":"string","constraints":{"url_schemes":["https"]}},"last_frame":{"type":"string","constraints":{"url_schemes":["https"]}}},"billing":{"billing_unit":"second","resolution_prices":{"1080p":0.38},"equivalent_second_price":0.38},"max_reference_total":20,"max_reference_images":10},
+  "lec-tk-qn-2-0-fast-official": {"kind":"video","displayName":"QN 2.0 Fast 官渠（TK）","icon":"QN.Color","tags":["multi","image","audio"],"parameters":{"prompt":{"type":"string","required":true,"constraints":{},"maxLength":15000},"duration":{"type":"integer","default":5,"min":4,"max":15,"step":1,"constraints":{}},"aspect_ratio":{"type":"enum","default":"16:9","values":["16:9","9:16","1:1","4:3","3:4","21:9","adaptive"],"constraints":{}},"resolution":{"type":"enum","default":"720p","values":["480p","720p"],"constraints":{}},"images":{"type":"array","constraints":{"max_items":9,"url_schemes":["https"]}},"videos":{"type":"array","constraints":{"max_items":0,"url_schemes":["https"]}},"audios":{"type":"array","constraints":{"max_items":3,"url_schemes":["https"]}},"first_frame":{"type":"string","constraints":{"url_schemes":["https"]}},"last_frame":{"type":"string","constraints":{"url_schemes":["https"]}}},"billing":{"billing_unit":"second","resolution_prices":{"480p":0.0942,"720p":0.1765},"equivalent_second_price":0.1765},"max_reference_total":12,"max_reference_images":9},
+  "lec-tk-qn-2-0-full-official": {"kind":"video","displayName":"QN 2.0 满血 官渠（TK）","icon":"QN.Color","tags":["multi","image","audio"],"parameters":{"prompt":{"type":"string","required":true,"constraints":{},"maxLength":15000},"duration":{"type":"integer","default":5,"min":4,"max":15,"step":1,"constraints":{}},"aspect_ratio":{"type":"enum","default":"16:9","values":["16:9","9:16","1:1","4:3","3:4","21:9"],"constraints":{}},"resolution":{"type":"enum","default":"720p","values":["480p","720p","1080p","4k"],"constraints":{}},"images":{"type":"array","constraints":{"max_items":9,"url_schemes":["https"]}},"videos":{"type":"array","constraints":{"max_items":0,"url_schemes":["https"]}},"audios":{"type":"array","constraints":{"max_items":3,"url_schemes":["https"]}},"first_frame":{"type":"string","constraints":{"url_schemes":["https"]}},"last_frame":{"type":"string","constraints":{"url_schemes":["https"]}}},"billing":{"billing_unit":"second","resolution_prices":{"1080p":0.8471,"480p":0.1765,"4k":1.5295,"720p":0.2589},"equivalent_second_price":0.2589},"max_reference_total":12,"max_reference_images":9},
+  "lec-tk-qn-2-0-mini-official": {"kind":"video","displayName":"QN 2.0 Mini 官渠（TK）","icon":"QN.Color","tags":["multi","image","audio"],"parameters":{"prompt":{"type":"string","required":true,"constraints":{},"maxLength":15000},"duration":{"type":"integer","default":5,"min":4,"max":15,"step":1,"constraints":{}},"aspect_ratio":{"type":"enum","default":"16:9","values":["16:9","9:16","1:1","4:3","3:4","21:9"],"constraints":{}},"resolution":{"type":"enum","default":"720p","values":["480p","720p"],"constraints":{}},"images":{"type":"array","constraints":{"max_items":9,"url_schemes":["https"]}},"videos":{"type":"array","constraints":{"max_items":0,"url_schemes":["https"]}},"audios":{"type":"array","constraints":{"max_items":3,"url_schemes":["https"]}},"first_frame":{"type":"string","constraints":{"url_schemes":["https"]}},"last_frame":{"type":"string","constraints":{"url_schemes":["https"]}}},"billing":{"billing_unit":"second","resolution_prices":{"480p":0.0706,"720p":0.1765},"equivalent_second_price":0.1765},"max_reference_total":12,"max_reference_images":9},
+  "lec-tk-qn-2-5-flash-official": {"kind":"video","displayName":"QN 2.5 Flash 官渠（TK）","icon":"QN.Color","tags":["multi","image","audio"],"parameters":{"prompt":{"type":"string","required":true,"constraints":{},"maxLength":15000},"duration":{"type":"integer","default":5,"min":4,"max":30,"step":1,"constraints":{}},"aspect_ratio":{"type":"enum","default":"16:9","values":["16:9","9:16","1:1","4:3","3:4","21:9"],"constraints":{}},"resolution":{"type":"enum","default":"720p","values":["480p","720p"],"constraints":{}},"images":{"type":"array","constraints":{"max_items":10,"url_schemes":["https"]}},"videos":{"type":"array","constraints":{"max_items":0,"url_schemes":["https"]}},"audios":{"type":"array","constraints":{"max_items":5,"url_schemes":["https"]}},"first_frame":{"type":"string","constraints":{"url_schemes":["https"]}},"last_frame":{"type":"string","constraints":{"url_schemes":["https"]}}},"billing":{"billing_unit":"second","resolution_prices":{"480p":0.1765,"720p":0.2118},"equivalent_second_price":0.2118},"max_reference_total":15,"max_reference_images":10},
+  "lec-tk-qn-2-5-full-official": {"kind":"video","displayName":"QN 2.5 满血 官渠（TK）","icon":"QN.Color","tags":["multi","image","audio"],"parameters":{"prompt":{"type":"string","required":true,"constraints":{},"maxLength":15000},"duration":{"type":"integer","default":5,"min":4,"max":30,"step":1,"constraints":{}},"aspect_ratio":{"type":"enum","default":"16:9","values":["16:9","9:16","1:1","4:3","3:4","21:9","adaptive"],"constraints":{}},"resolution":{"type":"enum","default":"720p","values":["480p","720p","1080p","4k"],"constraints":{}},"images":{"type":"array","constraints":{"max_items":30,"url_schemes":["https"]}},"videos":{"type":"array","constraints":{"max_items":0,"url_schemes":["https"]}},"audios":{"type":"array","constraints":{"max_items":10,"url_schemes":["https"]}},"first_frame":{"type":"string","constraints":{"url_schemes":["https"]}},"last_frame":{"type":"string","constraints":{"url_schemes":["https"]}}},"billing":{"billing_unit":"second","resolution_prices":{"1080p":0.8471,"480p":0.2118,"4k":1.6471,"720p":0.3883},"equivalent_second_price":0.3883},"max_reference_total":40,"max_reference_images":30},
+  "lec-tinysnow-image-2": {"kind":"image","displayName":"Image 2（TS）","icon":"OpenAI","tags":["image","per_request"],"parameters":{"prompt":{"type":"string","required":true,"constraints":{}},"images":{"type":"array","constraints":{"max_items":16,"url_schemes":["https"],"mime_types":["image/png","image/jpeg","image/webp"]}},"mask":{"type":"string","constraints":{"url_schemes":["https"],"mime_types":["image/png"]}},"input_fidelity":{"type":"enum","default":"low","values":["low","high"],"constraints":{}},"n":{"type":"integer","default":1,"min":1,"max":4,"constraints":{}},"aspect_ratio":{"type":"enum","default":"1:1","values":["1:1","16:9","9:16","4:3","3:4","3:2","2:3"],"constraints":{}},"resolution":{"type":"enum","default":"1K","values":["1K","2K","4K","auto"],"constraints":{}},"quality":{"type":"enum","default":"auto","values":["auto","low","medium","high"],"constraints":{}},"output_format":{"type":"enum","default":"png","values":["png","jpeg","webp"],"constraints":{}},"output_compression":{"type":"integer","min":0,"max":100,"constraints":{}},"background":{"type":"enum","default":"auto","values":["auto","transparent","opaque"],"constraints":{}},"response_format":{"type":"enum","default":"url","values":["url","b64_json"],"constraints":{}}},"billing":{"billing_unit":"request","price_per_request":0.05,"resolution_prices":{"1K":0.05,"2K":0.05,"4K":0.05}},"max_reference_images":16},
+  "lec-tinysnow-image-2-5-flare": {"kind":"image","displayName":"Image 2.5 Flare（TS）","icon":"OpenAI","tags":["image","per_request"],"parameters":{"prompt":{"type":"string","required":true,"constraints":{}},"images":{"type":"array","constraints":{"max_items":16,"url_schemes":["https"],"mime_types":["image/png","image/jpeg","image/webp"]}},"mask":{"type":"string","constraints":{"url_schemes":["https"],"mime_types":["image/png"]}},"input_fidelity":{"type":"enum","default":"low","values":["low","high"],"constraints":{}},"n":{"type":"integer","default":1,"min":1,"max":4,"constraints":{}},"aspect_ratio":{"type":"enum","default":"1:1","values":["1:1","16:9","9:16","4:3","3:4","3:2","2:3"],"constraints":{}},"resolution":{"type":"enum","default":"1K","values":["1K","2K","4K","auto"],"constraints":{}},"quality":{"type":"enum","default":"auto","values":["auto","low","medium","high"],"constraints":{}},"output_format":{"type":"enum","default":"png","values":["png","jpeg","webp"],"constraints":{}},"output_compression":{"type":"integer","min":0,"max":100,"constraints":{}},"background":{"type":"enum","default":"auto","values":["auto","transparent","opaque"],"constraints":{}},"response_format":{"type":"enum","default":"url","values":["url","b64_json"],"constraints":{}}},"billing":{"billing_unit":"request","price_per_request":0.05,"resolution_prices":{"1K":0.05,"2K":0.05,"4K":0.05}},"max_reference_images":16},
+  "lec-tinysnow-image-2-5-sunburst": {"kind":"image","displayName":"Image 2.5 Sunburst（TS）","icon":"OpenAI","tags":["image","per_request"],"parameters":{"prompt":{"type":"string","required":true,"constraints":{}},"images":{"type":"array","constraints":{"max_items":16,"url_schemes":["https"],"mime_types":["image/png","image/jpeg","image/webp"]}},"mask":{"type":"string","constraints":{"url_schemes":["https"],"mime_types":["image/png"]}},"input_fidelity":{"type":"enum","default":"low","values":["low","high"],"constraints":{}},"n":{"type":"integer","default":1,"min":1,"max":4,"constraints":{}},"aspect_ratio":{"type":"enum","default":"1:1","values":["1:1","16:9","9:16","4:3","3:4","3:2","2:3"],"constraints":{}},"resolution":{"type":"enum","default":"1K","values":["1K","2K","4K","auto"],"constraints":{}},"quality":{"type":"enum","default":"auto","values":["auto","low","medium","high"],"constraints":{}},"output_format":{"type":"enum","default":"png","values":["png","jpeg","webp"],"constraints":{}},"output_compression":{"type":"integer","min":0,"max":100,"constraints":{}},"background":{"type":"enum","default":"auto","values":["auto","transparent","opaque"],"constraints":{}},"response_format":{"type":"enum","default":"url","values":["url","b64_json"],"constraints":{}}},"billing":{"billing_unit":"request","price_per_request":0.05,"resolution_prices":{"1K":0.05,"2K":0.05,"4K":0.05}},"max_reference_images":16},
+  "lec-tinysnow-image-2-6": {"kind":"image","displayName":"Image 2.6（TS）","icon":"OpenAI","tags":["per_request","multi","image"],"parameters":{"prompt":{"type":"string","required":true,"constraints":{}},"images":{"type":"array","constraints":{"max_items":16,"url_schemes":["https"],"mime_types":["image/png","image/jpeg","image/webp"]}},"mask":{"type":"string","constraints":{"url_schemes":["https"],"mime_types":["image/png"]}},"input_fidelity":{"type":"enum","default":"low","values":["low","high"],"constraints":{}},"n":{"type":"integer","default":1,"min":1,"max":4,"constraints":{}},"aspect_ratio":{"type":"enum","default":"1:1","values":["1:1","16:9","9:16","4:3","3:4","3:2","2:3"],"constraints":{}},"resolution":{"type":"enum","default":"1K","values":["1K","2K","4K"],"constraints":{}},"quality":{"type":"enum","default":"auto","values":["auto","low","medium","high"],"constraints":{}},"output_format":{"type":"enum","default":"png","values":["png","jpeg","webp","gif","svg"],"constraints":{}},"output_compression":{"type":"integer","min":0,"max":100,"constraints":{}},"background":{"type":"enum","default":"auto","values":["auto","transparent","opaque"],"constraints":{}},"response_format":{"type":"enum","default":"url","values":["url","b64_json"],"constraints":{}}},"billing":{"billing_unit":"request","price_per_request":0.05,"resolution_prices":{"1K":0.05,"2K":0.05,"4K":0.05}},"max_reference_images":16},
+  "lec-tinysnow-nano-banana-3": {"kind":"image","displayName":"Nano Banana 3（TS）","icon":"Gemini.Color","tags":["per_request","multi","image"],"parameters":{"prompt":{"type":"string","required":true,"constraints":{}},"aspect_ratio":{"type":"enum","default":"1:1","values":["1:1","16:9","9:16","4:3","3:4","3:2","2:3","21:9","4:5","5:4"],"constraints":{}},"resolution":{"type":"enum","default":"1K","values":["1K","2K","4K"],"constraints":{}},"images":{"type":"array","constraints":{"max_items":14,"url_schemes":["https"],"mime_types":["image/png","image/jpeg","image/webp"],"max_bytes":14680064}},"mask":{"type":"string","constraints":{"url_schemes":["https"],"mime_types":["image/png"]}},"background":{"type":"enum","default":"auto","values":["auto","transparent","opaque"],"constraints":{}},"seed":{"type":"integer","min":0,"max":2147483647,"constraints":{}},"thought_signature":{"type":"string","constraints":{}},"response_format":{"type":"enum","default":"url","values":["url","b64_json"],"constraints":{}},"thinking_level":{"type":"enum","values":["minimal","low","medium","high"],"constraints":{}}},"billing":{"billing_unit":"request","price_per_request":0.2,"resolution_prices":{"1K":0.2,"2K":0.2,"4K":0.2}},"max_reference_images":14},
+  "lec-ty-happywan": {"kind":"video","displayName":"HappyWan（TY）","icon":"AlibabaCloud.Color","tags":["multi","image","audio"],"parameters":{"prompt":{"type":"string","required":true,"constraints":{},"maxLength":20000},"duration":{"type":"integer","required":true,"default":5,"min":2,"max":45,"step":1,"constraints":{}},"aspect_ratio":{"type":"enum","default":"16:9","values":["16:9","9:16","1:1","4:3","3:4","21:9"],"constraints":{}},"resolution":{"type":"enum","default":"720p","values":["480p","720p"],"constraints":{}},"images":{"type":"array","constraints":{"max_items":50,"url_schemes":["http","https"]}},"videos":{"type":"array","constraints":{"max_items":0,"url_schemes":["http","https"]}},"audios":{"type":"array","constraints":{"max_items":10,"url_schemes":["http","https"]}}},"billing":{"billing_unit":"request","price_per_request":6.5,"resolution_prices":{"480p":5,"720p":6.5}},"max_reference_total":60,"max_reference_images":50},
+  "lec-ty-nano-banana-3": {"kind":"image","displayName":"Nano Banana 3（TY）","icon":"Gemini.Color","tags":["per_request","image"],"parameters":{"prompt":{"type":"string","required":true,"constraints":{}},"aspect_ratio":{"type":"enum","default":"1:1","values":["1:1","16:9","9:16","4:3","3:4","3:2","2:3"],"constraints":{}},"resolution":{"type":"enum","default":"1K","values":["1K","2K","4K","8K"],"constraints":{}},"images":{"type":"array","constraints":{"max_items":14,"url_schemes":["http","https"],"mime_types":["image/png","image/jpeg","image/webp"],"max_bytes":20971520}},"response_format":{"type":"enum","default":"url","values":["url","b64_json"],"constraints":{}}},"billing":{"billing_unit":"request","price_per_request":0.1,"resolution_prices":{"1K":0.1,"2K":0.1,"4K":0.12,"8K":0.3}},"max_reference_images":14},
+  "lec-vg-magi-2": {"kind":"video","displayName":"MAGI-2（VG）","icon":"SandAI.Color","tags":["1080p","image","video","audio"],"parameters":{"prompt":{"type":"string","required":true,"constraints":{},"maxLength":20000},"duration":{"type":"integer","required":true,"default":5,"min":4,"max":30,"step":1,"constraints":{}},"aspect_ratio":{"type":"enum","default":"16:9","values":["16:9","9:16","4:3","3:4","1:1","21:9"],"constraints":{}},"images":{"type":"array","constraints":{"max_items":10,"url_schemes":["http","https"],"allow_data_url":true}},"videos":{"type":"array","constraints":{"max_items":3,"url_schemes":["https"]}},"audios":{"type":"array","constraints":{"max_items":3,"url_schemes":["http","https"],"allow_data_url":true}}},"billing":{"billing_unit":"request","price_per_request":4,"resolution_prices":{"1080p":4}},"max_reference_total":16,"max_reference_images":10},
+  "lec-vp-qn-2-5-301010-49": {"kind":"video","displayName":"QN 2.5 301010（VP）","icon":"QN.Color","tags":["full","301010","720p","image","video","audio","native","per_request"],"parameters":{"prompt":{"type":"string","required":true,"constraints":{}},"duration":{"type":"integer","required":true,"default":5,"min":5,"max":30,"step":1,"constraints":{}},"aspect_ratio":{"type":"enum","default":"16:9","values":["16:9","9:16","1:1"],"constraints":{}},"images":{"type":"array","constraints":{"max_items":30,"url_schemes":["https"],"mime_types":["image/png","image/jpeg","image/webp"],"max_bytes":20971520}},"videos":{"type":"array","constraints":{"max_items":10,"url_schemes":["https"],"mime_types":["video/mp4","video/webm","video/quicktime"],"max_bytes":20971520}},"audios":{"type":"array","constraints":{"max_items":10,"url_schemes":["https"],"mime_types":["audio/aac","audio/flac","audio/mp4","audio/mpeg","audio/ogg","audio/wav","audio/x-wav"],"max_bytes":20971520}}},"billing":{"billing_unit":"request","price_per_request":4.5,"resolution_prices":{"720p":4.5}},"max_reference_images":30,"face_policy":"native"},
+  "lec-vp-qn-2-5-flash-lz": {"kind":"video","displayName":"QN 2.5 Flash（VP）","icon":"QN.Color","tags":["720p","image","video","audio"],"parameters":{"prompt":{"type":"string","required":true,"constraints":{}},"duration":{"type":"integer","required":true,"default":18,"min":18,"max":30,"step":1,"constraints":{}},"aspect_ratio":{"type":"enum","default":"16:9","values":["16:9","9:16","1:1","4:3","3:4","21:9"],"constraints":{}},"images":{"type":"array","constraints":{"max_items":10,"url_schemes":["https"],"mime_types":["image/png","image/jpeg","image/webp"],"max_bytes":20971520}},"videos":{"type":"array","constraints":{"max_items":5,"url_schemes":["https"],"mime_types":["video/mp4","video/webm","video/quicktime"],"max_bytes":20971520}},"audios":{"type":"array","constraints":{"max_items":5,"url_schemes":["https"],"mime_types":["audio/aac","audio/flac","audio/mp4","audio/mpeg","audio/ogg","audio/wav","audio/x-wav"],"max_bytes":20971520}}},"billing":{"billing_unit":"request","price_per_request":3.5,"resolution_prices":{"720p":3.5}},"max_reference_total":20,"max_reference_images":10,"max_reference_video_total_seconds":29,"max_reference_audio_total_seconds":29,"face_policy":"supported"},
+  "lec-vp-qn-2-5-promo": {"kind":"video","displayName":"QN 2.5（VP）","icon":"QN.Color","tags":["discount","image","video","audio","multi"],"parameters":{"prompt":{"type":"string","required":true,"constraints":{}},"duration":{"type":"integer","required":true,"default":5,"min":5,"max":30,"step":1,"constraints":{}},"aspect_ratio":{"type":"enum","default":"16:9","values":["16:9","9:16","1:1","4:3","3:4","21:9"],"constraints":{}},"resolution":{"type":"enum","default":"720p","values":["720p","1080p","4k"],"constraints":{}},"images":{"type":"array","constraints":{"max_items":30,"url_schemes":["https"],"mime_types":["image/png","image/jpeg","image/webp"],"max_bytes":20971520}},"videos":{"type":"array","constraints":{"max_items":10,"url_schemes":["https"],"mime_types":["video/mp4","video/webm","video/quicktime"],"max_bytes":20971520}},"audios":{"type":"array","constraints":{"max_items":10,"url_schemes":["https"],"mime_types":["audio/aac","audio/flac","audio/mp4","audio/mpeg","audio/ogg","audio/wav","audio/x-wav"],"max_bytes":20971520}}},"billing":{"billing_unit":"request","price_per_request":4.5,"resolution_prices":{"1080p":6.5,"4k":11,"720p":4.5}},"max_reference_total":30,"max_reference_images":30,"max_reference_video_total_seconds":29,"max_reference_audio_total_seconds":29,"face_policy":"supported"},
+  "lec-vr-qn-2-5": {"kind":"video","displayName":"QN 2.5（VR）","icon":"QN.Color","tags":["720p","image","video","audio","per_request"],"parameters":{"prompt":{"type":"string","required":true,"constraints":{}},"duration":{"type":"integer","default":5,"min":4,"max":30,"step":1,"constraints":{}},"aspect_ratio":{"type":"enum","default":"16:9","values":["16:9","9:16","1:1","4:3","3:4","21:9"],"constraints":{}},"images":{"type":"array","constraints":{"max_items":30,"url_schemes":["https"],"max_bytes":15728640}},"videos":{"type":"array","constraints":{"max_items":10,"url_schemes":["https"],"max_bytes":99614720}},"audios":{"type":"array","constraints":{"max_items":10,"url_schemes":["https"],"max_bytes":14680064}}},"billing":{"billing_unit":"request","price_per_request":3.7,"resolution_prices":{"720p":3.7}},"max_reference_total":50,"max_reference_images":30},
+  "lec-zy-muse": {"kind":"video","displayName":"Muse（ZY）","icon":"Muse.Color","tags":["720p","image","audio"],"parameters":{"prompt":{"type":"string","required":true,"constraints":{},"maxLength":10000},"duration":{"type":"integer","required":true,"default":5,"values":[5,10,15,20,30,40,50,60],"constraints":{}},"aspect_ratio":{"type":"enum","default":"16:9","values":["16:9","9:16","1:1"],"constraints":{}},"images":{"type":"array","constraints":{"max_items":8,"url_schemes":["https"]}},"videos":{"type":"array","constraints":{"max_items":0,"url_schemes":["https"]}},"audios":{"type":"array","constraints":{"max_items":1,"url_schemes":["https"]}}},"billing":{"billing_unit":"second","resolution_prices":{"720p":0.08},"equivalent_second_price":0.08},"max_reference_total":9,"max_reference_images":8},
+  "lec-zy-qn-2-5-line1": {"kind":"video","displayName":"QN 2.5（ZY）","icon":"QN.Color","tags":["multi","image","video","audio"],"parameters":{"prompt":{"type":"string","required":true,"constraints":{},"maxLength":20000},"duration":{"type":"integer","required":true,"default":30,"min":5,"max":30,"step":1,"constraints":{}},"resolution":{"type":"enum","default":"720p","values":["720p","1080p","4k"],"constraints":{}},"aspect_ratio":{"type":"enum","default":"16:9","values":["16:9","9:16","1:1","4:3","3:4","21:9"],"constraints":{}},"images":{"type":"array","constraints":{"max_items":30,"url_schemes":["https"]}},"videos":{"type":"array","constraints":{"max_items":10,"url_schemes":["https"]}},"audios":{"type":"array","constraints":{"max_items":10,"url_schemes":["https"]}}},"billing":{"billing_unit":"request","price_per_request":5,"resolution_prices":{"1080p":7.5,"4k":11,"720p":5}},"max_reference_total":30,"max_reference_images":30,"max_reference_video_total_seconds":30,"max_reference_audio_total_seconds":30},
+  "lec-hn-qn-2-0-full-933-720p": {"kind":"video","displayName":"QN 2.0 满血 933（HN）","icon":"QN.Color","tags":["full","720p","per_request"],"parameters":{"prompt":{"type":"string","required":true,"constraints":{}},"duration":{"type":"integer","default":4,"min":4,"max":15,"step":1,"constraints":{}},"aspect_ratio":{"type":"enum","default":"16:9","values":["16:9","9:16","1:1"],"constraints":{}},"images":{"type":"array","constraints":{"max_items":9,"url_schemes":["https"]}},"videos":{"type":"array","constraints":{"max_items":3,"url_schemes":["https"]}},"audios":{"type":"array","constraints":{"max_items":3,"url_schemes":["https"]}}},"billing":{"billing_unit":"request","price_per_request":5.2,"resolution_prices":{"720p":5.2}}},
+  "lec-vg-qn-2-5-wd": {"kind":"video","displayName":"QN 2.5 WD（VG）","icon":"QN.Color","tags":["full","720p","image","video","audio","face","supported","per_second"],"parameters":{"prompt":{"type":"string","required":true,"constraints":{}},"duration":{"type":"integer","required":true,"default":4,"min":4,"max":30,"step":1,"constraints":{}},"aspect_ratio":{"type":"enum","default":"16:9","values":["16:9","9:16"],"constraints":{}},"images":{"type":"array","constraints":{"max_items":30,"url_schemes":["http","https"],"allow_data_url":true}},"videos":{"type":"array","constraints":{"max_items":10,"url_schemes":["http","https"],"allow_data_url":true}},"audios":{"type":"array","constraints":{"max_items":10,"url_schemes":["http","https"],"allow_data_url":true}}},"billing":{"billing_unit":"second","resolution_prices":{"720p":0.7},"equivalent_second_price":0.7},"max_reference_images":30,"face_policy":"supported"},
+  "lec-mj-qn-2-5-bd-720p": {"kind":"video","displayName":"QN 2.5（MJ）","icon":"QN.Color","tags":["full","720p","image","video","audio","supported","per_request"],"parameters":{"prompt":{"type":"string","required":true,"constraints":{}},"duration":{"type":"integer","required":true,"default":5,"min":5,"max":30,"step":1,"constraints":{}},"aspect_ratio":{"type":"enum","required":true,"default":"16:9","values":["16:9","9:16","1:1"],"constraints":{}},"images":{"type":"array","constraints":{"max_items":30,"url_schemes":["https"]}},"videos":{"type":"array","constraints":{"max_items":10,"url_schemes":["https"]}},"audios":{"type":"array","constraints":{"max_items":10,"url_schemes":["https"]}}},"billing":{"billing_unit":"request","price_per_request":4.5,"resolution_prices":{"720p":4.5}},"max_reference_images":30,"face_policy":"supported"},
+};
+for (const [wire, profile] of Object.entries(UPSTREAM_CATALOG_MODELS)) {
+  MODELS[wire] = profile;
+}
+
+// One upstream media profile per public model. Retired rows remain available for polling.
+function validateLecAPIProfile(profile, wire, previous) {
   if (!["image", "video"].includes(profile.kind) || !profile.parameters || !profile.billing || !Array.isArray(profile.tags))
     throw new Error("Missing model capability profile: " + wire);
+  if (profile.retired) return;
   const { billing, parameters } = profile;
   if (profile.capabilityTemplate && !Object.hasOwn(MODELS, profile.capabilityTemplate)) throw new Error("Unknown request template: " + wire);
-  if (profile.publicId !== undefined && (typeof profile.publicId !== "string" || !profile.publicId.trim() || /[,/\\\s]/.test(profile.publicId))) throw new Error("Invalid public model ID: " + wire);
   if (!["request", "second", "million_tokens", "image"].includes(billing.billing_unit)) throw new Error("Invalid billing unit: " + wire);
   if (previous && (profile.kind !== previous.kind || billing.billing_unit !== previous.billing.billing_unit))
     throw new Error("Use a new model ID when changing its protocol or billing unit: " + wire);
@@ -4065,672 +4138,60 @@ const configuredRoutes = configureModelTable("routes", Object.fromEntries(Object
   const fixed = profile.fixedOutput;
   if (fixed?.resolution !== undefined && parameters.resolution && !parameters.resolution.values.includes(fixed.resolution)) throw new Error("Fixed output resolution is not supported: " + wire);
   if (fixed?.duration !== undefined) validateConfigBounds(1, fixed.duration, wire + ".fixedOutput.duration");
-});
-for (const [wire, profile] of Object.entries(configuredRoutes)) {
+}
+
+const configuredModels = configureModelTable("models", Object.fromEntries(Object.entries(MODELS).map(([wire, profile]) => [wire, {
+  ...profile,
+  ...(FIXED_VIDEO_OUTPUTS[wire] ? { fixedOutput: FIXED_VIDEO_OUTPUTS[wire] } : {}),
+  ...(profile.asyncImage || ["lec-sl-midjourney", "lec-sl-midjourney-niji", "lec-ty-seedream-5-pro", "lec-ty-seedream-5-5"].includes(wire) ? { asyncImage: true } : {}),
+}])), { kind: "mediaModels", retire: true, optional: ["capabilityTemplate", "max_reference_audio_total_seconds"] }, validateLecAPIProfile);
+for (const [wire, profile] of Object.entries(configuredModels)) {
   MODELS[wire] = profile;
   if (profile.fixedOutput) FIXED_VIDEO_OUTPUTS[wire] = profile.fixedOutput;
   else delete FIXED_VIDEO_OUTPUTS[wire];
-  if (profile.privateRoute) INTERNAL_VIDEO_MODELS.add(wire);
-  else INTERNAL_VIDEO_MODELS.delete(wire);
 }
 
-// Published IDs and established route affinities survive catalog refreshes.
-// Known siblings may replace a removed anchor without renaming the pool.
-// Add new siblings only after verifying the full request contract and price schedule match.
-const legacyVideoPools = {
-  "seedance-2-5-01": ["seedance-2-5-request-660", "lec-mm-seedance-2-5", "lec-mm-seedance-2-5-full", "lec-mg-seedance-2-5", "lec-vp-seedance-2-5-301010-49", "lec-mj-seedance-2-5-bd-720p", "lec-mj-seedance-2-5-qn", "lec-zy-seedance-2-5-discount"],
-  "seedance-2-5-02": ["seedance-2-5-request-720", "lec-mf-seedance-2-5-30ref", "lec-hc-seedance-2-5-3010"],
-  "seedance-2-5-03": ["seedance-2-5-request-600-480p-480-1080p-960-4k-1080", "lec-seedance-2-5-301010", "lec-zy-seedance-2-5-discount2"],
-  "seedance-2-5-04": ["seedance-2-5-request-600-480p-600", "lec-mf-seedance-2-5-x", "lec-haya-seedance-2-5-xg-480p"],
-  "seedance-2-0-01": ["seedance-2-0-request-420", "lec-vp-seedance-2-0-903", "lec-ty-seedance-2-0-full-933-w-720p"],
-  "seedance-2-0-02": ["seedance-2-0-request-540", "lec-vp-seedance-2-0-933-s2", "lec-seedance-2-0-fast-933-720p"],
-};
-
-const legacyPoolConfig = configureModelTable("legacyPools", Object.fromEntries(Object.entries(legacyVideoPools).map(([id, [anchor, ...routes]]) => [id, { anchor, routes }])), { kind: "legacyPools", retire: true }, (row, id, previous) => {
-  if (!previous || row.anchor !== previous.anchor || !Array.isArray(row.routes) || row.routes.some(wire => !Object.hasOwn(MODELS, wire)))
-    throw new Error("Invalid legacy pool membership: " + id);
-});
-const VIDEO_POOLS = Object.fromEntries(Object.entries(legacyPoolConfig).map(([id, row]) => [id, [row.anchor, ...(row.retired ? [] : row.routes)]]));
-
-const SEEDANCE_REQUEST_SERIES = {
-  "seedance-2-5-per-request": ["sd25", "Seedance 2.5"],
-  "seedance-2-5-flash-per-request": ["sd25-flash", "Seedance 2.5 Flash"],
-  "seedance-2-0-per-request": ["sd2", "Seedance 2.0"],
-  "seedance-2-0-fast-per-request": ["sd2-fast", "Seedance 2.0 Fast"],
-  "seedance-2-0-mini-per-request": ["sd2-mini", "Seedance 2.0 Mini"],
-};
-// @begin price-book.js
-// A versioned, data-only override for flat Seedance video offers. The admin editor
-// replaces only this JSON literal. Keep technical capability profiles in the driver.
-const offerBook = /*@offer-book*/{"version":"1.33.0","changes":[]}/*@end-offer-book*/;
-const offerRows = [];
-const offerOverrides = new Map(offerBook.changes.map(change => [change.wire + "\n" + change.resolution, change]));
-// Separate launch prices for each Seedance 2.0 variant, in CNY fen.
-const seedance20Prices = {
-  sd2: { "720p": [290, 380] },
-  "sd2-fast": { "720p": [80, 150] },
-  "sd2-mini": { "480p": [170], "720p": [100, 270] },
-};
-const seedance25Prices = [400, 550];
-
-function seedanceOffer(wire, resolution, series, costFen, saleFen = null, canClone = false) {
-  const change = offerOverrides.get(wire + "\n" + resolution);
-  if (change) ({ costFen, saleFen } = change);
-  for (const value of [costFen, saleFen]) {
-    if (value !== null && (!Number.isSafeInteger(value) || value < 1 || value > 1000000)) throw new Error("Invalid per-video price in fen");
-  }
-  if (costFen === null && saleFen === null) throw new Error("Supply a cost or a fixed sale price");
-  if (saleFen !== null && costFen !== null && saleFen < costFen) throw new Error("Sale price is below the upstream cost");
-  const prices = seedance20Prices[series]?.[resolution];
-  let retailFen = saleFen;
-  if (retailFen === null && prices) {
-    retailFen = prices.find(price => costFen < price) ?? null;
-  } else if (retailFen === null && !Object.hasOwn(seedance20Prices, series)) {
-    const [value, premium] = seedance25Prices;
-    if (costFen < value) retailFen = value;
-    else if (costFen <= premium) retailFen = premium;
-  }
-  const price = retailFen === null ? 0 : retailFen / 100;
-  const tierIndex = (prices ?? seedance25Prices).indexOf(retailFen);
-  const label = ["特惠低价", "高级稳定版"][tierIndex] ?? "";
-  const row = { wire, resolution, costFen, saleFen, price, label,
-    enabled: retailFen !== null && (change?.enabled ?? true),
-    model: retailFen === null ? "" : `${series}-${resolution}-per-video-${price}`,
-    canClone, aliases: [wire], template: change?.template || "" };
-  offerRows.push(row);
-  return row;
-}
-
-function seedanceTierName(title, resolution, label) {
-  return label ? `${title} · ${resolution} · ${label}` : `${title} · ${resolution}`;
-}
-
-export function listPricingOffers() { return offerRows; }
-// @end price-book.js
-const SEEDANCE_REQUEST_TIERS = {};
-const CUSTOM_VIDEO_MODEL_ID = /^lecapi-[a-z0-9][a-z0-9_.-]{0,88}$/;
-const SEEDANCE_POOLS = {
-  "seedance-2-0-per-request": [
-    "lec-vp-qn-2-0-903", "lec-vp-qn-2-0-933-s2", "lec-vg-qn-2-0-full-933",
-    "lec-ty-qn-2-0-full-933-w-720p", "lec-hn-qn-2-0-full-933-720p",
-  ],
-  "seedance-2-0-fast-per-request": [
-    "lec-rs-qn-2-0-fast", "lec-vw-qn-2-0-fast", "lec-jw-qn-2-0-fast",
-  ],
-  "seedance-2-0-mini-per-request": [
-    "lec-hn-qn-2-0-mini-b1-480p", "lec-hn-qn-2-0-mini-c9-933-720p", "lec-vg-qn-2-0-mini-cc",
-    "lec-md-qn-2-0-900-720p",
-  ],
-  "seedance-2-0-per-second": ["lec-ll-qn-2-0", "lec-mjs-qn-2-0-full"],
-  "seedance-2-0-fast-per-second": ["lec-ll-qn-2-0-fast", "lec-mjs-qn-2-0-fast"],
-  "seedance-2-0-mini-per-second": ["lec-ll-qn-2-0-mini", "lec-mjs-qn-2-0-mini"],
-  "seedance-2-0-per-token": ["lec-ap-seedance-2-0-ot"],
-  "seedance-2-0-fast-per-token": ["lec-ap-seedance-2-0-ot-fast"],
-  "seedance-2-0-mini-per-token": ["lec-ap-seedance-2-0-ot-mini"],
-  "seedance-2-5-per-request": [
-    "lec-c1-qn-2-5-3010", "lec-mj-qn-2-5-vd-480p",
-    "lec-hc-qn-2-5-s", "lec-mm-qn-2-5", "lec-shuikule-qn-2-5-bd",
-    "lec-vg-qn-2-5-vg-720p", "lec-ty-qn-2-5-1050-flxd",
-  ],
-  "seedance-2-5-flash-per-request": ["lec-ld-qn-2-5"],
-  "seedance-2-5-per-second": [
-    "lec-ll-qn-2-5", "lec-haya-qn-2-5-m", "lec-ap-qn-2-5-yz",
-    "lec-mg-qn-2-5-6", "lec-vg-qn-2-5-pa", "lec-vg-qn-2-5-wd",
-    "lec-mf-qn-2-5-gz", "lec-shuikule-qn-2-5-m", "lec-mjs-qn-2-5",
-  ],
-  "seedance-2-5-per-token": ["lec-ap-seedance-2-5-ot"],
-  "seedance-2-5-flash-per-second": [
-    "lec-ll-qn-2-5-flash", "lec-mf-qn-2-5-flash-gz", "lec-mjs-qn-2-5-flash",
-  ],
-};
-
-// Customer prices are in CNY for the site's 1:1 billing setup. Route costs do
-// not participate in the pooled customer's bill.
-const SEEDANCE_PRICES = {
-  "seedance-2-0-per-request": {
-    billing_unit: "request", resolution_prices: { "720p": 2.9 }, video_reference_prices: { "720p": 3.3 },
-  },
-  "seedance-2-0-fast-per-request": {
-    billing_unit: "request", resolution_prices: { "720p": 1.9 }, video_reference_prices: { "720p": 4.8 },
-  },
-  "seedance-2-0-mini-per-request": {
-    billing_unit: "request", resolution_prices: { "480p": 1.8, "720p": 3 },
-  },
-  "seedance-2-0-per-second": {
-    billing_unit: "second", resolution_prices: { "480p": 0.26, "720p": 0.35, "1080p": 0.57 },
-    video_reference_prices: { "480p": 0.26, "720p": 0.35, "1080p": 1.13 },
-  },
-  "seedance-2-0-fast-per-second": {
-    billing_unit: "second", resolution_prices: { "480p": 0.20, "720p": 0.25 },
-  },
-  "seedance-2-0-mini-per-second": {
-    billing_unit: "second", resolution_prices: { "480p": 0.10, "720p": 0.15 },
-  },
-  "seedance-2-0-per-token": {
-    billing_unit: "million_tokens", token_prices_per_million: {
-      "720p": { without_video: 29.1456, with_video: 17.7408 }, "1080p": { without_video: 32.3136, with_video: 19.6416 },
-    },
-  },
-  "seedance-2-0-fast-per-token": {
-    billing_unit: "million_tokens", token_prices_per_million: { "720p": { without_video: 23.4432, with_video: 13.9392 } },
-  },
-  "seedance-2-0-mini-per-token": {
-    billing_unit: "million_tokens", token_prices_per_million: { "720p": { without_video: 14.5728, with_video: 8.8704 } },
-  },
-  "seedance-2-5-per-request": {
-    billing_unit: "request",
-    resolution_prices: { "480p": 4.2, "720p": 5.5 },
-  },
-  "seedance-2-5-flash-per-request": {
-    billing_unit: "request", resolution_prices: { "720p": 4 },
-  },
-  "seedance-2-5-per-second": {
-    billing_unit: "second",
-    resolution_prices: { "480p": 0.29, "720p": 0.39, "1080p": 0.65, "4k": 2.60 },
-    video_reference_prices: { "480p": 0.29, "720p": 0.39, "1080p": 0.65, "4k": 2.60 },
-    // Keep measuring 1080p input for administrator expressions. Its eligible route has no input fee.
-    video_reference_input_prices: { "480p": 0.22, "720p": 0.31, "1080p": 0, "4k": 2.7 },
-  },
-  "seedance-2-5-per-token": {
-    billing_unit: "million_tokens",
-    token_prices_per_million: {
-      "720p": { without_video: 44.352, with_video: 26.6112 },
-      "1080p": { without_video: 48.7872, with_video: 29.1456 },
-    },
-  },
-  "seedance-2-5-flash-per-second": {
-    billing_unit: "second",
-    resolution_prices: { "480p": 0.25, "720p": 0.35 },
-  },
-};
-
-// Each capped tier uses the published sale price as its routing ceiling.
-const SEEDANCE_COST_LIMITS = {
-  "seedance-2-5-per-request": { "480p": "inclusive", "720p": "inclusive" },
-  "seedance-2-5-per-second": { "480p": "inclusive", "720p": "inclusive", "1080p": "strict", "4k": "inclusive" },
-  "seedance-2-5-flash-per-second": { "480p": "strict", "720p": "strict" },
-  "seedance-2-0-per-second": { "480p": "strict", "720p": "strict" },
-  "seedance-2-0-fast-per-second": { "480p": "strict", "720p": "strict" },
-  "seedance-2-0-mini-per-second": { "480p": "strict", "720p": "strict" },
-};
-
-const WAN_POOLS = {
-  "wan-3-0-per-request": ["lec-hn-wan-3-0-lm", "lec-mw-wan-3-0-deal", "lec-am-wan-3-0-480p", "lec-wan-3-0-h2", "lec-mw-wan-3-0-s", "lec-vp-wan-3-0-native"],
-  "wan-3-0-per-second": ["lec-ml-wan-3", "lec-aj-wan-3-0"],
-  "wan-3-0-prime-per-second": ["lec-aj-wan-3-0-prime"],
-};
-const WAN_PRICES = {
-  "wan-3-0-per-request": {
-    billing_unit: "request", resolution_prices: { "480p": 3, "720p": 4, "1080p": 4.2 },
-  },
-  "wan-3-0-per-second": {
-    billing_unit: "second", resolution_prices: { "480p": 0.22, "720p": 0.39, "1080p": 0.74 },
-    video_reference_input_prices: { "480p": 0.22, "720p": 0.39, "1080p": 0.74 },
-  },
-  "wan-3-0-prime-per-second": {
-    billing_unit: "second", resolution_prices: { "480p": 0.3, "720p": 0.6, "1080p": 1.18 },
-    video_reference_input_prices: { "480p": 0.3, "720p": 0.6, "1080p": 1.18 },
-  },
-};
-
-function configureVideoPools(id, pools, prices, kind) {
-  const records = Object.fromEntries(Object.entries(pools).map(([name, routes]) => [name, {
-    routes, billing: prices[name],
-    ...(SEEDANCE_COST_LIMITS[name] ? { costLimits: SEEDANCE_COST_LIMITS[name] } : {}),
-    ...(SEEDANCE_REQUEST_SERIES[name] ? { retailSeries: SEEDANCE_REQUEST_SERIES[name] } : {}),
-  }]));
-  const configured = configureModelTable(id, records, { kind, retire: true }, (row, name, previous) => {
-    if (!previous && Object.hasOwn(MODELS, name)) throw new Error("Pool ID conflicts with an upstream model: " + name);
-    if (!row.billing || !["request", "second", "million_tokens"].includes(row.billing.billing_unit)) throw new Error("Invalid pool billing unit: " + name);
-    if (previous && row.billing.billing_unit !== previous.billing.billing_unit) throw new Error("Use a new pool ID to change billing units: " + name);
-    if (!Array.isArray(row.routes) || (!row.retired && !row.routes.length) || new Set(row.routes).size !== row.routes.length ||
-        row.routes.some(wire => !Object.hasOwn(MODELS, wire) || MODELS[wire].kind !== "video" || MODELS[wire].billing.billing_unit !== row.billing.billing_unit))
-      throw new Error("Select distinct video routes with matching billing units: " + name);
-    for (const [field, rates] of Object.entries(row.billing)) if (field !== "billing_unit") validateConfigRates(rates, name + "." + field);
-    if (row.billing.billing_unit === "million_tokens") {
-      const rates = Object.values(row.billing.token_prices_per_million ?? {});
-      if (!rates.length || rates.some(rate => !Number.isFinite(rate.with_video) || !Number.isFinite(rate.without_video))) throw new Error("Missing token rate: " + name);
-    } else if (!row.billing.resolution_prices || Object.values(row.billing.resolution_prices).some(rate => typeof rate !== "number")) throw new Error("Missing pool prices: " + name);
-    if (row.costLimits && Object.values(row.costLimits).some(mode => !["strict", "inclusive"].includes(mode))) throw new Error("Invalid route cost limit: " + name);
-    if (JSON.stringify(row.retailSeries ?? null) !== JSON.stringify(previous?.retailSeries ?? null) && row.retailSeries)
-      throw new Error("Copy a non-retail pool for a new stable model ID: " + name);
-  });
-  for (const [name, row] of Object.entries(configured)) {
-    pools[name] = row.retired ? [] : row.routes;
-    prices[name] = row.billing;
-    if (row.costLimits) SEEDANCE_COST_LIMITS[name] = row.costLimits;
-    else delete SEEDANCE_COST_LIMITS[name];
-    if (row.retailSeries) SEEDANCE_REQUEST_SERIES[name] = row.retailSeries;
-    else delete SEEDANCE_REQUEST_SERIES[name];
-  }
-}
-configureVideoPools("seedancePools", SEEDANCE_POOLS, SEEDANCE_PRICES, "videoPools");
-configureVideoPools("wanPools", WAN_POOLS, WAN_PRICES, "videoPools");
-
-const pricePolicy = configureModelTable("pricePolicy", { default: { markup: 1.2, requestMarkupCap: 0.5 } }, { kind: "pricing" }, (row, key) => {
-  if (key !== "default" || !Number.isFinite(row.markup) || row.markup < 1 || row.markup > 100 || !Number.isFinite(row.requestMarkupCap) || row.requestMarkupCap < 0)
-    throw new Error("Invalid markup policy");
-}).default;
-const PRICE_MARKUP = pricePolicy.markup;
-const TEMP_REQUEST_MARKUP_CAP = pricePolicy.requestMarkupCap;
-
-function roundedSalePrice(markedUpPrice, unit) {
-  const scale = unit === "second" ? 100 : 10;
-  return Math.ceil(Number((markedUpPrice * scale).toFixed(10))) / scale;
-}
-
-function compatibleVideoRates(pool, candidate) {
-  if (pool.unit !== candidate.unit || pool.durationKey !== candidate.durationKey) return false;
-  const shared = candidate.rates.filter(([res]) => pool.anchors[res] !== undefined);
-  return shared.length > 0 && shared.every(([res, rate]) => {
-    const anchor = pool.anchors[res];
-    if (pool.unit === "second") return rate === anchor;
-    // Round once after averaging. Compare the marked-up, unrounded rates.
-    const delta = Number(((rate - anchor) * PRICE_MARKUP).toFixed(10));
-    return delta >= -0.5 && delta <= 0.2;
-  });
-}
-
-function addVideoRoute(pool, candidate) {
-  for (const [resolution, price] of candidate.rates) {
-    pool.anchors[resolution] ??= price;
-    (pool.prices[resolution] ??= []).push(price);
-  }
-  pool.routes.push(candidate.vendorModel);
-}
-
-function compareVideoCapabilities(left, right) {
-  const a = Object.values(MODELS[left].parameters).filter((parameter) => parameter.constraints?.max_items !== 0);
-  const b = Object.values(MODELS[right].parameters).filter((parameter) => parameter.constraints?.max_items !== 0);
-  const breadth = (parameters) => parameters.reduce((sum, parameter) => sum + (parameter.type === "enum" ? parameter.values.length : parameter.constraints?.max_items ?? 0), 0);
-  const leftDurations = MODELS[left].parameters.duration?.values;
-  const rightDurations = MODELS[right].parameters.duration?.values;
-  return b.length - a.length || (leftDurations && rightDurations ? rightDurations.length - leftDurations.length : 0) || breadth(b) - breadth(a);
-}
-
-function videoRouteResolutions(vendorModel) {
-  const fixed = FIXED_VIDEO_OUTPUTS[vendorModel]?.resolution;
-  const profile = MODELS[vendorModel];
-  return fixed ? [fixed] : profile.parameters.resolution?.values ?? Object.keys(profile.billing.resolution_prices ?? {});
-}
-
-function videoOutputRate(billing, resolution, withVideo = false) {
-  if (withVideo && billing.video_reference_prices?.[resolution] !== undefined) return billing.video_reference_prices[resolution];
-  if (billing.resolution_prices) return billing.resolution_prices[resolution];
-  return billing.price_per_request ?? billing.equivalent_second_price;
-}
-
-function withinVideoCostLimit(mode, cost, price) {
-  return Number.isFinite(cost) && cost > 0 && Number.isFinite(price) &&
-    (mode === "inclusive" ? cost <= price : cost < price);
-}
-
-// The catalog and submission must agree on which routes accept video input at this resolution.
-function videoPoolAcceptsRate(profile, candidate, resolution, withVideo) {
-  const billing = profile.billing;
-  const cost = videoOutputRate(candidate.billing, resolution, withVideo);
-  const limit = profile.costLimits?.[resolution];
-  if (limit && !withinVideoCostLimit(limit, cost, billing.resolution_prices[resolution])) return false;
-  if (!profile.limitRouteCost || !billing.resolution_prices) return true;
-  return withinVideoCostLimit("strict", cost, videoOutputRate(billing, resolution, withVideo)) &&
-    (!withVideo || !candidate.bill_reference_videos || billing.video_reference_input_prices?.[resolution] >= cost);
-}
-
-function poolRouteResolutions(profile, route) {
-  return profile.routeResolutions?.[route] ?? videoRouteResolutions(route);
-}
-
-function videoPoolProfile(routes, resolutions, billing) {
-  routes.sort(compareVideoCapabilities);
-  const preferred = MODELS[routes[0]];
-  const resolution = resolutions.includes("720p") ? "720p" : resolutions[0];
-  const parameters = { ...preferred.parameters, resolution: { type: "enum", default: resolution, values: resolutions } };
-  for (const field of ["images", "videos", "audios"]) {
-    const supported = routes.map((route) => MODELS[route].parameters[field]).filter((parameter) => parameter && parameter.constraints?.max_items !== 0);
-    if (!supported.length) continue;
-    const best = supported.reduce((a, b) => (b.constraints?.max_items ?? 0) > (a.constraints?.max_items ?? 0) ? b : a);
-    const required = routes.every((route) => MODELS[route].parameters[field]?.required);
-    parameters[field] = { ...best, required, constraints: { ...best.constraints, min_items: required ? best.constraints?.min_items : undefined } };
-  }
-  const { privateRoute, publicId, asyncImage, ...base } = preferred;
-  return {
-    ...base,
-    parameters,
-    billing,
-    tags: routes.flatMap((route) => MODELS[route].tags).filter((tag) => ["image", "video", "audio", "per_request", "per_second", "per_token"].includes(tag)),
-    routes,
-  };
-}
-
-// Preserve legacy price compatibility only among explicitly listed siblings.
-// A catalog refresh must not attach an unreviewed route based on price alone.
-for (const [model, [legacy, ...siblings]] of Object.entries(VIDEO_POOLS)) {
-  const pool = { unit: "request", durationKey: undefined, anchors: {}, prices: {}, routes: [] };
-  for (const vendorModel of siblings) {
-    const profile = MODELS[vendorModel];
-    if (!profile || profile.retired || profile.kind !== "video") continue;
-    const billing = profile.billing;
-    const unit = billing.billing_unit;
-    if (!["request", "second"].includes(unit)) continue;
-    if (profile.source_duration || profile.bill_reference_videos || billing.duration_prices || billing.video_reference_prices) continue;
-    const resolutions = videoRouteResolutions(vendorModel);
-    const baseRate = unit === "request" ? billing.price_per_request : billing.equivalent_second_price;
-    const rates = resolutions.map((resolution) => [resolution, billing.resolution_prices ? billing.resolution_prices[resolution] : baseRate]);
-    if (!rates.length || rates.some(([, rate]) => !Number.isFinite(rate) || rate <= 0)) continue;
-    const duration = profile.parameters.duration;
-    // Pooled per-second settlement validates reported duration using the
-    // representative's contract. Exclude extra charges and mismatched limits.
-    if (unit === "second" && !duration) continue;
-    const durationKey = unit === "second" ? JSON.stringify([duration.min, duration.max, duration.values]) : "";
-    const candidate = { vendorModel, unit, durationKey, rates };
-    if (!pool.routes.length) {
-      pool.unit = unit;
-      pool.durationKey = durationKey;
-    } else if (!compatibleVideoRates(pool, candidate)) {
-      // A repriced sibling that falls outside the legacy tolerance stays standalone.
-      continue;
-    }
-    addVideoRoute(pool, candidate);
-  }
-  const { unit, prices, routes } = pool;
-  if (!routes.length) {
-    MODELS[model] = { kind: "video", poolUnavailable: true, historicalPool: true, parameters: { duration: { min: 4, max: 30 } }, billing: { billing_unit: unit }, tags: [] };
-    MODELS[legacy] = { ...MODELS[model], legacyPool: true };
-    continue;
-  }
-  const resolutions = Object.keys(prices).sort((a, b) => parseInt(a, 10) * (a.endsWith("k") ? 1000 : 1) - parseInt(b, 10) * (b.endsWith("k") ? 1000 : 1));
-  const resolutionPrices = Object.fromEntries(resolutions.map((res) => {
-    const rates = prices[res];
-    return [res, rates.reduce((sum, rate) => sum + rate, 0) / rates.length];
-  }));
-  MODELS[model] = videoPoolProfile(routes, resolutions, { billing_unit: unit, resolution_prices: resolutionPrices });
-  // Legacy names are only advertised as channel mappings, not plugin models.
-  MODELS[legacy] = { ...MODELS[model], legacyPool: true };
-  for (const route of routes) INTERNAL_VIDEO_MODELS.add(route);
-}
-
-// Route edits can restrict a reviewed profile at one resolution. The same
-// parameters drive advertised limits, normalization and fallback eligibility.
-function seedanceOfferParameters(wire, resolution, offer) {
-  const parameters = MODELS[wire].parameters;
-  const duration = parameters.duration;
-  const aspectRatio = parameters.aspect_ratio;
-  const minSeconds = FIXED_VIDEO_OUTPUTS[wire]?.duration ?? duration.min;
-  const maxSeconds = FIXED_VIDEO_OUTPUTS[wire]?.duration ?? duration.max;
-  const change = offerOverrides.get(wire + "\n" + resolution);
-  offer.limits = { minSeconds, maxSeconds, aspectRatios: aspectRatio.values };
-  if (!change) return parameters;
-  const { maxSeconds: cap, aspectRatios: ratios } = change;
-  if (cap !== undefined && (!Number.isSafeInteger(cap) || cap < minSeconds || cap > maxSeconds))
-    throw new Error("Duration must be within the capability profile's range");
-  if (ratios !== undefined && (!Array.isArray(ratios) || !ratios.length || new Set(ratios).size !== ratios.length ||
-      ratios.some(ratio => !aspectRatio.values.includes(ratio))))
-    throw new Error("Select supported aspect ratios from the capability profile");
-  if (cap !== undefined) offer.maxSeconds = cap;
-  if (ratios !== undefined) offer.aspectRatios = ratios;
-  if (cap === undefined && ratios === undefined) return parameters;
-  const values = duration.values?.filter(seconds => seconds <= (cap ?? maxSeconds));
-  return {
-    ...parameters,
-    duration: { ...duration, max: cap ?? maxSeconds, ...(values ? { values } : {}),
-      default: duration.default <= (cap ?? maxSeconds) ? duration.default : values?.[0] ?? minSeconds },
-    aspect_ratio: { ...aspectRatio, values: ratios ?? aspectRatio.values },
-  };
-}
-
-// Clone the original route contract into a single resolved quote. Keep the
-// original pool membership for historical tasks and the vendor wire on new orders.
-const seedanceOfferRoutes = Object.fromEntries(Object.keys(SEEDANCE_REQUEST_SERIES).map(model => [model, [...SEEDANCE_POOLS[model]]]));
-const clonedSeedanceRoutes = new Map();
-for (const { wire, resolution, template } of offerBook.changes) {
-  if (!template) continue;
-  const model = Object.keys(seedanceOfferRoutes).find(name => SEEDANCE_POOLS[name].includes(template));
-  if (!model || MODELS[template].retired || !videoRouteResolutions(template).includes(resolution) ||
-      Object.keys(MODELS).some(name => name.toLowerCase() === wire.toLowerCase()) ||
-      Object.hasOwn(SEEDANCE_POOLS, wire) || Object.hasOwn(WAN_POOLS, wire) || Object.hasOwn(VIDEO_POOLS, wire))
-    throw new Error("Invalid upstream offer template");
-  const source = MODELS[template];
-  MODELS[wire] = { ...source, capabilityTemplate: template,
-    parameters: { ...source.parameters, resolution: { ...source.parameters.resolution, type: "enum", default: resolution, values: [resolution] } },
-    billing: { ...source.billing, resolution_prices: { [resolution]: videoOutputRate(source.billing, resolution) } },
-  };
-  if (Object.hasOwn(FIXED_VIDEO_OUTPUTS, template)) FIXED_VIDEO_OUTPUTS[wire] = FIXED_VIDEO_OUTPUTS[template];
-  seedanceOfferRoutes[model].push(wire);
-  clonedSeedanceRoutes.set(wire, MODELS[wire]);
-}
-
-const customModels = new Map();
-for (const [model, candidates] of Object.entries({ ...SEEDANCE_POOLS, ...WAN_POOLS })) {
-  const availableRoutes = candidates.filter((name) => !MODELS[name].retired);
-  const wan = Object.hasOwn(WAN_POOLS, model);
-  const billing = SEEDANCE_PRICES[model] ?? WAN_PRICES[model];
-  const unit = billing.billing_unit;
-  const retailSeries = SEEDANCE_REQUEST_SERIES[model];
-  if (retailSeries) {
-    const [series, title] = retailSeries;
-    for (const wire of seedanceOfferRoutes[model]) INTERNAL_VIDEO_MODELS.add(wire);
-    for (const wire of seedanceOfferRoutes[model].filter(name => !MODELS[name].retired)) {
-      const route = MODELS[wire];
-      if (route.billing.billing_unit !== "request" || route.bill_reference_videos || route.billing.video_reference_prices || route.billing.duration_prices)
-        throw new Error("Seedance video tier requires a flat per-request cost: " + wire);
-      for (const resolution of videoRouteResolutions(wire)) {
-        const fen = Math.round(videoOutputRate(route.billing, resolution) * 100);
-        if (!Number.isSafeInteger(fen) || fen <= 0) throw new Error("Missing Seedance request cost: " + wire + " " + resolution);
-        const offer = seedanceOffer(wire, resolution, series, fen, null, !clonedSeedanceRoutes.has(wire));
-        const parameters = seedanceOfferParameters(wire, resolution, offer);
-        const customID = offerOverrides.get(wire + "\n" + resolution)?.publicModel;
-        if (customID) {
-          if (!offer.template || !CUSTOM_VIDEO_MODEL_ID.test(customID) || offer.saleFen === null)
-            throw new Error("A custom model needs an ID starting with lecapi- and a fixed sale price");
-          const existing = customModels.get(customID);
-          if (existing && (existing.series !== series || existing.resolution !== resolution || existing.saleFen !== offer.saleFen))
-            throw new Error("Routes in a custom model must share the same family, resolution and sale price");
-          customModels.set(customID, { series, resolution, saleFen: offer.saleFen });
-          offer.publicModel = customID;
-          offer.model = customID;
-        }
-        if (!offer.enabled) continue;
-        const { price, model: id } = offer;
-        if (offer.costFen !== fen) {
-          route.billing = { ...route.billing, resolution_prices: Object.fromEntries(videoRouteResolutions(wire).map(res =>
-            [res, res === resolution ? offer.costFen / 100 : videoOutputRate(route.billing, res)])) };
-        }
-        const label = id === "sd25-flash-720p-per-video-4" ? "标准版" : offer.label;
-        const tier = SEEDANCE_REQUEST_TIERS[id] ??= { title, resolution, price, label, routes: [], parametersByRoute: Object.create(null) };
-        tier.routes.push(wire);
-        if (parameters !== route.parameters) tier.parametersByRoute[wire] = parameters;
-      }
-    }
-    // Existing tasks retain their original identity and settlement contract.
-    MODELS[model] = { kind: "video", poolUnavailable: true, historicalPool: true, uniformVideoPool: true,
-      routes: candidates, parameters: { duration: { min: 4, max: 30 } }, billing, tags: [] };
-    continue;
-  }
-  const prices = billing.resolution_prices ?? billing.token_prices_per_million;
-  const supported = new Set();
-  const costLimits = SEEDANCE_COST_LIMITS[model];
-  const routeResolutions = {};
-  for (const route of availableRoutes) {
-    const candidate = MODELS[route];
-    if (candidate.billing.billing_unit !== unit || candidate.source_duration || candidate.billing.duration_prices ||
-        (candidate.bill_reference_videos && (!wan || !billing.video_reference_input_prices)))
-      throw new Error("Incompatible LecAPI billing route: " + route);
-    for (const resolution of videoRouteResolutions(route)) {
-      // Qora's 1080p is upscaled and has no published Flash pool tier.
-      if ((model === "seedance-2-5-per-request" || model === "seedance-2-5-flash-per-second") && !Object.hasOwn(prices, resolution)) continue;
-      if (!Object.prototype.hasOwnProperty.call(prices, resolution)) throw new Error("Missing LecAPI platform price: " + model + " " + resolution);
-      const limit = costLimits?.[resolution];
-      if (limit && !withinVideoCostLimit(limit, videoOutputRate(candidate.billing, resolution), prices[resolution])) continue;
-      (routeResolutions[route] ??= []).push(resolution);
-      supported.add(resolution);
-    }
-  }
-  const routes = availableRoutes.filter((route) => routeResolutions[route]?.length);
-  if (!routes.length) {
-    MODELS[model] = { kind: "video", poolUnavailable: true, historicalPool: true, parameters: { duration: { min: 4, max: 30 } }, billing, tags: [] };
-    continue;
-  }
-  const resolutions = Object.keys(prices).filter((resolution) => supported.has(resolution));
-  const pooled = videoPoolProfile([...routes], resolutions, {
-    ...billing,
-    ...(unit === "million_tokens" ? { tokens_per_second: MODELS[routes[0]].billing.tokens_per_second } : {}),
-  });
-  pooled.uniformVideoPool = true;
-  if (costLimits) {
-    pooled.costLimits = costLimits;
-    pooled.routeResolutions = routeResolutions;
-  }
-  const seedance25PerRequest = model === "seedance-2-5-per-request";
-  pooled.enforceSecondRouteCost = !wan && unit === "second";
-  pooled.limitRouteCost = wan || (model.startsWith("seedance-2-0-") && unit === "request");
-  if (wan || seedance25PerRequest) {
-    for (const route of candidates) INTERNAL_VIDEO_MODELS.add(route);
-  }
-  if (wan) {
-    pooled.routes = routes;
-    pooled.roundReferenceClips = unit === "second";
-    pooled.parameters.duration = {
-      ...pooled.parameters.duration,
-      min: Math.min(...routes.map((route) => MODELS[route].parameters.duration.min)),
-      max: Math.max(...routes.map((route) => MODELS[route].parameters.duration.max)),
-    };
-  }
-  MODELS[model] = pooled;
-}
-
-// Each wire may belong to a different retail pool at each output resolution.
-for (const [id, tier] of Object.entries(SEEDANCE_REQUEST_TIERS)) {
-  const { title, resolution, price, label, routes, parametersByRoute } = tier;
-  if (Object.hasOwn(MODELS, id)) throw new Error("LecAPI public model id collision: " + id);
-  const profile = videoPoolProfile([...routes], [resolution], { billing_unit: "request", resolution_prices: { [resolution]: price } });
-  profile.retailTier = tier;
-  profile.uniformVideoPool = true;
-  profile.routeResolutions = Object.fromEntries(routes.map(wire => [wire, [resolution]]));
-  profile.displayName = customModels.has(id) ? id : seedanceTierName(title, resolution, label);
-  const ratios = new Set(), seconds = new Set();
-  for (const wire of routes) {
-    const { aspect_ratio, duration } = parametersByRoute[wire] ?? MODELS[wire].parameters;
-    for (const ratio of aspect_ratio.values) ratios.add(ratio);
-    const fixed = FIXED_VIDEO_OUTPUTS[wire]?.duration;
-    const allowed = fixed ? [fixed] : duration.values ?? Array.from({ length: duration.max - duration.min + 1 }, (_, i) => i + duration.min);
-    for (const n of allowed) seconds.add(n);
-  }
-  const sharedValueTier = id === "sd25-720p-per-video-4";
-  const durations = Array.from(seconds).filter(n => !sharedValueTier || n >= 5).sort((a, b) => a - b);
-  const min = durations[0], max = durations[durations.length - 1];
-  profile.parameters.duration = { type: "integer", min, max, default: durations.includes(5) ? 5 : min,
-    ...(max - min + 1 === durations.length ? {} : { values: durations }) };
-  if (sharedValueTier) ratios.delete("auto");
-  if (!durations.length || !ratios.size) throw new Error("The selected limits leave the model without usable video settings");
-  profile.parameters.aspect_ratio = { type: "enum", default: ratios.has("16:9") ? "16:9" : Array.from(ratios)[0], values: Array.from(ratios) };
-  if (sharedValueTier) profile.max_reference_total = 30;
-  else delete profile.max_reference_total; // Other tiers use each route's own material limits.
-  if (sharedValueTier) profile.maxAudioVideo = 10;
-  MODELS[id] = profile;
-}
-
-// Keep the existing callable ID, but never cross from one billing unit to the other.
-const MAGI_POOLS = configureModelTable("magiPools", {
-  "mg-magi-2": { routes: ["lec-jw-magi-2", "lec-ap-magi-2-12s", "lec-mg-magi-2"], unit: "request", price: 2 },
-  "magi-2-per-second": { routes: ["lec-jw-magi-2-sec"], unit: "second", price: 0.2 },
-}, { kind: "videoPools", retire: true }, (row, id, previous) => {
-  if (!["request", "second"].includes(row.unit) || !Array.isArray(row.routes) || !row.routes.length ||
-      row.routes.some(wire => !Object.hasOwn(MODELS, wire) || MODELS[wire].kind !== "video" || MODELS[wire].billing.billing_unit !== row.unit))
-    throw new Error("Invalid Magi route membership: " + id);
-  if (previous && previous.unit !== row.unit) throw new Error("Use a new model ID when changing billing units: " + id);
-  validateConfigRates(row.price, id);
-});
-for (const [name, { routes: candidates, unit, price, retired }] of Object.entries(MAGI_POOLS)) {
-  const routes = retired ? [] : candidates.filter((route) => !MODELS[route].retired);
-  const billing = { billing_unit: unit, resolution_prices: { "1080p": price } };
-  if (!routes.length) {
-    MODELS[name] = { ...MODELS[candidates[0]], historicalPool: true, poolUnavailable: true, billing };
-    continue;
-  }
-  const profile = videoPoolProfile(routes, ["1080p"], billing);
-  profile.uniformVideoPool = true;
-  profile.costLimits = { "1080p": "inclusive" };
-  profile.routes.sort((a, b) => videoOutputRate(MODELS[a].billing, "1080p") - videoOutputRate(MODELS[b].billing, "1080p"));
-  if (unit === "request") {
-    profile.keepRouteOrder = true;
-    // Preserve the public default for callers that omit the aspect ratio.
-    profile.parameters.aspect_ratio = { ...profile.parameters.aspect_ratio, default: "21:9" };
-  }
-  MODELS[name] = profile;
-  for (const route of routes) INTERNAL_VIDEO_MODELS.add(route);
-}
-
-// Previous pooled names remain resolvable for polling, not new work.
-for (const model of [
-  "seedance-2-5", "seedance-2-5-request-420", "seedance-2-5-request-480", "seedance-2-5-request-540",
-  "seedance-2-5-request-600", "seedance-2-5-request-756", "seedance-2-5-request-960", "seedance-2-5-request-1080",
-  "seedance-2-0-request-156", "seedance-2-0-request-180", "seedance-2-0-request-240", "seedance-2-0-request-360",
-]) {
-  if (!MODELS[model]) MODELS[model] = { kind: "video", retired: true, historicalPool: true, parameters: { duration: { min: 4, max: 30 } }, billing: { billing_unit: "request" } };
-}
-
-// Per-image sale prices in the same 1:1 CNY setup as the video pools. NW
-// supplies inexpensive single images; S9 supports batches at a flat 0.03.
-// Only reviewed routes are candidates. Unknown-price and premium siblings
-// remain readable for old tasks but can never be used as fallbacks.
-const IMAGE_2_PRICES = { "1K": 0.032, "2K": 0.036, "4K": 0.060 };
-const IMAGE_POOLS = configureModelTable("imagePools", {
-  "st-gpt-image-2": { prices: IMAGE_2_PRICES, routes: ["lec-nw-image-2", "lec-s9-image-2"] },
-  "st-image-2.5": { prices: IMAGE_2_PRICES, routes: ["lec-nw-image-2-5", "lec-s9-image-2-5"] },
-  "st-gpt-image-2.6": { prices: { "1K": 0.048, "2K": 0.060, "4K": 0.084 }, routes: ["lec-nw-image-2-6"] },
-}, { kind: "imagePools", retire: true }, (row, model) => {
-  if (!Array.isArray(row.routes) || !row.routes.length || row.routes.some(wire => !Object.hasOwn(MODELS, wire) || MODELS[wire].kind !== "image" || MODELS[wire].billing.billing_unit !== "image"))
-    throw new Error("Select per-image routes: " + model);
-  validateConfigRates(row.prices, model);
-});
-const INTERNAL_IMAGE_MODELS = new Set(Object.keys(MODELS).filter((name) => MODELS[name].kind === "image" && (/^lec-(?:.*-)?image-2(?:-|$)/.test(name) || name === "image2")));
-for (const [model, { prices, routes: candidates, retired }] of Object.entries(IMAGE_POOLS)) {
-  const routes = retired ? [] : candidates.filter(wire => !MODELS[wire].retired);
-  if (!routes.length) {
-    MODELS[model] = { ...MODELS[candidates[0]], poolUnavailable: true, historicalPool: true };
-    continue;
-  }
-  const single = MODELS[routes[0]];
-  const batch = MODELS[routes[1]];
-  const parameters = { ...single.parameters };
-  if (batch) {
-    parameters.n = batch.parameters.n;
-    parameters.images = { ...parameters.images, constraints: { ...parameters.images.constraints, allow_data_url: true, allow_files: true } };
-  }
-  const { privateRoute, publicId, asyncImage, ...base } = single;
-  MODELS[model] = { ...base, parameters, imageRoutes: routes, billing: { billing_unit: "image", resolution_prices: prices } };
-}
-
-// Public identities stay independent from LecAPI's exact wire model names.
-for (const [wire, route] of clonedSeedanceRoutes) {
-  if (MODELS[wire] !== route) throw new Error("Upstream offer conflicts with a public model ID");
-}
+const FEES = { second: 0.01, request: 0.1, image: 0.1, million_tokens: 1 };
+const IMAGE_MODEL_FEE = 0.01;
 
 const MODEL_MAPPING = {};
 const PUBLIC_MODEL_NAMES = {};
 const MODEL_LOOKUP = {};
-const SEEDANCE_RETAIL_ID = /^sd(?:25(?:-flash)?|2(?:-fast|-mini)?)-\d+p-per-video-[0-9]+(?:\.[0-9]+)?$/;
+function normalizePublicModelId(name) {
+  return name.replace(/^lec-/i, "").replace(/(^|[-_.])qn(?=[-_.]|$)/gi, "$1seedance");
+}
+
+function seedanceDisplayName(vendorModel) {
+  const match = vendorModel.match(/^lec-([a-z0-9]+)-qn-(\d+)-(\d+)(?:-(.+))?$/i);
+  if (!match) return "";
+  const [, provider, major, minor, variant] = match;
+  const suffix = variant ? " · " + variant.split("-").map((part) => part.toLowerCase() === "sdj" ? "SDJ" : part[0].toUpperCase() + part.slice(1)).join(" ") : "";
+  return `Seedance ${major}.${minor}${suffix}（${provider.toUpperCase()}）`;
+}
+
 for (const vendorModel of Object.keys(MODELS)) {
-  // The public Magi ID survives the original MG route. Keep its retired wire ID queryable.
-  if (vendorModel === "lec-mg-magi-2") {
-    MODEL_LOOKUP[vendorModel] = vendorModel;
-    PUBLIC_MODEL_NAMES[vendorModel] = "mg-magi-2";
-    continue;
-  }
-  // Reuse the exact spelling already shared by Hailuo's host binding.
-  const publicModel = MODELS[vendorModel].publicId ?? (vendorModel === "lec-minimax-h3" ? "MiniMax-H3" : vendorModel.startsWith("lec-") ? vendorModel.slice(4) : vendorModel);
-  if (Object.prototype.hasOwnProperty.call(MODEL_MAPPING, publicModel)) throw new Error("LecAPI public model id collision: " + publicModel);
   const profile = MODELS[vendorModel];
-  const legacySeedance = /^lec-.*seedance-2-[05](?:-|$)|^seedance-2-[05]-0[1-4]$/.test(vendorModel);
-  // An explicit public ID lets administrators publish a newly configured Seedance wire route.
-  if ((!legacySeedance || profile.publicId) && !profile.retired && !profile.poolUnavailable && !profile.legacyPool && !profile.privateRoute && !INTERNAL_VIDEO_MODELS.has(vendorModel) && !INTERNAL_IMAGE_MODELS.has(vendorModel))
+  const publicModel = normalizePublicModelId(vendorModel);
+  if (!/^[a-z0-9][a-z0-9._-]{0,126}$/i.test(publicModel) || ["constructor", "prototype"].includes(publicModel))
+    throw new Error("Invalid LecAPI model ID");
+  const publishable = !LEGACY_SEEDANCE_WIRE.test(vendorModel) && !profile.retired && !profile.unverified;
+  if (publishable) {
+    if (Object.prototype.hasOwnProperty.call(MODEL_MAPPING, publicModel)) throw new Error("LecAPI public model id collision: " + publicModel);
     MODEL_MAPPING[publicModel] = vendorModel;
+  }
   PUBLIC_MODEL_NAMES[vendorModel] = publicModel;
-  for (const name of [publicModel, vendorModel]) {
-    const lookup = name.toLowerCase();
-    if (Object.prototype.hasOwnProperty.call(MODEL_LOOKUP, lookup) && MODEL_LOOKUP[lookup] !== vendorModel)
-      throw new Error("LecAPI public model id collision: " + publicModel);
-    MODEL_LOOKUP[lookup] = vendorModel;
+  MODEL_LOOKUP[vendorModel.toLowerCase()] = vendorModel;
+  const lookup = publicModel.toLowerCase();
+  if (!publishable && MODEL_LOOKUP[lookup]) continue;
+  if (publishable && MODEL_LOOKUP[lookup] && !MODELS[MODEL_LOOKUP[lookup]].retired && MODEL_LOOKUP[lookup] !== vendorModel)
+    throw new Error("LecAPI public model id collision: " + publicModel);
+  MODEL_LOOKUP[lookup] = vendorModel;
+  if (/(^|[-_.])qn(?=[-_.]|$)/i.test(vendorModel)) {
+    const parsed = seedanceDisplayName(vendorModel);
+    const name = (profile.displayName || profile.name || parsed || publicModel).replace(/\bqn\b/gi, "Seedance");
+    const provider = parsed.match(/（([A-Z0-9]+)）$/)?.[1];
+    profile.displayName = provider && !/[（(][^（）()]+[）)]$/.test(name) ? name + `（${provider}）` : name;
+    if (profile.icon === "QN.Color") profile.icon = "Doubao.Color";
   }
 }
 const IMAGE_NAMES = Object.keys(MODEL_MAPPING).filter((name) => MODELS[MODEL_MAPPING[name]].kind === "image");
@@ -4779,35 +4240,31 @@ const TOKEN_VIDEO_USAGE_SCHEMA = {
   tokens: { type: "number", unit: "token", description: { en: "Video generation token unit price", zh: "视频生成 Token 单价" } },
 };
 
-function defaultExpression(profile) {
+function defaultExpression(profile, rates = []) {
   const billing = profile.billing;
-  if (profile.retailTier) return `tier("${profile.retailTier.resolution}", u("requests") * ${profile.retailTier.price})`;
   const quantity =
-    billing.billing_unit === "image" || billing.price_per_image !== undefined
-      ? "image_count"
-      : billing.billing_unit === "million_tokens"
-        ? "tokens"
-        : billing.billing_unit === "second"
-          ? "seconds"
-          : "requests";
-  const priceWithFee = (price) => {
-    // Keep integer rates as decimal literals so tier() receives a float.
-    if (profile.uniformVideoPool || profile.imageRoutes) return Number.isInteger(price) ? price.toFixed(1) : String(price);
-    const markedUp = price * PRICE_MARKUP;
-    const salePrice =
-      profile.kind === "video" && ["request", "second"].includes(billing.billing_unit)
-        ? roundedSalePrice(markedUp, billing.billing_unit)
-        : Number(markedUp.toFixed(12));
-    return billing.billing_unit === "request" && billing.price_per_image === undefined
-      ? Math.min(salePrice, Number((price + TEMP_REQUEST_MARKUP_CAP).toFixed(12)))
-      : salePrice;
+    profile.kind === "image"
+      ? "requests"
+      : billing.billing_unit === "image" || billing.price_per_image !== undefined
+        ? "image_count"
+        : billing.billing_unit === "million_tokens"
+          ? "tokens"
+          : billing.billing_unit === "second"
+            ? "seconds"
+            : "requests";
+  const priceWithFee = (price, unit, label) => {
+    if (!Number.isFinite(price) || price < 0 || price > 1e9 || !Object.hasOwn(FEES, unit)) throw new Error("Invalid LecAPI price");
+    const fee = profile.kind === "image" ? IMAGE_MODEL_FEE : FEES[unit];
+    const sale = Number((price + fee).toFixed(12));
+    rates.push({ label, unit, cost: price, sale });
+    return sale;
   };
   const leaf = (name, price, referencePrice) => {
     const referenceCharge =
       referencePrice !== undefined
-        ? ' + u("reference_seconds") * ' + priceWithFee(referencePrice)
+        ? ' + u("reference_seconds") * ' + priceWithFee(referencePrice, "second", name + "-reference")
         : profile.bill_reference_videos
-          ? ' + u("reference_seconds") * ' + priceWithFee(price)
+          ? ' + u("reference_seconds") * ' + priceWithFee(price, "second", name + "-reference")
           : "";
     return (
       "tier(" +
@@ -4815,7 +4272,7 @@ function defaultExpression(profile) {
       ", u(" +
       JSON.stringify(quantity) +
       ") * " +
-      priceWithFee(price) +
+      priceWithFee(price, profile.kind === "image" ? "request" : quantity === "image_count" ? "image" : billing.billing_unit, name) +
       (billing.billing_unit === "million_tokens" ? " / 1000000" : "") +
       referenceCharge +
       ")"
@@ -4854,7 +4311,10 @@ function defaultExpression(profile) {
     const branches = [];
     for (const resolution of Object.keys(billing.duration_prices)) {
       for (const band of Object.keys(billing.duration_prices[resolution])) {
-        const reference = billing.reference_prices[resolution] || 0;
+        const reference = billing.reference_prices[resolution];
+        const input = typeof reference === "object" ? reference[band] : reference;
+        const extra = typeof billing.extra_image_price === "object" ? billing.extra_image_price[band] : billing.extra_image_price;
+        const label = resolution + "-" + band;
         branches.push(
           'u("resolution") == ' +
             JSON.stringify(resolution) +
@@ -4863,11 +4323,10 @@ function defaultExpression(profile) {
             " ? tier(" +
             JSON.stringify(resolution + "-" + band) +
             ', u("seconds") * ' +
-            priceWithFee(billing.duration_prices[resolution][band]) +
-            ' + u("reference_seconds") * ' +
-            priceWithFee(reference) +
+            priceWithFee(billing.duration_prices[resolution][band], "second", resolution + "-" + band) +
+            (input === undefined && resolution === "480p" ? "" : ' + u("reference_seconds") * ' + priceWithFee(input, "second", label + "-reference")) +
             ' + u("extra_images") * ' +
-            Number((billing.extra_image_price * PRICE_MARKUP).toFixed(12)) +
+            priceWithFee(extra, "image", label + "-extra_images") +
             ")"
         );
       }
@@ -4992,53 +4451,40 @@ const PARAMETER_VALUE_LABELS = {
   extend: "延长视频",
 };
 
-// Public, resolution-specific combinations. Never combine maxima from different routes.
 function videoSpecs(name, profile) {
   const options = profile.parameters.resolution;
-  const resolutions = options?.values ?? videoRouteResolutions(name);
+  const resolutions = options?.values ?? Object.keys(profile.billing.resolution_prices ?? {});
   const specs = [];
   for (const resolution of resolutions) {
     const shapes = new Map();
-    for (const route of profile.routes ?? [name]) {
-      if (!poolRouteResolutions(profile, route).includes(resolution)) continue;
-      const candidate = MODELS[route];
-      const params = candidate.parameters;
-      const plain = videoPoolAcceptsRate(profile, candidate, resolution, false);
-      // Discounts or custom prices are checked again by the host at submission. At catalog rates,
-      // do not promise input with a surcharge that is not covered by the advertised input rate.
-      const referenceCost = candidate.billing.video_reference_input_prices?.[resolution] ?? 0;
-      const referencePrice = profile.billing.video_reference_input_prices?.[resolution] ?? 0;
-      const video = videoPoolAcceptsRate(profile, candidate, resolution, true) &&
-        (!profile.enforceSecondRouteCost || referenceCost <= referencePrice) && !(route === "lec-ms-minimax-h3" && resolution === "480p");
-      if (!plain && !video) continue;
-      const fields = [params.images, params.videos, params.audios];
-      // Do not mistake an unspecified array limit, an origin task, or a frame-only input for zero references.
-      if (params.documents || (params.source_task_id && route !== "lec-ms-minimax-h3-upscale") || fields.some((p) => p?.type === "array" && !Number.isInteger(p.constraints?.max_items))) return [];
-      const maxima = fields.map((p) => !p ? 0 : p.type === "array" ? p.constraints.max_items : 1);
-      if (!maxima[0] && (params.first_frame || params.start_image)) return [];
-      if (candidate.max_reference_images) maxima[0] = Math.min(maxima[0], candidate.max_reference_images);
-      if (!video) maxima[1] = 0;
-      const minima = fields.map((p) => Math.max(p?.constraints?.min_items ?? 0, p?.required ? 1 : 0));
-      if (!plain) minima[1] = Math.max(minima[1], 1);
-      const bounds = [[minima, maxima]];
-      // Split conditional requirements into actual alternatives, rather than allowing audio on its own.
-      const capabilityModel = candidate.capabilityTemplate || route;
-      const videoNeedsImage = candidate.audiovisual_requires_image || capabilityModel === "lec-gt-seedance-2-0-full";
-      if (!minima[0] && (capabilityModel === "lec-mg-seedance-2-5-6" || videoNeedsImage)) {
-        bounds[0] = [[1, minima[1], minima[2]], maxima];
-        bounds.push([minima, [maxima[0], videoNeedsImage ? 0 : maxima[1], 0]]);
-      }
-      for (const [min, max] of bounds) {
-        const total = Math.min(profile.retailTier ? profile.max_reference_total ?? Infinity : Infinity, candidate.max_reference_total ?? Infinity, max.reduce((a, b) => a + b, 0));
-        const minimum = min.reduce((a, b) => a + b, 0);
-        if (max.some((n, i) => n < min[i]) || minimum > total) continue;
-        const shape = { maxima: max.map((n, i) => Math.min(n, total - minimum + min[i])), minima: min, total,
-          videoSeconds: max[1] ? candidate.max_reference_video_seconds ?? 0 : 0,
-          videoTotalSeconds: max[1] ? candidate.max_reference_video_total_seconds ?? (route === "lec-ms-minimax-h3" ? params.reference_video_seconds.max : 0) : 0,
-          videoWithinOutput: !!(max[1] && candidate.reference_video_duration_must_not_exceed_output),
-          nativeFace: candidate.face_policy === "native" };
-        shapes.set(JSON.stringify(shape), shape);
-      }
+    const params = profile.parameters;
+    const video = !(name === "lec-ms-minimax-h3" && resolution === "480p");
+    const fields = [params.images, params.videos, params.audios];
+    // Do not mistake an unspecified array limit, an origin task, or a frame-only input for zero references.
+    if (params.documents || (params.source_task_id && name !== "lec-ms-minimax-h3-upscale") || fields.some((p) => p?.type === "array" && !Number.isInteger(p.constraints?.max_items))) return [];
+    const maxima = fields.map((p) => !p ? 0 : p.type === "array" ? p.constraints.max_items : 1);
+    if (!maxima[0] && (params.first_frame || params.start_image)) return [];
+    if (profile.max_reference_images) maxima[0] = Math.min(maxima[0], profile.max_reference_images);
+    if (!video) maxima[1] = 0;
+    const minima = fields.map((p) => Math.max(p?.constraints?.min_items ?? 0, p?.required ? 1 : 0));
+    const bounds = [[minima, maxima]];
+    // Split conditional requirements into actual alternatives, rather than allowing audio on its own.
+    const capabilityModel = profile.capabilityTemplate || name;
+    const videoNeedsImage = profile.audiovisual_requires_image || capabilityModel === "lec-gt-seedance-2-0-full";
+    if (!minima[0] && (capabilityModel === "lec-mg-seedance-2-5-6" || videoNeedsImage)) {
+      bounds[0] = [[1, minima[1], minima[2]], maxima];
+      bounds.push([minima, [maxima[0], videoNeedsImage ? 0 : maxima[1], 0]]);
+    }
+    for (const [min, max] of bounds) {
+      const total = Math.min(profile.max_reference_total ?? Infinity, max.reduce((a, b) => a + b, 0));
+      const minimum = min.reduce((a, b) => a + b, 0);
+      if (max.some((n, i) => n < min[i]) || minimum > total) continue;
+      const shape = { maxima: max.map((n, i) => Math.min(n, total - minimum + min[i])), minima: min, total,
+        videoSeconds: max[1] ? profile.max_reference_video_seconds ?? 0 : 0,
+        videoTotalSeconds: max[1] ? profile.max_reference_video_total_seconds ?? (name === "lec-ms-minimax-h3" ? params.reference_video_seconds.max : 0) : 0,
+        videoWithinOutput: !!(max[1] && profile.reference_video_duration_must_not_exceed_output),
+        nativeFace: profile.face_policy === "native" };
+      shapes.set(JSON.stringify(shape), shape);
     }
     const all = [...shapes.values()];
     const combinations = all.filter((a) => !all.some((b) => a !== b && (!a.nativeFace || b.nativeFace) && b.total >= a.total &&
@@ -5046,72 +4492,18 @@ function videoSpecs(name, profile) {
         (!b.videoTotalSeconds || (a.videoTotalSeconds && b.videoTotalSeconds >= a.videoTotalSeconds)) && (!b.videoWithinOutput || a.videoWithinOutput))) &&
       b.maxima.every((max, i) => max >= a.maxima[i] && b.minima[i] <= a.minima[i])));
     if (!combinations.length) return [];
-    const combination = combinations[0];
-    const plainControls = profile.retailTier && combinations.length === 1 && combination.minima.every(n => n === 0) && !combination.videoSeconds && !combination.videoWithinOutput && !profile.parameters.duration.values;
-    const controls = plainControls && {
-      aspectRatios: profile.parameters.aspect_ratio.values, defaultAspectRatio: profile.parameters.aspect_ratio.default,
-      minSeconds: profile.parameters.duration.min, maxSeconds: profile.parameters.duration.max, defaultSeconds: profile.parameters.duration.default,
-      ...(profile.maxAudioVideo ? { maxAudioVideo: profile.maxAudioVideo } : {}),
+    const { duration, aspect_ratio } = profile.parameters;
+    const controls = combinations.length === 1 && combinations[0].minima.every(n => n === 0) && !combinations[0].videoSeconds &&
+      !combinations[0].videoWithinOutput && duration?.min > 0 && duration.max && duration.default > 0 && !duration.values &&
+      aspect_ratio?.values && aspect_ratio.default && !params.source_task_id && {
+      aspectRatios: aspect_ratio.values, defaultAspectRatio: aspect_ratio.default,
+      minSeconds: duration.min, maxSeconds: duration.max, defaultSeconds: duration.default,
     };
     specs.push({ resolution, ...(controls ? { controls } : {}), preferred: resolution === (options?.default ?? resolutions[0]), combinations,
       ...(profile.billing.duration_prices ? { durationTiers: Object.keys(profile.billing.duration_prices[resolution]), includedImages: 5 } : {}),
       ...(name === "lec-ms-minimax-h3-upscale" ? { requiresSourceTask: true } : {}) });
   }
   return specs;
-}
-
-function describeVideoPoolMaterials(specs) {
-  const fields = ["images", "videos", "audios"];
-  const labels = { en: ["images", "videos", "audio clips"], zh: [" 张图", " 段视频", " 段音频"] };
-  const english = [], chinese = [];
-  for (const { resolution, combinations: options } of specs) {
-    const en = [], zh = [];
-    for (const { maxima, minima, total, videoSeconds, videoTotalSeconds, videoWithinOutput } of options) {
-      const sum = maxima.reduce((a, b) => a + b, 0);
-      const enCounts = [], zhCounts = [];
-      for (let i = 0; i < fields.length; i++) {
-        if (!maxima[i]) continue;
-        const range = minima[i] ? minima[i] + "–" + maxima[i] : maxima[i];
-        enCounts.push((minima[i] ? "" : "up to ") + range + " " + labels.en[i]);
-        zhCounts.push((minima[i] ? "" : "最多 ") + range + labels.zh[i]);
-      }
-      const enLimits = [], zhLimits = [];
-      if (total < sum) {
-        enLimits.push("up to " + total + " materials combined");
-        zhLimits.push("合计最多 " + total + " 项");
-      }
-      if (videoSeconds) {
-        enLimits.push("up to " + videoSeconds + " seconds per video");
-        zhLimits.push("单段视频最长 " + videoSeconds + " 秒");
-      }
-      if (videoTotalSeconds) {
-        enLimits.push("up to " + videoTotalSeconds + " seconds of reference video in total");
-        zhLimits.push("参考视频合计最长 " + videoTotalSeconds + " 秒");
-      }
-      if (videoWithinOutput) {
-        enLimits.push("combined reference video duration cannot exceed output duration");
-        zhLimits.push("参考视频总时长不能超过生成时长");
-      }
-      en.push((enCounts.join(" + ") || "text only") + (enLimits.length ? " (" + enLimits.join(", ") + ")" : ""));
-      zh.push((zhCounts.join(" + ") || "纯文生") + (zhLimits.length ? "（" + zhLimits.join("，") + "）" : ""));
-    }
-    english.push(resolution + ": " + [...new Set(en)].join(" or "));
-    chinese.push(resolution + "：" + [...new Set(zh)].join("，或 "));
-  }
-  return ["Reference combinations by resolution: " + english.join(" | "), "各分辨率的参考素材组合：" + chinese.join(" | ")];
-}
-
-function describeVideoPoolRatios(profile) {
-  if (profile.retailTier) return profile.retailTier.resolution + " (" + profile.parameters.aspect_ratio.values.join(" / ") + ")";
-  return profile.parameters.resolution.values.map((resolution) => {
-    const ratios = new Set();
-    for (const route of profile.routes) {
-      const candidate = MODELS[route];
-      if (!poolRouteResolutions(profile, route).includes(resolution)) continue;
-      for (const ratio of candidate.parameters.aspect_ratio?.values ?? []) ratios.add(ratio);
-    }
-    return ratios.size ? resolution + " (" + [...ratios].join(" / ") + ")" : "";
-  }).filter(Boolean).join(" | ");
 }
 
 function modelDescription(profile, specs) {
@@ -5221,35 +4613,20 @@ function modelDescription(profile, specs) {
       en.push("one English name per reference image, in the same order");
       zh.push("每张参考图对应一个英文主体名，顺序须一致");
     }
-    if (field === "resolution" && profile.routes && specs.length) {
-      const [enMaterials, zhMaterials] = describeVideoPoolMaterials(specs);
-      en.push(enMaterials);
-      zh.push(zhMaterials);
-    }
-    if (field === "aspect_ratio" && profile.routes) {
-      const ratios = describeVideoPoolRatios(profile);
-      english.push("aspect_ratio: Aspect ratios by resolution: " + ratios);
-      chinese.push("aspect_ratio: 各分辨率的可用画幅：" + ratios);
-      continue;
-    }
     english.push(field + ": " + en.join(", "));
     chinese.push(field + "：" + zh.join("，"));
   }
-  if (!profile.routes && profile.max_reference_total) {
+  if (profile.max_reference_total) {
     english.push("Up to " + profile.max_reference_total + " reference materials in total");
     chinese.push("参考素材合计最多 " + profile.max_reference_total + " 项");
   }
-  if (!profile.routes && profile.max_reference_video_seconds) {
+  if (profile.max_reference_video_seconds) {
     english.push("Each reference video may be up to " + profile.max_reference_video_seconds + " seconds");
     chinese.push("每段参考视频最长 " + profile.max_reference_video_seconds + " 秒");
   }
-  if (!profile.routes && profile.max_reference_video_total_seconds) {
+  if (profile.max_reference_video_total_seconds) {
     english.push("Reference videos may total up to " + profile.max_reference_video_total_seconds + " seconds");
     chinese.push("参考视频累计最长 " + profile.max_reference_video_total_seconds + " 秒");
-  }
-  if (profile.routes) {
-    english.push("Resolution, duration, aspect ratio and references must be supported together");
-    chinese.push("分辨率、时长、画幅和参考素材须有可用的组合");
   }
   if (profile.roundReferenceClips) {
     english.push("Reference video input is billed by the second at the output resolution's rate, rounded up per clip");
@@ -5277,22 +4654,6 @@ function modelDescription(profile, specs) {
 
 // Catalog titles belong to public API IDs, not the vendor's route labels.
 const PUBLIC_DISPLAY_NAMES = {
-  "st-gpt-image-2": "gpt-image-2",
-  "st-image-2.5": "gpt-image-2.5",
-  "st-gpt-image-2.6": "gpt-image-2.6",
-  "seedance-2-0-per-request": "Seedance 2.0 · 按次",
-  "seedance-2-0-per-second": "Seedance 2.0 · 按秒",
-  "seedance-2-0-per-token": "Seedance 2.0 · Token",
-  "seedance-2-0-fast-per-request": "Seedance 2.0 Fast · 按次",
-  "seedance-2-0-fast-per-second": "Seedance 2.0 Fast · 按秒",
-  "seedance-2-0-fast-per-token": "Seedance 2.0 Fast · Token",
-  "seedance-2-0-mini-per-request": "Seedance 2.0 Mini · 按次",
-  "seedance-2-0-mini-per-second": "Seedance 2.0 Mini · 按秒",
-  "seedance-2-0-mini-per-token": "Seedance 2.0 Mini · Token",
-  "seedance-2-5-per-request": "Seedance 2.5 · 按次",
-  "seedance-2-5-per-second": "Seedance 2.5 · 按秒",
-  "seedance-2-5-per-token": "Seedance 2.5 · Token",
-  "seedance-2-5-flash-per-second": "Seedance 2.5 Flash · 按秒",
   "ap-kling-4-yz": "Kling 4.0 YZ · AP",
   "ap-wan-3-0-720p": "Wan 3.0 · AP 720p",
   "qs-wan-3-0-cc-720p": "Wan 3.0 CC · QS",
@@ -5365,9 +4726,6 @@ const PUBLIC_DISPLAY_NAMES = {
   "tinysnow-image-2": "Image 2 · 批量出图",
   "tinysnow-image-2-5-flare": "Image 2.5 Flare · 批量出图",
   "tinysnow-image-2-5-sunburst": "Image 2.5 Sunburst · 批量出图",
-  "wan-3-0-per-request": "Wan 3.0 · 特惠低价",
-  "wan-3-0-per-second": "Wan 3.0 · 按秒",
-  "wan-3-0-prime-per-second": "Wan 3.0 Prime · 按秒",
   "mw-seedance-2-5-slow": "Seedance 2.5 Slow · MW",
   image2: "Image 2 · OpenAI",
   "nano-banana-2": "Nano Banana 2 · Google",
@@ -5383,7 +4741,6 @@ const PUBLIC_DISPLAY_NAMES = {
   "zy-magi-2": "MAGI-2（ZY）",
   "mg-magi-2": "Magi-2",
   "mf-magi-2": "Magi-2 · MF",
-  "magi-2-per-second": "Magi-2 · 按秒",
   "ap-muse-video-720-10s": "Muse Video · 720p",
   "muse-zr-700": "Muse Video · Character",
   "mf-gemini-omni-1-2-flash": "Gemini Omni 1.2 Flash",
@@ -5408,10 +4765,208 @@ const PUBLIC_DISPLAY_NAMES = {
 const TOKEN_REFERENCE_EXTRA_SECONDS = 4;
 const TOKEN_REFERENCE_PERCENT = 180;
 
+function miniMaxH3Schedule(price, cap) {
+  const description = String(price.description ?? "").replace(/\s+/g, "").replace(/[-—]/g, "–");
+  const match = description.match(/480p4–15秒([\d.]+)元\/秒，16–30秒([\d.]+)元\/秒，768P分别([\d.]+)与([\d.]+)元\/秒，2K4–15秒([\d.]+)元\/秒，前5张图免费，超出部分4–15秒([\d.]+)元\/张、16–30秒([\d.]+)元\/张，音频免费，参考视频与同档输出同价按秒收费/);
+  if (!match || cap.billing_unit !== "second" || price.price_tiers?.length !== 3) return;
+  const [low, lowLong, medium, mediumLong, high, extra, extraLong] = match.slice(1).map(Number);
+  const duration_prices = { "480p": { short: low, long: lowLong }, "768P": { short: medium, long: mediumLong }, "2K": { short: high } };
+  for (const [resolution, rates] of Object.entries(duration_prices)) {
+    const tier = price.price_tiers.find(t => t.resolution === resolution);
+    if (tier?.model_price !== rates.short || cap.resolution_prices?.[resolution] !== rates.short) return;
+  }
+  return { duration_prices, resolution_prices: cap.resolution_prices,
+    reference_prices: { "768P": duration_prices["768P"], "2K": duration_prices["2K"] },
+    extra_image_price: { short: extra, long: extraLong } };
+}
+
+// Only documented media operations are eligible. Never import provider code, sample
+// payloads or pricing expressions. The account's /v1/models determines access.
+function upstreamMediaProfile(item, price, previous) {
+  if (!Array.isArray(item.operations) || !Array.isArray(item.operations[0]?.parameters)) return;
+  const [op] = item.operations;
+  const video = item.kind === "video";
+  if (item.operations.length !== 1 || op.endpoint !== (video ? "/v1/videos" : "/v1/images/generations") ||
+      (op.execution_mode && op.execution_mode !== "async_task" && (video || op.execution_mode !== "sync"))) return;
+  const cap = op.fixed_capabilities;
+  if (!cap || !Object.hasOwn(FEES, cap.billing_unit) || (previous && previous.kind !== item.kind)) return;
+  if (cap.billing_unit !== "million_tokens" && (!Number.isFinite(price.model_price) || price.model_price <= 0)) return;
+  if ((previous && previous.billing.billing_unit !== cap.billing_unit) ||
+      (video ? cap.billing_unit === "image" : !["image", "request"].includes(cap.billing_unit))) return;
+  const parameters = {};
+  for (const field of op.parameters) {
+    if (field.name === "model") continue;
+    if (!/^[a-z][a-z0-9_]{0,63}$/.test(field.name) || Object.hasOwn(parameters, field.name)) return;
+    const parameter = {};
+    for (const key of ["type", "required", "default", "min", "max", "step", "values", "constraints"])
+      if (field[key] !== undefined) parameter[key] = field[key];
+    if (field.name === "prompt" && (cap.max_prompt_chars || previous?.parameters.prompt?.maxLength))
+      parameter.maxLength = cap.max_prompt_chars || previous.parameters.prompt.maxLength;
+    if (field.name === "n" && (!Number.isInteger(field.max) || field.max < 1 || field.max > 128)) return;
+    parameters[field.name] = parameter;
+  }
+  const fixedOutput = {};
+  if (!parameters.resolution && (cap.resolution || cap.allowed_resolutions?.length === 1)) {
+    const value = cap.resolution || cap.allowed_resolutions[0];
+    fixedOutput.resolution = value;
+    parameters.resolution = { type: "enum", values: [value], default: value };
+  }
+  if (video && !parameters.duration && (cap.duration || cap.default_duration)) {
+    const value = cap.duration || cap.default_duration;
+    fixedOutput.duration = value;
+    parameters.duration = { type: "integer", min: value, max: value, default: value };
+  }
+  if (parameters.resolution && parameters.resolution.default === undefined) {
+    const choices = parameters.resolution.values;
+    if (!choices?.length) return;
+    const chosen = cap.default_resolution ?? (choices.length === 1 ? choices[0] : undefined);
+    if (!choices.includes(chosen)) return;
+    parameters.resolution.default = chosen;
+  }
+  if (cap.billing_unit === "second" && !parameters.duration && !previous?.source_duration && !parameters.source_task_id) return;
+  if (parameters.duration && (!Number.isInteger(parameters.duration.max) && !parameters.duration.values?.length)) return;
+  if (parameters.duration?.default === -1 && !parameters.duration.max) return;
+  if (cap.billing_unit === "million_tokens" && (!parameters.resolution?.values || !parameters.duration)) return;
+  if (parameters.duration?.max !== undefined && (parameters.duration.max < 1 || parameters.duration.max > 3600)) return;
+  const billing = { billing_unit: video ? cap.billing_unit : "request" };
+  const tiers = price.price_tiers ?? [];
+  if (!Array.isArray(tiers) || tiers.some(t => t.billing_unit && t.billing_unit !== cap.billing_unit)) return;
+  if (cap.billing_unit === "million_tokens") {
+    if (!cap.tokens_per_second || !cap.token_prices_per_million || parameters.resolution.values.some(r =>
+        !Number.isSafeInteger(cap.tokens_per_second[r]) || cap.tokens_per_second[r] <= 0 ||
+        !Number.isFinite(cap.token_prices_per_million[r]?.with_video) || !Number.isFinite(cap.token_prices_per_million[r]?.without_video))) return;
+    billing.tokens_per_second = cap.tokens_per_second;
+    billing.token_prices_per_million = cap.token_prices_per_million;
+  } else if (tiers.some(t => t.tier_type === "upscale")) {
+    if (!previous?.source_duration || !parameters.tier || !parameters.fps) return;
+    billing.upscale_prices = {};
+    for (const t of tiers) {
+      if (!parameters.tier.values.includes(t.quality) || !parameters.resolution.values.includes(t.resolution) || !parameters.fps.values.includes(t.fps)) return;
+      const rates = billing.upscale_prices[t.quality] ??= {};
+      const prices = rates[t.resolution] ??= {};
+      if (t.tier_type !== "upscale" || Object.hasOwn(prices, t.fps)) return;
+      prices[t.fps] = t.model_price;
+    }
+  } else if (cap.action_prices) {
+    if (!parameters.action?.values || parameters.action.values.some(action => !Object.hasOwn(cap.action_prices, action))) return;
+    billing.action_prices = cap.action_prices;
+    if (previous?.billing.action_prices?.hd_upscale && !billing.action_prices.hd_upscale && parameters.action.values.includes("hd_upscale")) return;
+  } else if (item.id === "lec-ms-minimax-h3") {
+    // This model only publishes short rates as structured tiers. Require the complete
+    // published schedule and agreement with all three base tiers before replacing it.
+    const schedule = miniMaxH3Schedule(price, cap);
+    if (!schedule || !parameters.reference_video_seconds || parameters.resolution?.values?.length !== 3 ||
+        parameters.resolution.values.some(r => !Object.hasOwn(schedule.duration_prices, r))) return;
+    Object.assign(billing, schedule);
+  } else if (previous?.billing.duration_prices || cap.duration_prices || previous?.billing.upscale_prices || previous?.billing.action_prices) {
+    return;
+  } else {
+    const rates = {};
+    for (const tier of tiers) {
+      const key = tier.resolution || tier.image_size;
+      if (!key || !["resolution", "image_size", "request"].includes(tier.tier_type) || Object.hasOwn(rates, key)) return;
+      rates[key] = tier.model_price;
+    }
+    if (tiers.length || cap.resolution_prices) {
+      const source = tiers.length ? rates : cap.resolution_prices;
+      const resolutions = parameters.resolution?.values;
+      if (!resolutions?.length || resolutions.some(r => !Object.hasOwn(source, r))) return;
+      billing.resolution_prices = Object.fromEntries(resolutions.map(r => [r, source[r]]));
+      if (!video && (cap.price_per_image !== undefined || previous?.billing.price_per_image !== undefined || /按(?:张|输出图片)计费/.test(price.description)))
+        billing.price_per_image = source[parameters.resolution.default];
+    } else {
+      const field = video && cap.billing_unit === "second" ? "equivalent_second_price" : "price_per_request";
+      billing[field] = price.model_price;
+    }
+    if (cap.video_reference_prices) billing.video_reference_prices = cap.video_reference_prices;
+    else if (previous?.billing.video_reference_prices || price.description?.includes("带参考视频时秒价翻倍")) {
+      // MF publishes only the base tiers and states the multiplier separately.
+      if (!billing.resolution_prices || !price.description?.includes("带参考视频时秒价翻倍")) return;
+      billing.video_reference_prices = Object.fromEntries(Object.entries(billing.resolution_prices).map(([r, cost]) => [r, cost * 2]));
+    }
+    if (cap.video_reference_input_prices || cap.reference_video_input_prices)
+      billing.video_reference_input_prices = cap.video_reference_input_prices || cap.reference_video_input_prices;
+    if (previous?.billing.video_reference_input_prices && !billing.video_reference_input_prices) return;
+    if (billing.video_reference_prices || billing.video_reference_input_prices) {
+      if (!billing.resolution_prices || Object.keys(billing.resolution_prices).some(r =>
+          (billing.video_reference_prices && !Number.isFinite(billing.video_reference_prices[r])) ||
+          (billing.video_reference_input_prices && !Number.isFinite(billing.video_reference_input_prices[r])))) return;
+    }
+  }
+  const profile = {
+    kind: item.kind, displayName: item.display_name || seedanceDisplayName(item.id) || normalizePublicModelId(item.id),
+    icon: item.provider?.icon || previous?.icon || (video ? "text:V" : "text:I"),
+    tags: (item.presentation?.tags || []).map(tag => tag.code), parameters, billing,
+  };
+  if (Object.keys(fixedOutput).length) profile.fixedOutput = fixedOutput;
+  if (!video && op.execution_mode === "async_task") profile.asyncImage = true;
+  for (const key of ["face_policy", "max_reference_total", "max_reference_images", "max_reference_video_seconds", "max_reference_video_total_seconds", "max_reference_audio_total_seconds",
+    "reference_video_duration_must_not_exceed_output", "audiovisual_requires_image", "audio_requires_image_or_video", "ordered_frame_images", "source_duration", "bill_reference_videos", "roundReferenceClips"]) {
+    const value = cap[key] ?? previous?.[key];
+    if (value !== undefined) profile[key] = value;
+  }
+  if (video && cap.billing_unit === "second" && parameters.videos &&
+      /输出秒数与参考视频秒数(?:分别向上取整相加|之和)计费/.test(price.description)) profile.bill_reference_videos = true;
+  if (item.id === "lec-tinysnow-image-2" && previous?.parameters.response_format) parameters.response_format = previous.parameters.response_format;
+  return profile;
+}
+
+export function planLecAPISync(media, prices, ids) {
+  const available = new Set(ids);
+  const quotes = new Map(prices.map(row => [row.model_name, row]));
+  const rows = {}, skipped = [], seen = new Set();
+  for (const item of media) {
+    const wire = item.id;
+    if (["__proto__", "constructor", "prototype"].includes(wire)) throw new Error("Invalid LecAPI ID");
+    if (!["video", "image"].includes(item.kind) || LEGACY_SEEDANCE_WIRE.test(wire)) continue;
+    if (seen.has(wire)) throw new Error("Duplicate LecAPI model");
+    seen.add(wire);
+    if (!available.has(wire) || item.status !== "supported" || !item.availability?.routable || item.availability.visible === false) continue;
+    const quote = quotes.get(wire);
+    if (quote?.call_disabled) continue;
+    const previous = configuredModels[wire];
+    try {
+      const profile = quote && upstreamMediaProfile(item, quote, previous);
+      if (!profile) throw new Error("Incomplete upstream model");
+      validateLecAPIProfile(profile, wire, previous);
+      const rates = [];
+      if (defaultExpression(profile, rates) && rates.length && rates.every(rate => rate.cost > 0)) {
+        rows[wire] = profile;
+        continue;
+      }
+    } catch {
+      // A malformed rate or a new unsupported capability must not replace a working profile.
+    }
+    skipped.push(wire);
+  }
+  // Image 2 is documented separately and has no media catalog entry.
+  const image = quotes.get("lec-image-2");
+  if (!seen.has("lec-image-2") && available.has("lec-image-2") && !image?.call_disabled && Number.isFinite(image?.model_price) && image.model_price > 0 &&
+      (image.price_tiers == null || (Array.isArray(image.price_tiers) && image.price_tiers.every(tier => tier?.model_price === image.model_price)))) {
+    rows["lec-image-2"] = { ...configuredModels["lec-image-2"], retired: false, billing: { billing_unit: "request", price_per_request: image.model_price } };
+  }
+  const count = Object.keys(rows).length;
+  for (const wire of Object.values(MODEL_MAPPING)) {
+    if (rows[wire] || skipped.includes(wire)) continue;
+    if (available.has(wire) && !seen.has(wire)) { skipped.push(wire); continue; }
+    rows[wire] = { ...configuredModels[wire], retired: true };
+  }
+  return { rows, skipped, count };
+}
+
+
+export function listLecAPICatalog() {
+  return Object.entries(MODEL_MAPPING).map(([id, upstream]) => {
+    const profile = MODELS[upstream];
+    return { id, upstream, name: MODEL_DEFAULTS[id].displayName, kind: profile.kind, rates: MODEL_RATES[id] };
+  });
+}
+
+const MODEL_RATES = {};
 const MODEL_DEFAULTS = Object.fromEntries(
   Object.entries(MODEL_MAPPING).map(([publicModel, name]) => {
       const profile = MODELS[name];
-      const displayName = profile.displayName ?? PUBLIC_DISPLAY_NAMES[publicModel] ?? publicModel;
+      const displayName = profile.displayName ?? PUBLIC_DISPLAY_NAMES[publicModel] ?? profile.name ?? publicModel;
       const specs = profile.kind === "video" ? videoSpecs(name, profile) : [];
       const defaults = { displayName, ...(specs.length ? { videoSpecs: specs } : {}), description: modelDescription(profile, specs), icon: profile.icon, tags: [...new Set(profile.tags)] };
       if (profile.kind === "image") {
@@ -5426,7 +4981,7 @@ const MODEL_DEFAULTS = Object.fromEntries(
           ...(op === "hd_upscale" ? { requiresSourceTask: true } : {}),
         })));
       }
-      if (profile.retailTier || /seedance|seedream|face-processing/.test(name)) defaults.vendor = "ByteDance";
+      if (/-qn-|seedance|seedream|face-processing/.test(name)) defaults.vendor = "ByteDance";
       else if (/minimax|h3video/.test(name)) defaults.vendor = "Minimax";
       else if (/wan-/.test(name)) defaults.vendor = "Wan";
       else if (/kling-/.test(name)) defaults.vendor = "Kling";
@@ -5434,9 +4989,10 @@ const MODEL_DEFAULTS = Object.fromEntries(
       else if (/banana|gemini|omni/.test(name)) defaults.vendor = "Google";
       else if (/midjourney/.test(name)) defaults.vendor = "Midjourney";
       else if (/image-2|^image2$/.test(name)) defaults.vendor = "OpenAI";
-      const expression = defaultExpression(profile);
+      MODEL_RATES[publicModel] = [];
+      const expression = defaultExpression(profile, MODEL_RATES[publicModel]);
       if (expression) defaults.billingExpr = expression;
-      if (profile.billing.billing_unit === "million_tokens" && !profile.poolUnavailable) {
+      if (profile.billing.billing_unit === "million_tokens") {
         const rates = profile.billing.tokens_per_second;
         defaults.videoTokenEstimate = {
           tokensPerSecond: Object.fromEntries(profile.parameters.resolution.values.filter((resolution) => rates[resolution]).map((resolution) => [resolution, rates[resolution]])),
@@ -5449,7 +5005,7 @@ const MODEL_DEFAULTS = Object.fromEntries(
 );
 
 export function listConfiguredModelRoutes() {
-  return Object.fromEntries(Object.entries(MODEL_MAPPING).map(([model, wire]) => [model, MODELS[wire].routes ?? MODELS[wire].imageRoutes ?? [wire]]));
+  return Object.fromEntries(Object.entries(MODEL_MAPPING).map(([model, wire]) => [model, [wire]]));
 }
 
 export const meta = {
@@ -5457,7 +5013,7 @@ export const meta = {
   key: "lecapi",
   name: "LecAPI",
   icon: "text:LE",
-  version: offerBook.version,
+  version: modelConfigBook.version || "1.34.2",
   author: { name: "QuantumNous" },
   website: "https://api.lecapi.net/docs",
   baseUrl: "https://api.lecapi.net",
@@ -5465,7 +5021,7 @@ export const meta = {
     en: "LecAPI image and video generation with model parameters, reference materials and published default pricing",
     zh: "LecAPI 图片与视频生成，包含模型参数、参考素材要求及公开默认定价",
   },
-  requiredCapabilities: ["submit-no-retry@1", "media-duration@1", "lecapi-video-pool@1", "lecapi-route-cost@1", "lecapi-video-order@1", "lecapi-image-pool@1"],
+  requiredCapabilities: ["submit-no-retry@1", "media-duration@1"],
   upstreams: ["vendor", "new_api"],
   fetchMode: "per_task",
   models: Object.keys(MODEL_MAPPING),
@@ -5473,8 +5029,6 @@ export const meta = {
   usageSchema: VIDEO_USAGE_SCHEMA,
   usageProfiles: Object.entries(MODEL_MAPPING).map(([publicModel, name]) => {
       const profile = MODELS[name];
-      if (profile.retailTier) return { models: [publicModel], schema: { requests: { type: "number", unit: "count",
-        unitLabel: { en: "video", zh: "条" }, description: { en: "Video generation unit price", zh: "视频生成单价" } } } };
       const tokenPriced = profile.billing.billing_unit === "million_tokens";
       const schema = { ...(profile.kind === "image" ? IMAGE_USAGE_SCHEMA : tokenPriced ? TOKEN_VIDEO_USAGE_SCHEMA : VIDEO_USAGE_SCHEMA) };
       const resolution = profile.parameters.resolution;
@@ -5486,7 +5040,6 @@ export const meta = {
         schema.fps = { enum: profile.parameters.fps.values.map(String), description: { en: "Output frame rate", zh: "输出帧率" } };
       }
       const usageProfile = { models: [publicModel], schema };
-      if (profile.imageRoutes) usageProfile.examples = resolutions.map((resolution) => ({ label: resolution, facts: { requests: 1, image_count: 1, resolution, action: "imagine" } }));
       if (tokenPriced) {
         usageProfile.examples = [
           {
@@ -5530,9 +5083,11 @@ export const meta = {
 function modelProfile(ctx) {
   const name = ctx.upstreamModel || ctx.model;
   const vendorModel = vendorModelName(name);
-  // Removed public prices can still have tasks polling with a frozen reservation.
-  if (!vendorModel && typeof name === "string" && (SEEDANCE_RETAIL_ID.test(name.toLowerCase()) || CUSTOM_VIDEO_MODEL_ID.test(name.toLowerCase())))
-    return { kind: "video", vendorModel: name, poolUnavailable: true, retailTier: true, billing: { billing_unit: "request" } };
+  // In-flight tasks from older versions keep their original reservation and task ID.
+  if (!vendorModel && /^(?:st-gpt-image-2(?:\.6)?|st-image-2\.5)$/.test(name))
+    return { kind: "image", vendorModel: name, retired: true, parameters: {}, billing: { billing_unit: "image" } };
+  if (!vendorModel && typeof name === "string" && /^(?:sd(?:2|25).*?-per-video-|lecapi-|(?:seedance|magi|wan)-.*-per-)/i.test(name))
+    return { kind: "video", vendorModel: name, retired: true, parameters: {}, billing: { billing_unit: name.endsWith("-per-token") ? "million_tokens" : "request" } };
   if (!vendorModel) throw new Error("unsupported LecAPI model");
   return { ...MODELS[vendorModel], vendorModel: vendorModel, publicModel: PUBLIC_MODEL_NAMES[vendorModel] };
 }
@@ -5661,7 +5216,7 @@ function materialValue(value, parameter, field) {
 function submission(ctx, profile = modelProfile(ctx)) {
   const capabilityModel = profile.capabilityTemplate || profile.vendorModel;
   const body = { model: ctx.upstream?.kind === "new_api" ? profile.publicModel : profile.vendorModel };
-  if (profile.retired) throw new Error(profile.publicModel + " is no longer available on LecAPI");
+  if (profile.retired || !Object.hasOwn(MODEL_MAPPING, profile.publicModel)) throw new Error("Model is no longer available on LecAPI");
   const media = {},
     files = [];
   const orderedFrames = {};
@@ -5688,7 +5243,7 @@ function submission(ctx, profile = modelProfile(ctx)) {
       if (CONTAINERS.includes(field)) continue;
       if (field === "model") {
         const names = [ctx.model, ctx.upstreamModel, profile.publicModel];
-        if (!profile.poolRoute) names.push(profile.vendorModel);
+        names.push(profile.vendorModel);
         if (
           typeof value !== "string" ||
           !names.some((name) => typeof name === "string" && name.toLowerCase() === value.toLowerCase())
@@ -5715,7 +5270,7 @@ function submission(ctx, profile = modelProfile(ctx)) {
           continue;
         }
       }
-      if (!profile.poolRoute && ["first_frame", "last_frame"].includes(target) && !profile.parameters[target]) target = "images";
+      if (["first_frame", "last_frame"].includes(target) && !profile.parameters[target]) target = "images";
       if (target === "size" && !profile.parameters.size && typeof value === "string") {
         value = value.trim();
         if (/^\d+:\d+$/.test(value)) target = "aspect_ratio";
@@ -5804,6 +5359,8 @@ function submission(ctx, profile = modelProfile(ctx)) {
   }
   const referenceImageCount = imageCount + (media.start_image?.length || 0) + (media.end_image?.length || 0);
   if (profile.audiovisual_requires_image && (audioCount || videoCount) && !referenceImageCount) throw new Error("Reference audio or video requires a reference image");
+  if (profile.audio_requires_image_or_video && audioCount && !referenceImageCount && !videoCount)
+    throw new Error("Reference audio requires an image or video");
   if (profile.max_reference_total && referenceImageCount + videoCount + audioCount + (media.documents?.length || 0) > profile.max_reference_total)
     throw new Error("too many combined reference materials");
   if (capabilityModel === "lec-mg-seedance-2-5-6" && audioCount && !imageCount) throw new Error("audio references require at least one image");
@@ -5841,11 +5398,10 @@ function submission(ctx, profile = modelProfile(ctx)) {
   let seconds = body.duration === -1 ? profile.parameters.duration.max : body.duration || 0,
     referenceSeconds = 0,
     measuredReferenceDuration = 0;
-  if (!ctx.validateRouteOnly && (
+  if ((
     profile.source_duration ||
     profile.bill_reference_videos ||
     (profile.billing.video_reference_input_prices?.[body.resolution] > 0) ||
-    (profile.poolReferenceInputPrices?.[body.resolution] !== undefined) ||
     ((profile.capabilityTemplate || profile.vendorModel) === "lec-ms-minimax-h3" && videoCount) ||
     profile.max_reference_video_seconds ||
     profile.max_reference_video_total_seconds
@@ -5859,11 +5415,10 @@ function submission(ctx, profile = modelProfile(ctx)) {
         (profile.max_reference_video_seconds && duration > profile.max_reference_video_seconds)
       )
         throw new Error("reference video duration is outside the supported range");
-      // Wan's pooled input seconds follow AJ's per-clip rounding on all routes.
       measuredReferenceDuration += duration;
       referenceSeconds += profile.bill_reference_videos || profile.roundReferenceClips ? Math.ceil(duration) : duration;
     }
-    if (!profile.billing.video_reference_input_prices && !profile.poolReferenceInputPrices) referenceSeconds = Math.ceil(referenceSeconds);
+    if (!profile.billing.video_reference_input_prices) referenceSeconds = Math.ceil(referenceSeconds);
     if (profile.reference_video_duration_must_not_exceed_output && measuredReferenceDuration > seconds)
       throw new Error("combined reference video duration cannot exceed output duration");
     if (referenceSeconds > 3600) throw new Error("combined reference video duration exceeds 3600 seconds");
@@ -5876,6 +5431,17 @@ function submission(ctx, profile = modelProfile(ctx)) {
         throw new Error("reference_video_seconds must match the measured videos");
       body.reference_video_seconds = referenceSeconds;
     }
+  }
+  if (profile.max_reference_audio_total_seconds && audioCount) {
+    let measuredAudioDuration = 0;
+    for (const reference of media.audios) {
+      const duration = typeof reference === "object" ? utils.mediaDuration({ fileRef: reference.__fileRef }) : utils.mediaDuration({ url: reference });
+      if (!Number.isFinite(duration) || duration <= 0 || duration > 3600)
+        throw new Error("reference audio duration is outside the supported range");
+      measuredAudioDuration += duration;
+    }
+    if (measuredAudioDuration > profile.max_reference_audio_total_seconds)
+      throw new Error("combined reference audio duration exceeds the supported range");
   }
   if ((profile.capabilityTemplate || profile.vendorModel) === "lec-ms-minimax-h3" && !videoCount) delete body.reference_video_seconds;
   for (const field of ["source_task_id", "original_task_id", "draft_task_id"]) {
@@ -5914,159 +5480,8 @@ function submission(ctx, profile = modelProfile(ctx)) {
   };
 }
 
-function videoPoolSubmission(ctx, profile, includeAlternatives) {
-  const resolutionParameter = profile.parameters.resolution;
-  let selected;
-  const routeAlternatives = [];
-  const dispatchCosts = includeAlternatives && ctx.upstream?.kind !== "new_api" &&
-    profile.uniformVideoPool && profile.billing.billing_unit === "request" && !profile.keepRouteOrder ? {} : undefined;
-  const routeCosts = includeAlternatives && ctx.upstream?.kind !== "new_api" && profile.enforceSecondRouteCost ? {} : undefined;
-  for (const vendorModel of profile.routes) {
-    const candidate = MODELS[vendorModel];
-    const fixed = FIXED_VIDEO_OUTPUTS[vendorModel] || {};
-    const parameters = profile.retailTier?.parametersByRoute?.[vendorModel] ?? candidate.parameters;
-    const duration = parameters.duration || (fixed.duration ? { type: "integer", values: [fixed.duration] } : null);
-    let defaultDuration = duration?.default ?? fixed.duration;
-    if (duration) {
-      try {
-        defaultDuration = parameterValue(profile.parameters.duration.default, duration, "duration");
-      } catch {
-        // This candidate can still use its own default if duration is omitted.
-      }
-    }
-    try {
-      const request = submission(ctx, {
-        ...candidate,
-        vendorModel,
-        publicModel: profile.publicModel,
-        poolRoute: true,
-        roundReferenceClips: profile.roundReferenceClips,
-        poolReferenceInputPrices: profile.uniformVideoPool ? profile.billing.video_reference_input_prices : undefined,
-        parameters: {
-          ...parameters,
-          aspect_ratio: { ...parameters.aspect_ratio, default: profile.parameters.aspect_ratio.default },
-          resolution: { ...resolutionParameter, values: poolRouteResolutions(profile, vendorModel) },
-          ...(duration ? { duration: { ...duration, default: defaultDuration } } : {}),
-        },
-      });
-      const resolution = request.body.resolution;
-      if (profile.retailTier) {
-        const params = profile.parameters;
-        const audioCount = request.body.audios?.length ?? 0;
-        if (!params.aspect_ratio.values.includes(request.body.aspect_ratio) || request.seconds < params.duration.min || request.seconds > params.duration.max ||
-            request.imageCount + request.videoCount + audioCount > (profile.max_reference_total ?? Infinity) ||
-            request.videoCount + audioCount > (profile.maxAudioVideo ?? Infinity)) continue;
-      }
-      if (!videoPoolAcceptsRate(profile, candidate, resolution, request.videoCount > 0)) continue;
-      if (ctx.upstream?.kind !== "new_api") {
-        if (fixed.resolution) delete request.body.resolution;
-        if (fixed.duration) delete request.body.duration;
-      }
-      if (selected) {
-        // Alternatives must share the reservation facts and effective output settings.
-        if (request.seconds !== selected.seconds || request.videoCount !== selected.videoCount || resolution !== selected.resolution ||
-            request.referenceSeconds !== selected.referenceSeconds || request.tokens !== selected.tokens) continue;
-        routeAlternatives.push(request.body);
-      } else {
-        selected = { ...request, profile, resolution };
-        if (!includeAlternatives || ctx.upstream?.kind === "new_api") return selected;
-      }
-      if (routeCosts) {
-        const upstream = candidate.billing;
-        routeCosts[vendorModel] = {
-          outputSecond: videoOutputRate(upstream, resolution, request.videoCount > 0),
-          referenceSecond: request.videoCount ? upstream.video_reference_input_prices?.[resolution] ?? 0 : 0,
-          // Match the durations this route can return for usage settlement.
-          durations: duration.values || Array.from({ length: duration.max - duration.min + 1 }, (_, index) => duration.min + index),
-        };
-      }
-      if (dispatchCosts) dispatchCosts[vendorModel] = videoOutputRate(candidate.billing, resolution, request.videoCount > 0);
-    } catch {
-      // A candidate can be excluded before submit, never by downgrading its input.
-    }
-  }
-  if (selected) {
-    const references = [];
-    if (selected.videoCount) references.push("video");
-    if (selected.imageCount || selected.body.start_image || selected.body.first_frame) references.push("image");
-    if (selected.body.audios?.length) references.push("audio");
-    const media = references.join("+") || "text";
-    const spec = [profile.vendorModel, selected.resolution, selected.seconds, media].join("/");
-    return { ...selected, routeAlternatives, routeCosts, dispatch: dispatchCosts && { spec, costs: dispatchCosts } };
-  }
-  throw new Error("No LecAPI route supports this combination of resolution, duration and reference materials. Available resolutions: " + resolutionParameter.values.join(", "));
-}
-
-// Delayed retries can outlive the factory catalog that froze their candidates.
-export function filterLecAPIRetryRoutes(routes, model) {
-  const name = typeof model === "string" ? model.toLowerCase() : "";
-  const tier = SEEDANCE_REQUEST_TIERS[name];
-  // A frozen retry must still be eligible for the task's original retail tier after a catalog update.
-  if (SEEDANCE_REQUEST_SERIES[name] || (!tier && (SEEDANCE_RETAIL_ID.test(name) || CUSTOM_VIDEO_MODEL_ID.test(name)))) return [];
-  const current = MODELS[vendorModelName(name)];
-  if (current?.retired || current?.poolUnavailable) return [];
-  return routes.filter(route => Object.hasOwn(MODELS, route) && MODELS[route].kind === "video" &&
-    !MODELS[route].retired && (!tier || tier.routes.includes(route)) && (!current?.routes || current.routes.includes(route)));
-}
-
-export function listLecAPIVideoRoutes() {
-  return Object.keys({ ...SEEDANCE_REQUEST_TIERS, ...SEEDANCE_POOLS, ...WAN_POOLS, ...MAGI_POOLS }).filter(name => !MODELS[name]?.poolUnavailable).flatMap((model) => (MODELS[model]?.routes ?? []).map((route) => ({
-    model,
-    route,
-    resolutions: poolRouteResolutions(MODELS[model], route).filter((resolution) => {
-      if (!Object.hasOwn(WAN_POOLS, model)) return true;
-      const upstream = MODELS[route].billing;
-      return (upstream.resolution_prices?.[resolution] ?? upstream.price_per_request) < MODELS[model].billing.resolution_prices[resolution];
-    }),
-  })).filter(({ resolutions }) => resolutions.length));
-}
-
-function imagePoolSubmission(ctx, profile, includeAlternatives) {
-  // Normalize once against the public contract, including nested resolution,
-  // quantities and file references. Never downgrade a request to fit a route.
-  const request = submission(ctx, profile);
-  const resolution = request.body.resolution;
-  const candidates = [];
-  for (const vendorModel of profile.imageRoutes) {
-    const candidate = MODELS[vendorModel];
-    if (candidate.retired) continue;
-    const { billing, parameters } = candidate;
-    const cost = billing.price_per_image ?? billing.resolution_prices?.[resolution];
-    if (!Number.isFinite(cost) || cost <= 0 || !(cost < profile.billing.resolution_prices[resolution])) continue;
-    if (request.outputCount > (parameters.n?.max ?? 1)) continue;
-    const constraints = parameters.images.constraints;
-    if ((request.body.images || []).some((image) => {
-      // Multipart uploads are inlined as data URLs by the host.
-      if (typeof image !== "string" || image.startsWith("data:")) return !constraints.allow_data_url;
-      return !constraints.url_schemes.includes(image.slice(0, image.indexOf(":")).toLowerCase());
-    })) continue;
-    const body = { ...request.body, model: vendorModel };
-    if (!parameters.n) delete body.n;
-    candidates.push({ cost, body });
-  }
-  if (!candidates.length) throw new Error("No affordable LecAPI image route supports this resolution, image count and reference material combination");
-  if (ctx.upstream?.kind === "new_api") return request;
-  candidates.sort((a, b) => a.cost - b.cost);
-  return { ...request, body: candidates[0].body,
-    ...(includeAlternatives ? { imageAlternatives: candidates.slice(1).map(({ body }) => body) } : {}) };
-}
-
-function resolveSubmission(ctx, includeAlternatives = false) {
-  const profile = modelProfile(ctx);
-  const requested = typeof ctx.model === "string" ? ctx.model.toLowerCase() : "";
-  if ((SEEDANCE_RETAIL_ID.test(requested) || CUSTOM_VIDEO_MODEL_ID.test(requested)) && requested !== profile.vendorModel)
-    throw new Error("Model mapping is outside this Seedance price tier");
-  if (INTERNAL_IMAGE_MODELS.has(profile.vendorModel) || INTERNAL_IMAGE_MODELS.has(vendorModelName(ctx.model)))
-    throw new Error("Use a public LecAPI image model instead of a private route");
-  if (profile.imageRoutes) return imagePoolSubmission(ctx, profile, includeAlternatives);
-  if (profile.poolUnavailable) throw new Error("No LecAPI route is currently available for this model");
-  if (!profile.retired && (INTERNAL_VIDEO_MODELS.has(profile.vendorModel) || INTERNAL_VIDEO_MODELS.has(vendorModelName(ctx.model))))
-    throw new Error("Use a public LecAPI video entry instead of a retired route model name");
-  return profile.routes ? videoPoolSubmission(ctx, profile, includeAlternatives) : submission(ctx, profile);
-}
-
 export function buildSubmitRequest(ctx) {
-  const request = resolveSubmission(ctx, true);
+  const request = submission(ctx);
   if (ctx.upstream?.kind !== "new_api") {
     const fixed = FIXED_VIDEO_OUTPUTS[request.profile.vendorModel];
     if (fixed?.resolution) delete request.body.resolution;
@@ -6084,19 +5499,13 @@ export function buildSubmitRequest(ctx) {
     headers: { Authorization: "Bearer " + ctx.apiKey, "Content-Type": "application/json" },
     body: request.body,
     action: request.profile.kind === "image" ? request.body.action || "imagine" : "generate",
-    ...(request.routeAlternatives ? { lecapiRouteAlternatives: request.routeAlternatives } : {}),
-    ...(request.routeAlternatives?.length && request.profile.keepRouteOrder ? { lecapiKeepRouteOrder: true } : {}),
-    ...(request.routeCosts ? { lecapiRouteCosts: request.routeCosts } : {}),
-    ...(request.dispatch ? { lecapiDispatch: request.dispatch } : {}),
-    ...(request.imageAlternatives?.length ? { lecapiImageAlternatives: request.imageAlternatives } : {}),
   };
 }
 
 export function extractUsage(ctx) {
-  const request = resolveSubmission(ctx);
-  if (request.profile.retailTier) return { requests: 1 };
+  const request = submission(ctx);
   if (ctx.usagePurpose === "billing_ratios")
-    return request.profile.kind === "image" && (request.profile.imageRoutes || request.profile.billing.price_per_image !== undefined) ? { image_count: request.outputCount } : { requests: 1 };
+    return request.profile.kind === "image" ? { requests: 1, image_count: request.outputCount } : { requests: 1 };
   if (request.profile.kind === "image")
     return { requests: 1, image_count: request.outputCount, resolution: request.body.resolution || "unspecified", action: request.body.action || "imagine" };
   const facts = {
@@ -6291,15 +5700,6 @@ export function parseSubmitResponse(ctx, response) {
     queryable: hasUpstreamTaskId && (profile.kind === "video" || ASYNC_IMAGE_MODELS.includes(profile.vendorModel)),
   };
   if (profile.billing.upscale_prices) state.settleOutputDuration = true;
-  if (profile.routes?.includes(ctx.lecapiSubmitRoute)) {
-    state.lecapiSubmitRoute = ctx.lecapiSubmitRoute;
-    if (typeof ctx.lecapiRetryURL === "string" && Array.isArray(ctx.lecapiRetryCandidates)) {
-      state.lecapiRetryURL = ctx.lecapiRetryURL;
-      state.lecapiRetryCandidates = ctx.lecapiRetryCandidates;
-      if (Number.isInteger(ctx.lecapiRetryAttemptsLeft)) state.lecapiRetryAttemptsLeft = ctx.lecapiRetryAttemptsLeft;
-      if (ctx.lecapiRetryInFlight) state.lecapiRetryInFlight = ctx.lecapiRetryInFlight;
-    }
-  }
   const rawStatus = response.body.object === "lecapi.task" ? response.body.status : body.status;
   if (["failed", "failure", "cancelled", "canceled"].includes(String(rawStatus || "").toLowerCase())) {
     const taskId = typeof id === "string" && id.trim() ? id : ctx.publicTaskId || utils.uuid();
@@ -6351,23 +5751,11 @@ export function extractUsageOnComplete(ctx, result, response) {
   }
   // Output seconds may replace the reservation, while reference measurements
   // and extra-image charges stay frozen from the submitted body.
-  if (profile.retailTier || profile.source_duration || (profile.capabilityTemplate || profile.vendorModel) === "lec-ms-minimax-h3-upscale") return {};
+  if (profile.source_duration || (profile.capabilityTemplate || profile.vendorModel) === "lec-ms-minimax-h3-upscale") return {};
   if (!Number.isSafeInteger(seconds) || seconds <= 0 || seconds > 3600) return {};
-  const selectedRoute = ctx.state?.lecapiSubmitRoute;
-  let durationProfiles = [profile];
-  if (profile.uniformVideoPool) {
-    const historicalSeedance = profile.enforceSecondRouteCost &&
-      typeof selectedRoute === "string" && LEGACY_SEEDANCE_WIRE.test(selectedRoute) &&
-      MODELS[selectedRoute]?.billing.billing_unit === "second";
-    durationProfiles = profile.routes.includes(selectedRoute) || historicalSeedance
-      ? [MODELS[selectedRoute]]
-      : profile.routes.map((route) => MODELS[route]);
-  }
-  if (!durationProfiles.some(({ parameters }) => {
-    const parameter = parameters.duration;
-    return parameter && seconds >= (parameter.min ?? 1) && seconds <= (parameter.max ?? 3600) &&
-      (!parameter.values || parameter.values.includes(seconds));
-  }) || ((profile.capabilityTemplate || profile.vendorModel) === "lec-ms-minimax-h3" && body.resolution === "2K" && seconds > 15))
+  const parameter = profile.parameters.duration;
+  if (!parameter || seconds < (parameter.min ?? 1) || seconds > (parameter.max ?? 3600) ||
+      (parameter.values && !parameter.values.includes(seconds)) || ((profile.capabilityTemplate || profile.vendorModel) === "lec-ms-minimax-h3" && body.resolution === "2K" && seconds > 15))
     return {};
   return { seconds: seconds, duration_tier: seconds > 15 ? "long" : "short" };
 }
@@ -6463,17 +5851,9 @@ function decodeRequest(ctx, kind, nativeRoute) {
   const vendorModel = vendorModelName(requestedModel);
   const model = ctx.model || (vendorModel ? PUBLIC_MODEL_NAMES[vendorModel] : requestedModel);
   if (typeof model !== "string" || !model.trim()) throw new Error("model is required");
-  if (INTERNAL_IMAGE_MODELS.has(vendorModel) || INTERNAL_IMAGE_MODELS.has(vendorModelName(body.model)))
-    throw new Error("Use a public LecAPI image model instead of a private route");
+  if (!vendorModel && /^(?:st-(?:gpt-)?image-2(?:\.[56])?$|sd(?:2|25).*?-per-video-|lecapi-|(?:seedance|magi|wan)-.*-per-)/i.test(model)) throw new Error("Model is no longer available on LecAPI");
   if (vendorModel && MODELS[vendorModel].retired) throw new Error(PUBLIC_MODEL_NAMES[vendorModel] + " is no longer available on LecAPI");
-  if (vendorModel && MODELS[vendorModel].poolUnavailable) throw new Error("No LecAPI route is currently available for this model");
-  if (INTERNAL_VIDEO_MODELS.has(vendorModel) || INTERNAL_VIDEO_MODELS.has(vendorModelName(body.model)))
-    throw new Error("Use a public LecAPI video entry instead of a retired route model name");
   if (vendorModel && MODELS[vendorModel].kind !== kind) throw new Error("model does not support this media endpoint");
-  const seedancePerSecond = SEEDANCE_POOLS[vendorModel] && MODELS[vendorModel].billing.billing_unit === "second";
-  if (seedancePerSecond || (!nativeRoute && SEEDANCE_REQUEST_TIERS[vendorModel])) {
-    resolveSubmission({ model, upstreamModel: vendorModel, requestBody: body, files: ctx.body.files, validateRouteOnly: true });
-  }
   // Image response_format belongs to the host presenter. The vendor still
   // receives its documented default; the host converts URLs when requested.
   if (!nativeRoute && kind === "image") delete body.response_format;
@@ -6493,9 +5873,7 @@ function nativeTask(ctx, task) {
     { NOT_START: "queued", SUBMITTED: "queued", QUEUED: "queued", IN_PROGRESS: "in_progress", SUCCESS: "completed", FAILURE: "failed" }[task.status] ||
     "unknown";
   const model = ctx.model || task.properties?.origin_model_name;
-  const mapped = vendorModelName(task.properties?.upstream_model_name || model);
-  const profile = MODELS[mapped];
-  const output = publicResponse(task.data || {}, profile?.routes || profile?.imageRoutes || profile?.historicalPool ? model : "");
+  const output = publicResponse(task.data || {});
   if (typeof model === "string") output.model = PUBLIC_MODEL_NAMES[vendorModelName(model)] || model;
   return {
     object: "lecapi.task",
@@ -6509,15 +5887,15 @@ function nativeTask(ctx, task) {
 
 // Presenters translate only model identity fields. IDs, signed media URLs and
 // other provider data stay intact, and the persisted upstream snapshot is read-only.
-function publicResponse(value, poolModel = "") {
-  if (Array.isArray(value)) return value.map((item) => publicResponse(item, poolModel));
+function publicResponse(value) {
+  if (Array.isArray(value)) return value.map((item) => publicResponse(item));
   if (!value || typeof value !== "object") return value;
   return Object.fromEntries(
     Object.entries(value).map(([key, item]) => [
       key,
       ["model", "model_name", "origin_model_name", "upstream_model_name"].includes(key) && typeof item === "string"
-        ? (poolModel && (MODELS[vendorModelName(item)]?.kind === "video" || INTERNAL_IMAGE_MODELS.has(vendorModelName(item))) ? poolModel : PUBLIC_MODEL_NAMES[vendorModelName(item)]) || item
-        : publicResponse(item, poolModel),
+        ? PUBLIC_MODEL_NAMES[vendorModelName(item)] || item
+        : publicResponse(item),
     ])
   );
 }
@@ -6532,9 +5910,7 @@ export const protocols = {
   openai_video: {
     decodeRequest: (ctx) => decodeRequest(ctx, "video", false),
     render: (ctx, task) => {
-      const mapped = vendorModelName(task.properties?.upstream_model_name || ctx.model);
-      const profile = MODELS[mapped];
-      const body = publicResponse(responseObject(task.data || {}), profile?.routes || profile?.historicalPool ? ctx.model : "");
+      const body = publicResponse(responseObject(task.data || {}));
       if (typeof ctx.model === "string") body.model = PUBLIC_MODEL_NAMES[vendorModelName(ctx.model)] || ctx.model;
       return body;
     },

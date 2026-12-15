@@ -19,9 +19,15 @@ For commercial licensing, please contact support@quantumnous.com
 import { api, type ApiRequestConfig } from '@/lib/api'
 import { createServerError } from '@/lib/server-error-message'
 
-import type { ConfigEdit, ConfigPreview, ConfigState } from './config-console/config-types'
+import type {
+  ConfigEdit,
+  ConfigPreview,
+  ConfigState,
+} from './config-console/config-types'
 import type {
   ApiResponse,
+  LecAPISnapshot,
+  LecAPIMonitorState,
   MarketplaceSource,
   TaskPluginDetail,
   TaskPluginListItem,
@@ -230,20 +236,6 @@ export async function updateTaskOffer(
   return requireSuccess(response.data)
 }
 
-export async function disableTaskOfferModel(
-  key: string,
-  revision: string,
-  model: string,
-  confirmation?: string
-) {
-  const response = await api.post<ApiResponse<TaskOfferBatch>>(
-    `/api/plugin/task/${encodeURIComponent(key)}/offers`,
-    { revision, disableModel: model, confirmation },
-    mutationConfig
-  )
-  return requireSuccess(response.data)
-}
-
 export async function discoverTaskOffers(key: string) {
   const response = await api.get<ApiResponse<TaskOfferCatalog>>(
     `/api/plugin/task/${encodeURIComponent(key)}/offers`,
@@ -290,11 +282,43 @@ export async function fetchTaskModelCatalog(
 }
 
 export async function getTaskModelConfig(key: string) {
-  const response = await api.get<ApiResponse<ConfigState>>(`/api/plugin/task/${encodeURIComponent(key)}/model-config`, mutationConfig)
+  const response = await api.get<ApiResponse<ConfigState>>(
+    `/api/plugin/task/${encodeURIComponent(key)}/model-config`,
+    mutationConfig
+  )
   return requireSuccess(response.data)
 }
 
-export async function updateTaskModelConfig(key: string, revision: string, edits: ConfigEdit[], confirmation?: string) {
-  const response = await api.post<ApiResponse<ConfigPreview>>(`/api/plugin/task/${encodeURIComponent(key)}/model-config`, { revision, edits, confirmation }, mutationConfig)
+export async function updateTaskModelConfig(
+  key: string,
+  revision: string,
+  edits: ConfigEdit[],
+  confirmation?: string
+) {
+  const response = await api.post<ApiResponse<ConfigPreview>>(
+    `/api/plugin/task/${encodeURIComponent(key)}/model-config`,
+    { revision, edits, confirmation },
+    mutationConfig
+  )
+  return requireSuccess(response.data)
+}
+
+export async function getLecAPIMonitor(signal?: AbortSignal) {
+  const response = await api.get<ApiResponse<LecAPISnapshot>>(
+    '/api/plugin/task/lecapi/monitor',
+    { ...mutationConfig, signal }
+  )
+  return requireSuccess(response.data)
+}
+
+export async function updateLecAPIMonitor(
+  action: 'enable' | 'disable' | 'sync',
+  channel: number
+) {
+  const response = await api.post<ApiResponse<LecAPIMonitorState>>(
+    '/api/plugin/task/lecapi/monitor',
+    { action, channel_id: channel },
+    { ...mutationConfig, timeout: 50000 }
+  )
   return requireSuccess(response.data)
 }

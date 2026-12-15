@@ -50,6 +50,8 @@ export interface CommonFilters {
  */
 export interface CommonLogFilters extends CommonFilters {
   model?: string
+  status?: string
+  taskId?: string
   token?: string
   group?: string
   username?: string
@@ -62,6 +64,8 @@ export interface CommonLogFilters extends CommonFilters {
  */
 export interface DrawingLogFilters extends CommonFilters {
   mjId?: string
+  model?: string
+  status?: string
 }
 
 /**
@@ -69,6 +73,8 @@ export interface DrawingLogFilters extends CommonFilters {
  */
 export interface TaskLogFilters extends CommonFilters {
   taskId?: string
+  model?: string
+  status?: string
 }
 
 /**
@@ -487,6 +493,8 @@ export interface GetLogsParams {
   username?: string
   token_name?: string
   model_name?: string
+  task_id?: string
+  status?: string
   start_timestamp?: number
   end_timestamp?: number
   channel?: number
@@ -511,6 +519,8 @@ export interface GetLogStatsParams {
   username?: string
   token_name?: string
   model_name?: string
+  task_id?: string
+  status?: string
   start_timestamp?: number
   end_timestamp?: number
   channel?: number
@@ -547,8 +557,21 @@ export interface GetTaskLogsParams {
   page_size?: number
   channel_id?: string
   task_id?: string
+  model_name?: string
+  status?: string
   start_timestamp?: number
   end_timestamp?: number
+}
+
+export interface GetLogModelsParams {
+  start_timestamp: number
+  end_timestamp: number
+}
+
+export interface GetLogModelsResponse {
+  success: boolean
+  message?: string
+  data?: string[]
 }
 
 // ============================================================================

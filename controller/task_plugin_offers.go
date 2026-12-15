@@ -26,18 +26,12 @@ const offerStart = "/*@offer-book*/"
 const offerEnd = "/*@end-offer-book*/"
 
 var (
-	offerWireName       = regexp.MustCompile(`^[\p{L}\p{N}][\p{L}\p{N} ._()-]{0,126}$`)
-	lecapiPublicModelID = regexp.MustCompile(`^lecapi-[a-z0-9][a-z0-9_.-]{0,88}$`)
+	offerWireName = regexp.MustCompile(`^[\p{L}\p{N}][\p{L}\p{N} ._()-]{0,126}$`)
 )
 
 // Hashes of previously shipped factory drivers, excluding the editable book.
 // An uploaded driver with custom code keeps its own offer editor and runtime.
 var cloneOfferPredecessors = map[string][]string{
-	"lecapi": {
-		"c3e1b723060b34c9971359869f1c29aa0da6413cb20ec44a05a0b2df35b77b53",
-		"65158f4ceb1b988e154606d6e21046a9e1d22d213a007f08f629659cd24d2e98",
-		"d9952687eb6a9f96cc3eb4a9fcf8bc32cb463427dbf91c3c030efba053c8318b",
-	},
 	"g7zy": {
 		"90989f9a59415eb0c1b00d88dda07759426124b095d17f1b1971de46dfa69a17",
 		"12632859ec7be315221ef6957a1381600ba59dbbfa498587fd064ad0dd21877e",
@@ -54,18 +48,20 @@ type taskOfferBook struct {
 	Changes []model.TaskOfferEdit `json:"changes"`
 }
 type taskOfferState struct {
-	defaults        map[string]jsplugin.ModelDefaults
-	CanImport       bool                   `json:"canImport,omitempty"`
-	CanManageModels bool                   `json:"canManageModels,omitempty"`
-	Source          string                 `json:"-"`
-	ActiveHash      string                 `json:"-"`
-	Version         string                 `json:"-"`
-	Revision        string                 `json:"revision"`
-	Offers          []model.TaskPriceOffer `json:"offers"`
+	defaults   map[string]jsplugin.ModelDefaults
+	CanImport  bool                   `json:"canImport,omitempty"`
+	Source     string                 `json:"-"`
+	ActiveHash string                 `json:"-"`
+	Version    string                 `json:"-"`
+	Revision   string                 `json:"revision"`
+	Offers     []model.TaskPriceOffer `json:"offers"`
 }
 
 func activeTaskOffers(ctx context.Context, key string) (taskOfferState, error) {
 	var state taskOfferState
+	if key == "lecapi" {
+		return state, common.NewMessage("This plugin version does not support editable offers")
+	}
 	row, err := model.GetTaskPluginVersion(key, "")
 	switch {
 	case err == nil:
@@ -103,7 +99,6 @@ func activeTaskOffers(ctx context.Context, key string) (taskOfferState, error) {
 	if err = current.Engine.CallInto(ctx, &state.Offers, "listPricingOffers"); err != nil {
 		return state, err
 	}
-	state.CanManageModels = key == "lecapi" && slices.ContainsFunc(state.Offers, func(offer model.TaskPriceOffer) bool { return offer.Limits != nil })
 	_, catalogSupported := offerCatalogOrigins[key]
 	state.CanImport = catalogSupported && slices.ContainsFunc(state.Offers, func(o model.TaskPriceOffer) bool {
 		return o.Enabled && o.CanClone && o.Template == "" && o.Resolution == "720p"
@@ -186,12 +181,7 @@ type taskOfferBatch struct {
 
 func validateTaskOffer(state taskOfferState, edit model.TaskOfferEdit, additionsOnly bool) (*model.TaskPriceOffer, error) {
 	if edit.PublicModel != "" || edit.MaxSeconds != nil || edit.AspectRatios != nil {
-		if !state.CanManageModels || additionsOnly {
-			return nil, common.NewMessage("This plugin does not support custom model or route settings")
-		}
-		if edit.PublicModel != "" && (!lecapiPublicModelID.MatchString(edit.PublicModel) || edit.Template == "" || edit.SaleFen == nil) {
-			return nil, common.NewMessage("A custom model needs an ID starting with lecapi- and a fixed sale price")
-		}
+		return nil, common.NewMessage("This plugin does not support custom model or route settings")
 	}
 	for _, value := range []*int{edit.CostFen, edit.SaleFen} {
 		if value != nil && (*value < 1 || *value > 1000000) {
@@ -229,26 +219,6 @@ func validateTaskOffer(state taskOfferState, edit model.TaskOfferEdit, additions
 		}
 	} else if template == nil || !offerWireName.MatchString(edit.Wire) || strings.TrimSpace(edit.Wire) != edit.Wire || edit.CostFen == nil || !edit.Enabled {
 		return nil, errors.New("Choose a supported capability profile and a new upstream model ID")
-	}
-	if edit.MaxSeconds != nil || edit.AspectRatios != nil {
-		profile := prior
-		if profile == nil {
-			profile = template
-		}
-		limits := profile.Limits
-		if limits == nil || (edit.MaxSeconds != nil && (*edit.MaxSeconds < limits.MinSeconds || *edit.MaxSeconds > limits.MaxSeconds)) {
-			return nil, common.NewMessage("Duration must be within the capability profile's range")
-		}
-		if edit.AspectRatios != nil {
-			if len(edit.AspectRatios) == 0 || len(edit.AspectRatios) > len(limits.AspectRatios) {
-				return nil, common.NewMessage("Select supported aspect ratios from the capability profile")
-			}
-			for i, ratio := range edit.AspectRatios {
-				if !slices.Contains(limits.AspectRatios, ratio) || slices.Contains(edit.AspectRatios[:i], ratio) {
-					return nil, common.NewMessage("Select supported aspect ratios from the capability profile")
-				}
-			}
-		}
 	}
 	return prior, nil
 }
@@ -320,9 +290,6 @@ func prepareTaskOffers(ctx context.Context, key string, state taskOfferState, ed
 			return preview, release, nil, errors.New("The updated plugin has no matching offer")
 		}
 		next := after[i]
-		if state.CanManageModels && (next.Enabled != edit.Enabled || next.PublicModel != edit.PublicModel || !reflect.DeepEqual(next.MaxSeconds, edit.MaxSeconds) || !slices.Equal(next.AspectRatios, edit.AspectRatios)) {
-			return preview, release, nil, common.NewMessage("The plugin could not apply the requested route settings")
-		}
 		if routes != nil {
 			prior := slices.IndexFunc(state.Offers, func(o model.TaskPriceOffer) bool { return o.Wire == edit.Wire && o.Resolution == edit.Resolution })
 			if prior >= 0 && state.Offers[prior].Enabled && (!next.Enabled || next.Model != state.Offers[prior].Model) &&
@@ -364,9 +331,7 @@ func prepareTaskOffers(ctx context.Context, key string, state taskOfferState, ed
 	}
 	preview.Confirmation = fmt.Sprintf("%x", sha256.Sum256(append([]byte(hash), diff...)))
 	release = model.TaskPlugin{Key: key, APIVersion: loaded.Meta.APIVersion, Version: loaded.Meta.Version, Source: model.LongText(source), SourceHash: hash, Remark: "Seedance offer · " + edits[0].Wire + " · " + edits[0].Resolution}
-	if state.CanManageModels {
-		release.Remark = "Model and route settings · " + preview.Offers[0].Model
-	} else if len(edits) > 1 {
+	if len(edits) > 1 {
 		release.Remark = fmt.Sprintf("Import %d Seedance offers", len(edits))
 	}
 	return preview, release, after, nil
@@ -377,7 +342,6 @@ func UpdateTaskOffer(c *gin.Context) {
 		Revision     string               `json:"revision" binding:"required"`
 		Offer        *model.TaskOfferEdit `json:"offer"`
 		Imports      []taskOfferImport    `json:"imports"`
-		DisableModel string               `json:"disableModel"`
 		Confirmation string               `json:"confirmation"`
 	}
 	if err := c.ShouldBindJSON(&request); err != nil {
@@ -397,36 +361,11 @@ func UpdateTaskOffer(c *gin.Context) {
 	var edits []model.TaskOfferEdit
 	var previous *model.TaskPriceOffer
 	switch {
-	case request.Offer != nil && len(request.Imports) == 0 && request.DisableModel == "":
+	case request.Offer != nil && len(request.Imports) == 0:
 		edit := *request.Offer
 		previous, err = validateTaskOffer(state, edit, false)
 		edits = []model.TaskOfferEdit{edit}
-		if err == nil && previous != nil && edit.PublicModel != "" && !reflect.DeepEqual(previous.SaleFen, edit.SaleFen) {
-			// A custom model has one sale price. Reprice its routes in the same release.
-			for _, offer := range state.Offers {
-				if offer.PublicModel != edit.PublicModel || offer.Wire == edit.Wire {
-					continue
-				}
-				sibling := offer.TaskOfferEdit
-				sibling.SaleFen = edit.SaleFen
-				if _, err = validateTaskOffer(state, sibling, false); err != nil {
-					break
-				}
-				edits = append(edits, sibling)
-			}
-		}
-	case state.CanManageModels && request.DisableModel != "" && request.Offer == nil && len(request.Imports) == 0:
-		for _, offer := range state.Offers {
-			if offer.Model == request.DisableModel && offer.Enabled {
-				edit := offer.TaskOfferEdit
-				edit.Enabled = false
-				edits = append(edits, edit)
-			}
-		}
-		if len(edits) == 0 {
-			err = common.NewMessage("This model has no active routes")
-		}
-	case request.DisableModel == "" && request.Offer == nil && len(request.Imports) >= 1 && len(request.Imports) <= 50:
+	case request.Offer == nil && len(request.Imports) >= 1 && len(request.Imports) <= 50:
 		edits, err = validateCatalogImports(c.Request.Context(), key, state, request.Imports)
 	default:
 		common.ApiErrorT(c, "Select between one and 50 upstream offers")

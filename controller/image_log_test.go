@@ -215,19 +215,19 @@ func TestImageLogsMergeAsyncSyncAndMidjourneyWithGlobalPaginationAndOwnership(t 
 		require.NoError(t, db.Create(&user).Error)
 	}
 	for _, task := range []model.Task{
-		{TaskID: "image-sync", Platform: "image", Action: "image_generation", UserId: 7, SubmitTime: 300, Status: model.TaskStatusSuccess, PrivateData: model.TaskPrivateData{ImageRequestMode: "synchronous", Response: &model.TaskResponseSnapshot{Body: []byte(`{"private":"response-body"}`)}}},
+		{TaskID: "image-sync", Platform: "image", Action: "image_generation", UserId: 7, SubmitTime: 300, Status: model.TaskStatusSuccess, Properties: model.Properties{OriginModelName: "image-model"}, PrivateData: model.TaskPrivateData{ImageRequestMode: "synchronous", Response: &model.TaskResponseSnapshot{Body: []byte(`{"private":"response-body"}`)}}},
 		{TaskID: "image-async", Platform: "lecapi", Action: "imagine", UserId: 7, SubmitTime: 100, Status: model.TaskStatusSubmitted},
 		{TaskID: "image-provider-action", Platform: "mjapi", Action: "generate", UserId: 7, SubmitTime: 250, Status: model.TaskStatusSuccess, PrivateData: model.TaskPrivateData{ImageRequestMode: "synchronous"}},
 		{TaskID: "image-submitting", Platform: "mjapi", Action: "edit", UserId: 7, SubmitTime: 350, Status: model.TaskStatusSubmitting, PrivateData: model.TaskPrivateData{ClientRequest: &model.TaskClientRequestSnapshot{Method: "POST", Path: "/v1/images/edits"}}},
 		{TaskID: "image-rejected", Platform: "lecapi", UserId: 7, SubmitTime: 375, Status: model.TaskStatusSubmitFailed, PrivateData: model.TaskPrivateData{Execution: &model.TaskExecutionSnapshot{RequestPath: "/lecapi/v1/images/tasks"}}},
 		{TaskID: "foreign-image", Platform: "image", UserId: 8, SubmitTime: 400, Status: model.TaskStatusSuccess},
 		{TaskID: "other-task", Platform: "document", UserId: 7, SubmitTime: 10, Status: model.TaskStatusSuccess},
-		{TaskID: "video", Platform: "lecapi", Action: "generate", UserId: 7, SubmitTime: 500, Status: model.TaskStatusSuccess, PrivateData: model.TaskPrivateData{Execution: &model.TaskExecutionSnapshot{RequestPath: "/lecapi/v1/videos"}}},
+		{TaskID: "video", Platform: "lecapi", Action: "generate", UserId: 7, SubmitTime: 500, Status: model.TaskStatusSuccess, Properties: model.Properties{OriginModelName: "video-model"}, PrivateData: model.TaskPrivateData{Execution: &model.TaskExecutionSnapshot{RequestPath: "/lecapi/v1/videos"}}},
 	} {
 		require.NoError(t, db.Create(&task).Error)
 	}
 	require.NoError(t, db.Model(&model.Task{}).Where("task_id = ?", "other-task").Update("action", nil).Error)
-	require.NoError(t, db.Create(&model.Midjourney{MjId: "mj-history", UserId: 7, SubmitTime: 200000, Status: "SUCCESS", Prompt: "legacy prompt"}).Error)
+	require.NoError(t, db.Create(&model.Midjourney{MjId: "mj-history", UserId: 7, Action: "IMAGINE", SubmitTime: 200000, Status: "SUCCESS", Prompt: "legacy prompt"}).Error)
 	type logPage struct {
 		Data struct {
 			Total int
@@ -276,6 +276,39 @@ func TestImageLogsMergeAsyncSyncAndMidjourneyWithGlobalPaginationAndOwnership(t 
 	assert.Zero(t, model.TaskCountAllUserTask(8, model.SyncTaskQueryParams{}))
 	assert.Empty(t, model.TaskGetAllTasks(0, 10, model.SyncTaskQueryParams{Action: "imagine"}))
 	assert.Zero(t, model.TaskCountAllTasks(model.SyncTaskQueryParams{TaskID: "image-provider-action"}))
+
+	for _, test := range []struct {
+		path    string
+		role    int
+		handler gin.HandlerFunc
+		model   string
+		taskID  string
+	}{
+		{"/api/image-log/self", common.RoleCommonUser, GetUserImageLogs, "image-model", "image-sync"},
+		{"/api/task/self", common.RoleCommonUser, GetUserTask, "video-model", "video"},
+		{"/api/task", common.RoleAdminUser, GetAllTask, "video-model", "video"},
+	} {
+		c, recorder := imageLogReadContext(test.path+"?model_name="+test.model+"&status=SUCCESS", "", 7, test.role)
+		test.handler(c)
+		var response logPage
+		require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &response))
+		assert.Equal(t, 1, response.Data.Total)
+		require.Len(t, response.Data.Items, 1)
+		assert.Equal(t, test.taskID, response.Data.Items[0].TaskID)
+	}
+
+	c, recorder = imageLogReadContext("/api/image-log/self?model_name=mj_imagine&status=SUCCESS", "", 7, common.RoleCommonUser)
+	GetUserImageLogs(c)
+	require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &response))
+	assert.Equal(t, 1, response.Data.Total)
+	require.Len(t, response.Data.Items, 1)
+	assert.Equal(t, "mj-history", response.Data.Items[0].TaskID)
+
+	c, recorder = imageLogReadContext("/api/image-log/self?task_id=image-sync&status=FAILURE", "", 7, common.RoleCommonUser)
+	GetUserImageLogs(c)
+	require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &response))
+	assert.Zero(t, response.Data.Total)
+	assert.Empty(t, response.Data.Items)
 }
 
 func TestImageLogDoesNotMistakeVideoThumbnailsForImageGeneration(t *testing.T) {

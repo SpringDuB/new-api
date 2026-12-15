@@ -45,6 +45,14 @@ func buildLogLikeCondition(column string, value string) (string, string, error) 
 	return column + " LIKE ? ESCAPE '!'", pattern, nil
 }
 
+func logStreamStatusExpression(column string) string {
+	if common.UsingLogDatabase(common.DatabaseTypeClickHouse) {
+		return "JSONExtractString(" + column + ", 'stream_status', 'status')"
+	}
+	streamStatus := databaseJSONTextExpression(common.LogDatabaseType(), column, "stream_status")
+	return databaseJSONTextExpression(common.LogDatabaseType(), streamStatus, "status")
+}
+
 func sanitizeClickHouseLikePattern(input string) (string, error) {
 	input = strings.ReplaceAll(input, `\`, `\\`)
 	input = strings.ReplaceAll(input, `_`, `\_`)
@@ -522,6 +530,8 @@ type LogFilter struct {
 	StartTimestamp    int64
 	EndTimestamp      int64
 	ModelName         string
+	TaskID            string
+	Status            string
 	Username          string
 	TokenName         string
 	Channel           int
@@ -537,6 +547,16 @@ func (f LogFilter) apply(tx *gorm.DB) (*gorm.DB, error) {
 	}
 	if tx, err = applyExplicitLogTextFilter(tx, "logs.model_name", f.ModelName); err != nil {
 		return nil, err
+	}
+	if f.TaskID != "" {
+		tx = tx.Where(databaseJSONTextExpression(common.LogDatabaseType(), "logs.other", "task_id")+" = ?", f.TaskID)
+	}
+	streamStatus := logStreamStatusExpression("logs.other")
+	switch f.Status {
+	case "success":
+		tx = tx.Where("logs.type <> ? AND COALESCE("+streamStatus+", 'ok') <> ?", LogTypeError, "error")
+	case "failed":
+		tx = tx.Where("logs.type = ? OR "+streamStatus+" = ?", LogTypeError, "error")
 	}
 	if tx, err = applyExplicitLogTextFilter(tx, "logs.username", f.Username); err != nil {
 		return nil, err
@@ -727,7 +747,7 @@ type Stat struct {
 	Tpm   int `json:"tpm"`
 }
 
-func SumUsedQuota(logType int, startTimestamp int64, endTimestamp int64, modelName string, username string, tokenName string, channel int, group string) (stat Stat, err error) {
+func SumUsedQuota(logType int, startTimestamp int64, endTimestamp int64, modelName string, username string, tokenName string, channel int, group string, taskID string, status string) (stat Stat, err error) {
 	tx := LOG_DB.Table("logs").Select("COALESCE(sum(quota), 0) quota")
 
 	// 为rpm和tpm创建单独的查询
@@ -754,6 +774,22 @@ func SumUsedQuota(logType int, startTimestamp int64, endTimestamp int64, modelNa
 	}
 	if rpmTpmQuery, err = applyExplicitLogTextFilter(rpmTpmQuery, "model_name", modelName); err != nil {
 		return stat, err
+	}
+	if taskID != "" {
+		condition := databaseJSONTextExpression(common.LogDatabaseType(), "other", "task_id") + " = ?"
+		tx = tx.Where(condition, taskID)
+		rpmTpmQuery = rpmTpmQuery.Where(condition, taskID)
+	}
+	streamStatus := logStreamStatusExpression("other")
+	switch status {
+	case "success":
+		condition := "type <> ? AND COALESCE(" + streamStatus + ", 'ok') <> ?"
+		tx = tx.Where(condition, LogTypeError, "error")
+		rpmTpmQuery = rpmTpmQuery.Where(condition, LogTypeError, "error")
+	case "failed":
+		condition := "type = ? OR " + streamStatus + " = ?"
+		tx = tx.Where(condition, LogTypeError, "error")
+		rpmTpmQuery = rpmTpmQuery.Where(condition, LogTypeError, "error")
 	}
 	if channel != 0 {
 		tx = tx.Where("channel_id = ?", channel)

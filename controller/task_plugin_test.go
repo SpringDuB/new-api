@@ -1937,8 +1937,6 @@ func TestTaskOfferClonesKeepProviderRequestProfile(t *testing.T) {
 	db := modelManagementDB(t, "sqlite", "")
 	require.NoError(t, db.AutoMigrate(&model.TaskPlugin{}, &model.Channel{}, &model.Option{}))
 	for _, tc := range []struct{ key, template, public string }{
-		{"lecapi", "lec-vp-qn-2-0-903", "sd2-720p-per-video-6.5"},
-		{"lecapi", "lec-vw-qn-2-0-fast", "sd2-fast-720p-per-video-6.5"},
 		{"g7zy", "seedance_v2.5_full", "sd25-flash-720p-per-video-6.5"},
 		{"mjapi", "", "sd25-720p-per-video-6.5"},
 	} {
@@ -1967,10 +1965,6 @@ func TestTaskOfferClonesKeepProviderRequestProfile(t *testing.T) {
 			plugin, err := jsplugin.CompilePlugin(string(release.Source), jsplugin.Options{Key: tc.key, Version: release.Version})
 			require.NoError(t, err)
 			request := map[string]any{"prompt": "coast at dawn", "seconds": 5, "resolution": "720p", "aspect_ratio": "16:9"}
-			if tc.template == "lec-vw-qn-2-0-fast" {
-				request["seconds"] = 15
-				request["images"] = []string{"https://media.example/reference.png"}
-			}
 			driver := map[string]any{"model": preview.Offers[1].Model, "requestBody": request, "baseUrl": "https://channel.example", "apiKey": "fixture", "publicTaskId": "task_fixture"}
 			var originalSubmit, clonedSubmit struct {
 				URL  string
@@ -1983,23 +1977,12 @@ func TestTaskOfferClonesKeepProviderRequestProfile(t *testing.T) {
 			assert.Equal(t, wire, clonedSubmit.Body["model"])
 			originalSubmit.Body["model"] = wire
 			assert.Equal(t, originalSubmit, clonedSubmit)
-			if tc.template == "lec-vw-qn-2-0-fast" {
-				assert.NotContains(t, clonedSubmit.Body, "duration")
-				assert.NotContains(t, clonedSubmit.Body, "resolution")
-			}
 
-			if tc.key != "lecapi" {
-				driver["upstreamModel"] = wire
-				require.NoError(t, plugin.Engine.CallInto(t.Context(), &clonedSubmit, "buildSubmitRequest", driver))
-				assert.Equal(t, wire, clonedSubmit.Body["model"])
-			}
+			driver["upstreamModel"] = wire
+			require.NoError(t, plugin.Engine.CallInto(t.Context(), &clonedSubmit, "buildSubmitRequest", driver))
+			assert.Equal(t, wire, clonedSubmit.Body["model"])
 			driver["upstreamModel"] = original.Wire
 			assert.Error(t, plugin.Engine.CallInto(t.Context(), &clonedSubmit, "buildSubmitRequest", driver))
-			if tc.template == "lec-vp-qn-2-0-903" {
-				edit.Wire = "magi-2-per-second"
-				_, _, _, err := prepareTaskOffers(t.Context(), tc.key, state, []model.TaskOfferEdit{edit})
-				require.Error(t, err)
-			}
 		})
 	}
 }
@@ -2031,143 +2014,8 @@ func TestUpstreamOfferCatalogCapabilityProfiles(t *testing.T) {
 	}
 }
 
-func TestLecAPIModelRoutePublicationDatabaseMatrix(t *testing.T) {
-	const key, modelID, template = "lecapi", "lecapi-test-video", "lec-c1-qn-2-5-3010"
-	for _, dialect := range []struct{ kind, env string }{{"sqlite", ""}, {"mysql", "TEST_MYSQL_DSN"}, {"postgres", "TEST_POSTGRES_DSN"}} {
-		t.Run(dialect.kind, func(t *testing.T) {
-			if dialect.env != "" && os.Getenv(dialect.env) == "" {
-				t.Skip("set " + dialect.env + " to run this database")
-			}
-			db := modelManagementDB(t, dialect.kind, os.Getenv(dialect.env))
-			require.NoError(t, db.AutoMigrate(&model.TaskPlugin{}, &model.Log{}))
-			cleanupTaskPluginControllerRuntime(t, key)
-			state, err := activeTaskOffers(t.Context(), key)
-			require.NoError(t, err)
-			channel := model.Channel{Name: "LecAPI", Key: "fixture", Type: constant.ChannelTypeTaskPlugin, Models: "sd25-720p-per-video-4", Group: "default", Status: common.ChannelStatusEnabled, Setting: common.GetPointer(`{"task_plugin_key":"lecapi"}`)}
-			require.NoError(t, channel.Insert())
-			router := gin.New()
-			router.POST("/offers/:key", UpdateTaskOffer)
-			type reply struct {
-				Success bool
-				Message string
-				Data    struct {
-					taskOfferPreview
-					Offers []model.TaskPriceOffer
-				}
-			}
-			post := func(payload gin.H) reply {
-				data, err := common.Marshal(payload)
-				require.NoError(t, err)
-				req := httptest.NewRequest(http.MethodPost, "/offers/"+key, bytes.NewReader(data))
-				req.Header.Set("Content-Type", "application/json")
-				res := httptest.NewRecorder()
-				router.ServeHTTP(res, req)
-				require.Equal(t, http.StatusOK, res.Code)
-				var response reply
-				require.NoError(t, common.Unmarshal(res.Body.Bytes(), &response))
-				return response
-			}
-			wire := "lec-fixture-portrait"
-			edit := gin.H{"wire": wire, "resolution": "720p", "template": template, "costFen": 200, "saleFen": 300, "enabled": true, "publicModel": modelID, "aspectRatios": []string{"1:1"}}
-			draft := gin.H{"revision": state.Revision, "offer": edit}
-			assert.False(t, post(draft).Success, "unsupported template capabilities must be rejected")
-			edit["aspectRatios"] = []string{"9:16"}
-			preview := post(draft)
-			require.True(t, preview.Success, preview.Message)
-			assert.Equal(t, modelID, preview.Data.Next.Model)
-			assert.Equal(t, []model.OfferChannelChange{{ID: channel.Id, Name: channel.Name, Add: []string{modelID}}}, preview.Data.Channels)
-			_, err = model.GetTaskPluginVersion(key, "")
-			require.ErrorIs(t, err, gorm.ErrRecordNotFound, "preview must be read-only")
-			draft["confirmation"] = preview.Data.Confirmation
-			published := post(draft)
-			require.True(t, published.Success, published.Message)
-			assert.False(t, post(draft).Success, "a stale publish cannot be replayed")
-			current, err := activeTaskOffers(t.Context(), key)
-			require.NoError(t, err)
-			active, ok := jsplugin.DefaultRegistry.Get(key)
-			require.True(t, ok)
-			assert.Equal(t, `tier("720p", u("requests") * 3)`, active.Meta.ModelDefaults[modelID].BillingExpr)
-			ctx := gin.H{"baseUrl": "https://example.test", "model": modelID, "requestBody": gin.H{"prompt": "boat"}}
-			var built struct {
-				Body struct {
-					Model       string
-					AspectRatio string `json:"aspect_ratio"`
-				}
-			}
-			require.NoError(t, active.Engine.CallInto(t.Context(), &built, "buildSubmitRequest", ctx))
-			assert.Equal(t, wire, built.Body.Model)
-			assert.Equal(t, "9:16", built.Body.AspectRatio)
-			ctx["requestBody"] = gin.H{"prompt": "boat", "aspect_ratio": "16:9"}
-			_, err = active.Engine.Call(t.Context(), "buildSubmitRequest", ctx)
-			require.Error(t, err)
-			var abilities []model.Ability
-			require.NoError(t, db.Where("channel_id = ? AND model = ?", channel.Id, modelID).Find(&abilities).Error)
-			assert.Len(t, abilities, 1)
-
-			// An existing pool gains a second route without following its template's other channels.
-			other := model.Channel{Name: "Another LecAPI channel", Key: "fixture", Type: channel.Type, Models: "sd25-720p-per-video-5.5", Group: "default", Setting: channel.Setting}
-			require.NoError(t, other.Insert())
-			spare := gin.H{"wire": "lec-fixture-spare", "resolution": "720p", "template": "lec-mm-qn-2-5", "costFen": 210, "saleFen": 300, "enabled": true, "publicModel": modelID, "maxSeconds": 10}
-			draft = gin.H{"revision": current.Revision, "offer": spare}
-			preview = post(draft)
-			require.True(t, preview.Success, preview.Message)
-			assert.Empty(t, preview.Data.Channels)
-			draft["confirmation"] = preview.Data.Confirmation
-			published = post(draft)
-			require.True(t, published.Success, published.Message)
-			current, err = activeTaskOffers(t.Context(), key)
-			require.NoError(t, err)
-
-			active, ok = jsplugin.DefaultRegistry.Get(key)
-			require.True(t, ok)
-			ctx["requestBody"] = gin.H{"prompt": "boat", "duration": 10, "aspect_ratio": "16:9"}
-			require.NoError(t, active.Engine.CallInto(t.Context(), &built, "buildSubmitRequest", ctx))
-			assert.Equal(t, "lec-fixture-spare", built.Body.Model)
-			ctx["requestBody"] = gin.H{"prompt": "boat", "duration": 11, "aspect_ratio": "16:9"}
-			_, err = active.Engine.Call(t.Context(), "buildSubmitRequest", ctx)
-			require.Error(t, err)
-
-			// A sale-price change is atomic across the model's routes and keeps the ID.
-			spare["saleFen"] = 320
-			draft = gin.H{"revision": current.Revision, "offer": spare}
-			preview = post(draft)
-			require.True(t, preview.Success, preview.Message)
-			assert.Empty(t, preview.Data.Channels)
-			draft["confirmation"] = preview.Data.Confirmation
-			published = post(draft)
-			require.True(t, published.Success, published.Message)
-			current, err = activeTaskOffers(t.Context(), key)
-			require.NoError(t, err)
-			for _, offer := range current.Offers {
-				if offer.Model == modelID {
-					assert.Equal(t, 3.2, offer.Price)
-				}
-			}
-
-			// Taking the model offline removes both routes from service and the channel's ability.
-			draft = gin.H{"revision": current.Revision, "disableModel": modelID}
-			preview = post(draft)
-			require.True(t, preview.Success, preview.Message)
-			assert.Len(t, preview.Data.Offers, 2)
-			assert.Equal(t, []model.OfferChannelChange{{ID: channel.Id, Name: channel.Name, Remove: []string{modelID}}}, preview.Data.Channels)
-			draft["confirmation"] = preview.Data.Confirmation
-			published = post(draft)
-			require.True(t, published.Success, published.Message)
-			active, ok = jsplugin.DefaultRegistry.Get(key)
-			require.True(t, ok)
-			assert.NotContains(t, active.Meta.Models, modelID)
-			ctx["taskId"] = "existing-task"
-			var query struct{ URL string }
-			require.NoError(t, active.Engine.CallInto(t.Context(), &query, "buildQueryRequest", ctx))
-			assert.Equal(t, "https://example.test/v1/videos/existing-task", query.URL)
-			require.NoError(t, db.Where("channel_id = ? AND model = ?", channel.Id, modelID).Find(&abilities).Error)
-			assert.Empty(t, abilities)
-		})
-	}
-}
-
 func TestTaskModelConfigPublicationDatabaseMatrix(t *testing.T) {
-	const key, tableID, routeID, publicModel = "lecapi", "routes", "lec-console-seedance-2-5", "console-seedance-2-5"
+	const key, tableID, routeID, publicModel = "lecapi", "models", "lec-console-qn-2-5", "console-seedance-2-5"
 	for _, dialect := range []struct{ kind, env string }{{"sqlite", ""}, {"mysql", "TEST_MYSQL_DSN"}, {"postgres", "TEST_POSTGRES_DSN"}} {
 		t.Run(dialect.kind, func(t *testing.T) {
 			if dialect.env != "" && os.Getenv(dialect.env) == "" {
@@ -2186,7 +2034,7 @@ func TestTaskModelConfigPublicationDatabaseMatrix(t *testing.T) {
 			require.NoError(t, common.Unmarshal(state.Tables[routeTableIndex].Rows[template], &profile))
 			delete(profile, "retired")
 			delete(profile, "privateRoute")
-			profile["publicId"] = publicModel
+
 			profile["capabilityTemplate"] = template
 			profile["billing"] = gin.H{"billing_unit": "second", "resolution_prices": gin.H{"480p": 0.17, "1080p": 0.21}}
 			profile["parameters"].(map[string]any)["duration"].(map[string]any)["max"] = 12
@@ -2246,8 +2094,8 @@ func TestTaskModelConfigPublicationDatabaseMatrix(t *testing.T) {
 			require.True(t, ok)
 			require.Contains(t, active.Meta.Models, publicModel)
 			expression := active.Meta.ModelDefaults[publicModel].BillingExpr
-			assert.Contains(t, expression, `tier("480p", u("seconds") * 0.21)`)
-			assert.Contains(t, expression, `tier("1080p", u("seconds") * 0.26)`)
+			assert.Contains(t, expression, `tier("480p", u("seconds") * 0.18)`)
+			assert.Contains(t, expression, `tier("1080p", u("seconds") * 0.22)`)
 			ctx := gin.H{"model": publicModel, "baseUrl": "https://example.test", "requestBody": gin.H{"prompt": "boat", "duration": 7, "resolution": "1080p"}}
 			var submitted struct {
 				Body struct {
@@ -2528,6 +2376,267 @@ func TestTaskModelUpstreamCatalogDatabaseMatrix(t *testing.T) {
 			redirected := get(fmt.Sprintf("/g7zy/upstream-models/%d", channels[3].Id))
 			assert.False(t, redirected.Success)
 			assert.EqualValues(t, 2, requests.Load(), "catalog requests must stop at redirects")
+		})
+	}
+}
+
+func TestLecAPISyncPricing(t *testing.T) {
+	setupTaskPluginControllerTest(t)
+	state, err := activeTaskModelConfig(t.Context(), "lecapi")
+	require.NoError(t, err)
+	const second, token, image = "lec-x-qn-2-5", "lec-y-QN-2-5", "lec-s9-image-2"
+	const incomplete, disabled, invalid = "lec-no-price", "lec-disabled", "lec-invalid-bounds"
+	const minimax = "lec-ms-minimax-h3"
+	ids := []string{second, token, image, incomplete, disabled, invalid, minimax}
+	for _, binding := range state.Routes {
+		ids = append(ids, binding[0])
+	}
+	var media, prices []gin.H
+	for _, wire := range []string{second, token, image, incomplete, disabled, invalid, minimax} {
+		kind, endpoint := "video", "/v1/videos"
+		cap := gin.H{"billing_unit": "second", "resolution": "720p"}
+		params := []gin.H{{"name": "duration", "type": "integer", "min": 4, "max": 15, "default": 5}}
+		quote := gin.H{"model_name": wire, "model_price": 0.12}
+		switch wire {
+		case token:
+			cap["billing_unit"] = "million_tokens"
+			cap["tokens_per_second"] = gin.H{"720p": 25000}
+			cap["token_prices_per_million"] = gin.H{"720p": gin.H{"with_video": 11.55, "without_video": 15.75}}
+		case second:
+			quote["price_tiers"] = []gin.H{{"tier_type": "resolution", "resolution": "720p", "model_price": 0.22}}
+			quote["description"] = "带参考视频时秒价翻倍"
+		case image:
+			kind, endpoint = "image", "/v1/images/generations"
+			cap = gin.H{"billing_unit": "request"}
+			params = []gin.H{{"name": "n", "type": "integer", "min": 1, "max": 10, "default": 1}}
+		case minimax:
+			cap["resolution"] = nil
+			cap["resolution_prices"] = gin.H{"480p": 0.046, "768P": 0.055, "2K": 0.072}
+			params[0]["max"] = 30
+			params = append(params, gin.H{"name": "resolution", "type": "enum", "values": []string{"480p", "768P", "2K"}, "default": "768P"}, gin.H{"name": "reference_video_seconds", "type": "integer"})
+			quote["model_price"] = 0.055
+			quote["price_tiers"] = []gin.H{{"resolution": "480p", "model_price": 0.046}, {"resolution": "768P", "model_price": 0.055}, {"resolution": "2K", "model_price": 0.072}}
+			quote["description"] = "480p 4–15 秒 0.046 元/秒，16–30 秒 0.062 元/秒，768P 分别 0.055 与 0.08 元/秒，2K 4–15 秒 0.072 元/秒，前 5 张图免费，超出部分 4–15 秒 0.05 元/张、16–30 秒 0.10 元/张，音频免费，参考视频与同档输出同价按秒收费"
+		case invalid:
+			params[0]["default"] = 999
+		case incomplete:
+			quote["model_price"] = 0
+			cap["resolution_prices"] = gin.H{"720p": 0.27}
+		case disabled:
+			quote["call_disabled"] = true
+		}
+		prices = append(prices, quote)
+		media = append(media, gin.H{"id": wire, "kind": kind, "status": "supported", "availability": gin.H{"routable": true}, "operations": []gin.H{{"endpoint": endpoint, "parameters": params, "fixed_capabilities": cap}}})
+	}
+	var plan struct {
+		Rows    map[string]common.RawMessage
+		Skipped []string
+	}
+	require.NoError(t, state.Loaded.Engine.CallInto(t.Context(), &plan, "planLecAPISync", media, prices, ids))
+	require.Contains(t, plan.Skipped, incomplete)
+	require.NotContains(t, plan.Rows, incomplete)
+	require.Contains(t, plan.Skipped, invalid)
+	require.NotContains(t, plan.Rows, invalid)
+	require.NotContains(t, plan.Rows, disabled)
+	var edits []taskModelConfigEdit
+	for _, wire := range []string{second, token, image, minimax} {
+		require.Contains(t, plan.Rows, wire)
+		edits = append(edits, taskModelConfigEdit{Table: "models", ID: wire, Value: plan.Rows[wire]})
+	}
+	preview, _, err := prepareTaskModelConfig(t.Context(), state, edits)
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		id, input string
+		amount    float64
+	}{
+		{"x-seedance-2-5", "none", 1.15}, {"x-seedance-2-5", "video", 2.25},
+		{"y-seedance-2-5", "none", 16.75}, {"y-seedance-2-5", "video", 12.55},
+		{"s9-image-2", "none", 0.13},
+	} {
+		defaults, ok := preview.State.Meta.DefaultsForModel(tc.id)
+		require.True(t, ok, tc.id)
+		facts := map[string]any{"resolution": "720p", "video_input": tc.input, "seconds": 5, "tokens": 1000000, "image_count": 3, "requests": 1}
+		amount, _, err := billingexpr.RunExprWithRequest(defaults.BillingExpr, billingexpr.TokenParams{}, billingexpr.RequestInput{Usage: facts})
+		require.NoError(t, err)
+		assert.InDelta(t, tc.amount, amount, 1e-9, tc.id)
+	}
+	defaults, ok := preview.State.Meta.DefaultsForModel("ms-minimax-h3")
+	require.True(t, ok)
+	facts := map[string]any{"resolution": "768P", "duration_tier": "long", "seconds": 20, "reference_seconds": 3, "extra_images": 2}
+	amount, _, err := billingexpr.RunExprWithRequest(defaults.BillingExpr, billingexpr.TokenParams{}, billingexpr.RequestInput{Usage: facts})
+	require.NoError(t, err)
+	assert.InDelta(t, 23*0.09+2*0.20, amount, 1e-9)
+	prices[len(prices)-1]["description"] = ""
+	plan.Rows = nil
+	require.NoError(t, state.Loaded.Engine.CallInto(t.Context(), &plan, "planLecAPISync", media, prices, ids))
+	assert.Contains(t, plan.Skipped, minimax)
+	assert.NotContains(t, plan.Rows, minimax)
+}
+
+func TestLecAPIMonitorRejectsRemoteHTTP(t *testing.T) {
+	channel := &model.Channel{BaseURL: common.GetPointer("http://example.com")}
+	_, err := fetchLecAPICatalog(t.Context(), channel)
+	require.Error(t, err)
+}
+
+func TestLecAPIMonitorDatabaseMatrix(t *testing.T) {
+	for _, dialect := range []struct{ kind, env string }{{"sqlite", ""}, {"mysql", "TEST_MYSQL_DSN"}, {"postgres", "TEST_POSTGRES_DSN"}} {
+		t.Run(dialect.kind, func(t *testing.T) {
+			if dialect.env != "" && os.Getenv(dialect.env) == "" {
+				t.Skip("set " + dialect.env + " to run this database")
+			}
+			db := modelManagementDB(t, dialect.kind, os.Getenv(dialect.env))
+			require.NoError(t, db.AutoMigrate(&model.TaskPlugin{}, &model.Log{}))
+			cleanupTaskPluginControllerRuntime(t, "lecapi")
+			initial, err := activeTaskModelConfig(t.Context(), "lecapi")
+			require.NoError(t, err)
+			const wire = "lec-example-qn-2-5"
+			const public = "example-seedance-2-5"
+			const existing = "lec-mg-qn-2-5"
+			previousPrices, err := common.Marshal(billing_setting.GetPluginBillingExprCopy())
+			require.NoError(t, err)
+			t.Cleanup(func() {
+				require.NoError(t, config.GlobalConfig.LoadFromDB(map[string]string{billing_setting.PluginBillingExprOption: string(previousPrices)}))
+			})
+			const customPrice = `tier("manual", u("requests") * 7.5)`
+			override, err := common.Marshal(map[string]string{"lecapi::mg-seedance-2-5": customPrice})
+			require.NoError(t, err)
+			require.NoError(t, config.GlobalConfig.LoadFromDB(map[string]string{billing_setting.PluginBillingExprOption: string(override)}))
+			var phase atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				assert.Equal(t, "Bearer test-catalog-key", r.Header.Get("Authorization"))
+				step := phase.Load()
+				if step == 3 {
+					http.Error(w, "test-catalog-key", http.StatusUnauthorized)
+					return
+				}
+				if step == 4 {
+					_, _ = w.Write([]byte(`{"success":true,"preview":true,"data":[{"id":"invalid"}]}`))
+					return
+				}
+				var rows []gin.H
+				for _, id := range []string{existing, wire} {
+					if id == wire && step == 2 {
+						continue
+					}
+					switch r.URL.Path {
+					case "/v1/models":
+						rows = append(rows, gin.H{"id": id})
+					case "/api/media-models/catalog":
+						rows = append(rows, gin.H{"id": id, "kind": "video", "display_name": "QN 2.5", "availability": gin.H{"routable": true}, "status": "supported", "operations": []gin.H{{"endpoint": "/v1/videos", "execution_mode": "async_task", "parameters": []gin.H{{"name": "prompt", "type": "string", "required": true}, {"name": "duration", "type": "integer", "min": 5, "max": 20, "default": 5}}, "fixed_capabilities": gin.H{"billing_unit": "request", "resolution": "720p"}}}})
+					case "/api/pricing":
+						rows = append(rows, gin.H{"model_name": id, "model_price": 4.5 + float64(step)})
+					default:
+						t.Errorf("invalid path %q", r.URL.Path)
+					}
+				}
+				if r.URL.Path == "/v1/models" {
+					for _, members := range initial.Routes {
+						if members[0] != existing {
+							rows = append(rows, gin.H{"id": members[0]})
+						}
+					}
+				}
+				data, err := common.Marshal(gin.H{"success": true, "data": rows})
+				assert.NoError(t, err)
+				_, _ = w.Write(data)
+			}))
+			defer server.Close()
+			ch := model.Channel{Name: "LecAPI", Key: "test-catalog-key", Type: constant.ChannelTypeTaskPlugin, BaseURL: common.GetPointer(server.URL), Models: "sd25-720p-per-video-4", Group: "default", Status: common.ChannelStatusEnabled, Setting: common.GetPointer(`{"task_plugin_key":"lecapi"}`)}
+			require.NoError(t, ch.Insert())
+			other := model.Channel{Name: "Independent", Type: constant.ChannelTypeTaskPlugin, Key: "test-other", Models: "sd25-720p-per-video-4," + public, Group: "default", Status: common.ChannelStatusEnabled, Setting: ch.Setting, ModelMapping: common.GetPointer(`{"example-seedance-2-5":"lec-example-qn-2-5"}`)}
+			require.NoError(t, other.Insert())
+			var reply struct {
+				Success bool
+				Message string
+				Data    lecAPIMonitor
+			}
+			modelManagementRequest(t, UpdateLecAPIMonitor, "POST", "/monitor", gin.H{"action": "enable", "channel_id": ch.Id}, &reply)
+			require.True(t, reply.Success, reply.Message)
+			require.Empty(t, reply.Data.Problem)
+			state, err := readLecAPIMonitor()
+			require.NoError(t, err)
+			require.True(t, state.Enabled)
+			assert.Contains(t, state.Added, public)
+			loaded, ok := jsplugin.DefaultRegistry.Get("lecapi")
+			require.True(t, ok)
+			assert.Equal(t, "Seedance 2.5（EXAMPLE）", loaded.Meta.ModelDefaults[public].DisplayName)
+			assert.Contains(t, loaded.Meta.ModelDefaults[public].BillingExpr, "4.6")
+			var request struct{ Body map[string]any }
+			require.NoError(t, loaded.Engine.CallInto(t.Context(), &request, "buildSubmitRequest", gin.H{"model": public, "baseUrl": server.URL, "requestBody": gin.H{"prompt": "sea"}}))
+			assert.Equal(t, wire, request.Body["model"])
+			assert.NotContains(t, request.Body, "resolution")
+			updated, err := model.GetChannelById(ch.Id, false)
+			require.NoError(t, err)
+			assert.Contains(t, updated.GetModels(), public)
+			assert.NotContains(t, updated.GetModels(), "sd25-720p-per-video-4")
+			before := loaded.Meta.Version
+			for _, step := range []int32{0, 3, 4, 1, 2} {
+				phase.Store(step)
+				state.check(t.Context())
+				loaded, ok = jsplugin.DefaultRegistry.Get("lecapi")
+				require.True(t, ok)
+				switch step {
+				case 0:
+					require.Empty(t, state.Problem)
+					assert.Equal(t, before, loaded.Meta.Version)
+				case 3, 4:
+					require.NotEmpty(t, state.Problem)
+					assert.Equal(t, before, loaded.Meta.Version)
+				case 1:
+					require.Empty(t, state.Problem)
+					assert.Contains(t, state.Updated, public)
+					assert.Contains(t, loaded.Meta.ModelDefaults[public].BillingExpr, "5.6")
+				case 2:
+					require.Empty(t, state.Problem)
+					assert.Contains(t, state.Removed, public)
+					assert.NotContains(t, loaded.Meta.Models, public)
+					updated, err = model.GetChannelById(ch.Id, false)
+					require.NoError(t, err)
+					assert.NotContains(t, updated.GetModels(), public)
+				}
+			}
+			unchanged, err := model.GetChannelById(other.Id, false)
+			require.NoError(t, err)
+			assert.Equal(t, other.Models, unchanged.Models)
+			require.NoError(t, model.DB.Model(&ch).Update("models", updated.Models+",st-gpt-image-2,lec-mg-qn-2-5").Error)
+			state.check(t.Context())
+			require.Empty(t, state.Problem)
+			updated, err = model.GetChannelById(ch.Id, false)
+			require.NoError(t, err)
+			assert.NotContains(t, updated.GetModels(), "st-gpt-image-2")
+			assert.NotContains(t, updated.GetModels(), existing)
+			assert.Contains(t, updated.GetModels(), "mg-seedance-2-5")
+			result := modelManagementRequest(t, GetLecAPIMonitor, "GET", "/monitor", nil, nil)
+			assert.NotContains(t, result.Body.String(), ch.Key)
+			assert.Contains(t, result.Body.String(), "mg-seedance-2-5")
+			assert.Contains(t, result.Body.String(), `"override":true`)
+			actual, ok := billing_setting.ResolveTaskBillingExprForPlugin(loaded.Meta, "mg-seedance-2-5", "mg-seedance-2-5")
+			require.True(t, ok)
+			assert.Equal(t, customPrice, actual)
+			// A pre-existing mapping must not silently send a newly added ID to a different provider.
+			require.NoError(t, db.Model(&ch).Update("model_mapping", `{"example-seedance-2-5":"lec-mg-qn-2-5"}`).Error)
+			phase.Store(0)
+			state.check(t.Context())
+			assert.Equal(t, "publish", state.Problem)
+			unchanged, err = model.GetChannelById(ch.Id, false)
+			require.NoError(t, err)
+			assert.Equal(t, updated.Models, unchanged.Models)
+			jsplugin.DefaultRegistry.Unregister("lecapi")
+			var snapshot struct {
+				Success bool
+				Data    struct{ Monitor lecAPIMonitor }
+			}
+			modelManagementRequest(t, GetLecAPIMonitor, "GET", "/monitor", nil, &snapshot)
+			require.True(t, snapshot.Success)
+			assert.True(t, snapshot.Data.Monitor.Enabled)
+			modelManagementRequest(t, UpdateLecAPIMonitor, "POST", "/monitor", gin.H{"action": "disable"}, &reply)
+			require.True(t, reply.Success)
+			// Simulate an in-flight check on another node completing after disable.
+			require.Error(t, state.save())
+			state, err = readLecAPIMonitor()
+			require.NoError(t, err)
+			assert.False(t, state.Enabled)
 		})
 	}
 }

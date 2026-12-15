@@ -51,6 +51,8 @@ export function buildSearchParams(
       return {
         ...baseParams,
         ...(commonFilters.model && { model: commonFilters.model }),
+        ...(commonFilters.status && { status: commonFilters.status }),
+        ...(commonFilters.taskId && { filter: commonFilters.taskId }),
         ...(commonFilters.token && { token: commonFilters.token }),
         ...(commonFilters.group && { group: commonFilters.group }),
         ...(commonFilters.username && { username: commonFilters.username }),
@@ -64,6 +66,8 @@ export function buildSearchParams(
       const drawingFilters = filters as DrawingLogFilters
       return {
         ...baseParams,
+        ...(drawingFilters.model && { model: drawingFilters.model }),
+        ...(drawingFilters.status && { status: drawingFilters.status }),
         ...(drawingFilters.mjId && { filter: drawingFilters.mjId }),
       }
     }
@@ -71,6 +75,8 @@ export function buildSearchParams(
       const taskFilters = filters as TaskLogFilters
       return {
         ...baseParams,
+        ...(taskFilters.model && { model: taskFilters.model }),
+        ...(taskFilters.status && { status: taskFilters.status }),
         ...(taskFilters.taskId && { filter: taskFilters.taskId }),
       }
     }

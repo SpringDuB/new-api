@@ -46,8 +46,6 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { MODEL_PRICING_ISSUES_QUERY_KEY } from '@/features/system-settings/models/pricing-issues'
-import { toIntlLocale } from '@/i18n/languages'
-import { formatNumber } from '@/lib/format'
 import { handleServerError } from '@/lib/handle-server-error'
 import { resolveLocalizedText } from '@/lib/localized-text'
 
@@ -124,8 +122,9 @@ function PluginDetailContent(props: { plugin: TaskPluginListItem }) {
   })
   const detail = detailQuery.data
   const hasOffers =
-    detail?.source?.includes('/*@offer-book*/') && props.plugin.enabled
-  const locale = toIntlLocale(i18n.language)
+    key !== 'lecapi' &&
+    detail?.source?.includes('/*@offer-book*/') &&
+    props.plugin.enabled
   const versions = versionsQuery.data ?? []
   const description = resolveLocalizedText(
     detail?.meta.description ?? props.plugin?.meta.description,
@@ -219,7 +218,17 @@ function PluginDetailContent(props: { plugin: TaskPluginListItem }) {
         <SheetDescription className='max-h-24 overflow-y-auto text-xs leading-relaxed break-words'>
           {description || t('Not declared')}
         </SheetDescription>
-        <Button variant='outline' className='w-fit' render={<a href={`/task-plugins/models?plugin=${encodeURIComponent(key)}`} />}>{t('Upstream model management')}</Button>
+        <Button
+          variant='outline'
+          className='w-fit'
+          render={
+            <a
+              href={`/task-plugins/models?plugin=${encodeURIComponent(key)}`}
+            />
+          }
+        >
+          {t('Upstream model management')}
+        </Button>
       </SheetHeader>
       <Tabs
         value={activeTab}
@@ -236,15 +245,8 @@ function PluginDetailContent(props: { plugin: TaskPluginListItem }) {
             aria-label={t('Plugin details')}
           >
             <TabsTrigger value='overview'>{t('Overview')}</TabsTrigger>
-            {key === 'lecapi' && (
-              <TabsTrigger value='routes'>{t('Routes')}</TabsTrigger>
-            )}
             {hasOffers && (
-              <TabsTrigger value='offers'>
-                {key === 'lecapi'
-                  ? t('Models and routes')
-                  : t('Upstream offers')}
-              </TabsTrigger>
+              <TabsTrigger value='offers'>{t('Upstream offers')}</TabsTrigger>
             )}
             <TabsTrigger value='billing'>{t('Billing parameters')}</TabsTrigger>
             <TabsTrigger value='source'>{t('Plugin source')}</TabsTrigger>
@@ -267,65 +269,6 @@ function PluginDetailContent(props: { plugin: TaskPluginListItem }) {
               />
             ))}
         </TabsContent>
-        {key === 'lecapi' && (
-          <TabsContent value='routes' className={panelClassName}>
-            {detailState ??
-              (detail?.video_routes?.length ? (
-                <Table>
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead>{t('Model')}</TableHead>
-                      <TableHead>{t('Route')}</TableHead>
-                      <TableHead>{t('Output resolution')}</TableHead>
-                      <TableHead>{t('Channel')}</TableHead>
-                      <TableHead className='text-right'>
-                        {t('Requests')}
-                      </TableHead>
-                      <TableHead className='text-right'>
-                        {t('Success rate')}
-                      </TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {detail.video_routes.flatMap((route) =>
-                      (route.stats?.length ? route.stats : [null]).map(
-                        (stat) => (
-                          <TableRow
-                            key={`${route.model}:${route.route}:${stat?.channel_id ?? 0}`}
-                          >
-                            <TableCell className='font-mono text-xs'>
-                              {route.model}
-                            </TableCell>
-                            <TableCell className='font-mono text-xs'>
-                              {route.route}
-                            </TableCell>
-                            <TableCell>
-                              {route.resolutions.join(' / ')}
-                            </TableCell>
-                            <TableCell>
-                              {stat ? `#${stat.channel_id}` : '–'}
-                            </TableCell>
-                            <TableCell className='text-right tabular-nums'>
-                              {stat
-                                ? formatNumber(stat.request_count, locale)
-                                : '–'}
-                            </TableCell>
-                            <TableCell className='text-right tabular-nums'>
-                              {stat
-                                ? `${formatNumber(stat.success_rate, locale)}%`
-                                : '–'}
-                            </TableCell>
-                          </TableRow>
-                        )
-                      )
-                    )}
-                  </TableBody>
-                </Table>
-              ) : (
-                <EmptyState title={t('No data')} />
-              ))}
-          </TabsContent>
-        )}
         <TabsContent value='billing' className={panelClassName}>
           {detailState ?? (
             <div className='space-y-6'>

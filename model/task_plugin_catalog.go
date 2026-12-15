@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
 	"gorm.io/gorm"
 )
 
@@ -14,10 +15,20 @@ import (
 // A model with no pool has one member, its upstream model name.
 type TaskModelRoutes map[string][]string
 
-func taskModelCatalogChannels(db *gorm.DB, key string, nativeTypes []int, before, after TaskModelRoutes, lock bool) ([]OfferChannelChange, map[int]Channel, error) {
-	return taskPluginChannelChanges(db, key, nativeTypes, lock, func(ch Channel) (OfferChannelChange, error) {
+func taskModelCatalogChannels(db *gorm.DB, key string, nativeTypes []int, before, after TaskModelRoutes, sourceID int, lock bool) ([]OfferChannelChange, map[int]Channel, error) {
+	found := sourceID == 0
+	if sourceID > 0 {
+		db = db.Where("id = ?", sourceID)
+	}
+	changes, channels, err := taskPluginChannelChanges(db, key, nativeTypes, lock, func(ch Channel) (OfferChannelChange, error) {
 		change := OfferChannelChange{ID: ch.Id, Name: ch.Name}
 		models := ch.GetModels()
+		// Only the dedicated source channel opts into the entire catalog.
+		mirror := sourceID > 0 && ch.Id == sourceID
+		if mirror {
+			found = ch.Status == common.ChannelStatusEnabled && ch.Type == constant.ChannelTypeTaskPlugin && len(ch.GetSetting().TaskPluginBindings()) == 1
+		}
+
 		allSubscribed := len(before) > 0
 		for model := range before {
 			allSubscribed = allSubscribed && slices.Contains(models, model)
@@ -26,12 +37,12 @@ func taskModelCatalogChannels(db *gorm.DB, key string, nativeTypes []int, before
 			}
 		}
 		for model, routes := range after {
-			if _, existed := before[model]; existed || slices.Contains(models, model) {
+			if _, existed := before[model]; (existed && !mirror) || slices.Contains(models, model) {
 				continue
 			}
 			// A renamed or repriced public pool follows the channel subscription
 			// to its original routes. Fully subscribed channels also get new IDs.
-			follow := allSubscribed
+			follow := mirror || allSubscribed
 			for old, oldRoutes := range before {
 				if slices.Contains(models, old) && slices.ContainsFunc(routes, func(route string) bool { return slices.Contains(oldRoutes, route) }) {
 					follow = true
@@ -51,10 +62,13 @@ func taskModelCatalogChannels(db *gorm.DB, key string, nativeTypes []int, before
 			}
 		}
 		for _, alias := range slices.Sorted(maps.Keys(mappings)) {
+			target := mappings[alias]
+			if routes, managed := after[alias]; mirror && managed && target != alias && !slices.Contains(routes, target) {
+				return change, fmt.Errorf("channel %d maps %q to a different upstream model", ch.Id, alias)
+			}
 			if !slices.Contains(models, alias) {
 				continue
 			}
-			target := mappings[alias]
 			if prior, ok := before[alias]; ok {
 				if _, exists := after[alias]; !exists || (slices.Contains(prior, target) && !slices.Contains(after[alias], target)) {
 					return change, fmt.Errorf("channel %d pins %q to %q; update that model mapping before publishing", ch.Id, alias, target)
@@ -79,15 +93,19 @@ func taskModelCatalogChannels(db *gorm.DB, key string, nativeTypes []int, before
 		}
 		return change, nil
 	})
+	if err == nil && !found {
+		return nil, nil, common.NewMessage("This channel is unavailable for the selected plugin")
+	}
+	return changes, channels, err
 }
 
-func PreviewTaskModelCatalog(key string, nativeTypes []int, before, after TaskModelRoutes) ([]OfferChannelChange, error) {
-	changes, _, err := taskModelCatalogChannels(DB, key, nativeTypes, before, after, false)
+func PreviewTaskModelCatalog(key string, nativeTypes []int, before, after TaskModelRoutes, sourceID int) ([]OfferChannelChange, error) {
+	changes, _, err := taskModelCatalogChannels(DB, key, nativeTypes, before, after, sourceID, false)
 	return changes, err
 }
 
-func PublishTaskModelCatalog(plugin TaskPlugin, activeHash string, factory *TaskPlugin, nativeTypes []int, before, after TaskModelRoutes, preview []OfferChannelChange) error {
+func PublishTaskModelCatalog(plugin TaskPlugin, activeHash string, factory *TaskPlugin, nativeTypes []int, before, after TaskModelRoutes, sourceID int, preview []OfferChannelChange) error {
 	return publishTaskPluginCatalog(plugin, activeHash, factory, preview, func(db *gorm.DB, lock bool) ([]OfferChannelChange, map[int]Channel, error) {
-		return taskModelCatalogChannels(db, plugin.Key, nativeTypes, before, after, lock)
+		return taskModelCatalogChannels(db, plugin.Key, nativeTypes, before, after, sourceID, lock)
 	})
 }

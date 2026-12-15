@@ -46,7 +46,7 @@ func ListTaskModelCatalogChannels(c *gin.Context) {
 
 	refs := make([]model.TaskPluginChannelRef, 0, len(channels))
 	for _, channel := range channels {
-		if taskModelCatalogChannelMatches(&channel, plugin.Meta) {
+		if taskModelCatalogChannelMatches(&channel, plugin.Meta) && (plugin.Meta.Key != "lecapi" || channel.Type == constant.ChannelTypeTaskPlugin && len(channel.GetSetting().TaskPluginBindings()) == 1) {
 			refs = append(refs, model.TaskPluginChannelRef{Id: channel.Id, Name: channel.Name, Type: channel.Type})
 		}
 	}

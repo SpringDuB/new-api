@@ -44,6 +44,7 @@ import { api } from '@/lib/api'
 import { CommonLogsFilterBar } from '../common-logs-filter-bar'
 import { CompactDateTimeRangePicker } from '../compact-date-time-range-picker'
 import { LogsFilterToolbar } from '../logs-filter-toolbar'
+import { TaskLogsFilterBar } from '../task-logs-filter-bar'
 import { UsageLogsProvider } from '../usage-logs-provider'
 
 const captureDescriptor = Object.getOwnPropertyDescriptor(
@@ -58,7 +59,7 @@ beforeEach(() => {
   vi.spyOn(window, 'scrollTo').mockImplementation(() => {})
 })
 
-function Fixture() {
+function Fixture({ section }: { section: string }) {
   const table = useReactTable({
     data: [],
     columns: [],
@@ -66,35 +67,47 @@ function Fixture() {
   })
   return (
     <UsageLogsProvider>
-      <CommonLogsFilterBar table={table} />
+      {section === 'common' ? (
+        <CommonLogsFilterBar table={table} />
+      ) : (
+        <TaskLogsFilterBar
+          table={table}
+          logCategory={section as 'drawing' | 'task'}
+        />
+      )}
     </UsageLogsProvider>
   )
 }
-async function renderMobileFilter() {
+async function renderMobileFilter(section = 'common') {
   const original = window.matchMedia
   vi.spyOn(window, 'matchMedia').mockImplementation((query) => ({
     ...original(query),
     matches: query === '(max-width: 640px)',
   }))
-  vi.spyOn(api, 'get').mockImplementation(async (url) => ({
-    data: {
-      success: true,
-      data: url === '/api/user/self/groups' ? {} : { quota: 0, rpm: 0, tpm: 0 },
-    },
-  }))
+  vi.spyOn(api, 'get').mockImplementation(async (url) => {
+    if (url === '/api/user/self/groups') {
+      return { data: { success: true, data: {} } }
+    }
+    if (/\/api\/log\/(?:self\/)?models/.test(url)) {
+      return { data: { success: true, data: ['gpt-4o', 'video-model'] } }
+    }
+    return { data: { success: true, data: { quota: 0, rpm: 0, tpm: 0 } } }
+  })
   const root = createRootRoute()
   const auth = createRoute({ getParentRoute: () => root, id: '_authenticated' })
   const logs = createRoute({
     getParentRoute: () => auth,
     path: '/usage-logs/$section',
-    component: Fixture,
+    component: () => <Fixture section={section} />,
     validateSearch: (search: Record<string, unknown>) => search,
   })
   const router = createRouter({
     routeTree: root.addChildren([auth.addChildren([logs])]),
     history: createMemoryHistory({
       initialEntries: [
-        '/usage-logs/common?page=3&type=%5B%222%22%5D&group=default',
+        section === 'common'
+          ? '/usage-logs/common?page=3&type=%5B%222%22%5D&group=default'
+          : `/usage-logs/${section}?page=3`,
       ],
     }),
   })
@@ -107,7 +120,9 @@ async function renderMobileFilter() {
       <RouterProvider router={router} />
     </QueryClientProvider>
   )
-  await screen.findByRole('button', { name: 'More filters' })
+  await screen.findByRole('button', {
+    name: section === 'common' ? 'More filters' : 'Search',
+  })
   return router
 }
 afterEach(async () => {
@@ -170,10 +185,56 @@ it('applies mobile drawer filters only when Search is pressed', async () => {
   )
 })
 
+it('applies model, status, and task ID together on common logs', async () => {
+  const router = await renderMobileFilter()
+  const user = userEvent.setup()
+  await user.click(screen.getByRole('combobox', { name: 'Model Name' }))
+  await user.click(await screen.findByRole('option', { name: 'gpt-4o' }))
+  await user.click(screen.getByRole('combobox', { name: 'Status' }))
+  await user.click(await screen.findByRole('option', { name: 'Failed' }))
+  await user.click(screen.getByRole('button', { name: 'More filters' }))
+  const dialog = await screen.findByRole('dialog', { name: 'More filters' })
+  await user.type(
+    within(dialog).getByRole('textbox', { name: 'Task ID' }),
+    'job-1'
+  )
+  await user.click(within(dialog).getByRole('button', { name: 'Search' }))
+  await waitFor(() =>
+    expect(router.state.location.search).toMatchObject({
+      page: 1,
+      model: 'gpt-4o',
+      status: 'failed',
+      filter: 'job-1',
+    })
+  )
+})
+
+it.each(['task', 'drawing'] as const)(
+  'applies model, status, and task ID on %s logs',
+  async (section) => {
+    const router = await renderMobileFilter(section)
+    const user = userEvent.setup()
+    await user.click(screen.getByRole('combobox', { name: 'Model' }))
+    await user.click(await screen.findByRole('option', { name: 'video-model' }))
+    await user.click(screen.getByRole('combobox', { name: 'Status' }))
+    await user.click(await screen.findByRole('option', { name: 'Success' }))
+    await user.type(screen.getByRole('textbox', { name: 'Task ID' }), 'job-2')
+    await user.click(screen.getByRole('button', { name: 'Search' }))
+    await waitFor(() =>
+      expect(router.state.location.search).toMatchObject({
+        page: 1,
+        model: 'video-model',
+        status: 'SUCCESS',
+        filter: 'job-2',
+      })
+    )
+  }
+)
+
 it('keeps all quick actions visible without opening a menu', async () => {
   await renderMobileFilter()
   const user = userEvent.setup()
-  expect(screen.getByRole('textbox', { name: 'Model Name' })).toBeVisible()
+  expect(screen.getByRole('combobox', { name: 'Model Name' })).toBeVisible()
   expect(screen.getByRole('combobox', { name: 'Type' })).toBeVisible()
   for (const name of ['Hide', 'More filters', 'Search', 'Export', 'View']) {
     expect(screen.getByRole('button', { name })).toBeVisible()

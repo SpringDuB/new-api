@@ -980,69 +980,33 @@ test('imports only selected upstream models after reviewing their shared price c
   )
 })
 
-test('LecAPI takes the selected model offline only after reviewing its channel changes', async () => {
-  const user = userEvent.setup()
+test('LecAPI opens upstream management without the legacy route editors', async () => {
+  const plugin = makeItem()
+  plugin.meta.key = 'lecapi'
   const client = new QueryClient({
-    defaultOptions: { queries: { retry: false, staleTime: Infinity } },
+    defaultOptions: { queries: { staleTime: Infinity } },
   })
   queryClients.push(client)
-  const model = 'lecapi-test-video'
-  const route = {
-    model,
-    publicModel: model,
-    wire: 'lec-test-route',
-    resolution: '720p',
-    price: 3,
-    costFen: 200,
-    saleFen: 300,
-    enabled: true,
-    template: 'lec-c1-qn-2-5-3010',
-    limits: { minSeconds: 15, maxSeconds: 15, aspectRatios: ['16:9', '9:16'] },
-  }
-  client.setQueryData(['task-offers', 'lecapi'], {
-    revision: 'first',
-    canManageModels: true,
-    offers: [route],
+  client.setQueryData(['task-plugin', 'lecapi'], {
+    meta: plugin.meta,
+    source: '/*@offer-book*/',
+    layer: 'override',
   })
-  const post = vi.spyOn(api, 'post').mockResolvedValue({
-    data: {
-      success: true,
-      data: {
-        offers: [{ ...route, enabled: false }],
-        channels: [
-          { id: 7, name: 'LecAPI channel', remove: [model], add: null },
-        ],
-        version: '1.32.0+offers.test',
-        confirmation: 'reviewed',
-      },
-    },
-  })
-  vi.spyOn(api, 'get').mockResolvedValue({
-    data: {
-      success: true,
-      data: {
-        revision: 'second',
-        canManageModels: true,
-        offers: [{ ...route, enabled: false }],
-      },
-    },
-  })
+  client.setQueryData(['task-plugin-versions', 'lecapi'], [])
   render(
     <QueryClientProvider client={client}>
-      <PluginOffers pluginKey='lecapi' />
+      <PluginDetailSheet plugin={plugin} onOpenChange={() => undefined} />
     </QueryClientProvider>
   )
-  await user.click(screen.getByRole('button', { name: 'Take model offline' }))
-  const dialog = await screen.findByRole('alertdialog', {
-    name: 'Take model offline?',
-  })
-  expect(dialog).toHaveTextContent('LecAPI channel')
-  expect(dialog).toHaveTextContent('lec-test-route')
-  expect(post).toHaveBeenCalledTimes(1)
-  await user.click(within(dialog).getByRole('button', { name: 'Publish' }))
-  expect(post).toHaveBeenLastCalledWith(
-    '/api/plugin/task/lecapi/offers',
-    { revision: 'first', disableModel: model, confirmation: 'reviewed' },
-    expect.anything()
-  )
+  expect(
+    (await screen.findByText('Upstream model management')).closest('a')
+  ).toHaveAttribute('href', '/task-plugins/models?plugin=lecapi')
+  expect(
+    screen.queryByRole('tab', {
+      name: /^(Routes|Models and routes|Upstream offers)$/,
+    })
+  ).not.toBeInTheDocument()
+  expect(
+    screen.getByRole('tab', { name: 'Billing parameters' })
+  ).toBeInTheDocument()
 })

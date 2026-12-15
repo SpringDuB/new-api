@@ -189,6 +189,10 @@ export function buildApiParams(config: {
     page_size: pageSize,
     ...(searchParams.type ? { type: processType(searchParams.type) } : {}),
     ...(searchParams.model ? { model_name: String(searchParams.model) } : {}),
+    ...(searchParams.taskId || searchParams.filter
+      ? { task_id: String(searchParams.taskId ?? searchParams.filter) }
+      : {}),
+    ...(searchParams.status ? { status: String(searchParams.status) } : {}),
     ...(searchParams.token ? { token_name: String(searchParams.token) } : {}),
     ...(searchParams.group ? { group: String(searchParams.group) } : {}),
     ...(isAdmin && searchParams.channel
@@ -273,6 +277,8 @@ export async function fetchLogsByCategory(
   const paramsWithFilter = {
     ...baseParams,
     task_id: searchParams.filter as string | undefined,
+    model_name: searchParams.model as string | undefined,
+    status: searchParams.status as string | undefined,
   }
 
   if (logCategory === 'drawing') {

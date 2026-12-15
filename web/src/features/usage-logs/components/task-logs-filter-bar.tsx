@@ -19,13 +19,23 @@ For commercial licensing, please contact support@quantumnous.com
 import { useQueryClient, useIsFetching } from '@tanstack/react-query'
 import { useNavigate, getRouteApi } from '@tanstack/react-router'
 import type { Table } from '@tanstack/react-table'
-import { useState, useEffect, useCallback } from 'react'
+import { useState, useEffect, useCallback, useMemo } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { buildSearchParams } from '../lib/filter'
 import { DEFAULT_LOG_RANGE_DAYS, getDefaultTimeRange } from '../lib/utils'
+import { MJ_STATUS_MAPPINGS, TASK_STATUS_MAPPINGS } from '../constants'
 import type { DrawingLogFilters, LogCategory, TaskLogFilters } from '../types'
+import { useLogModelOptions } from '../hooks/use-log-model-options'
 import { CompactDateTimeRangePicker } from './compact-date-time-range-picker'
+import { Combobox } from '@/components/ui/combobox'
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
 import {
   LogsFilterField,
   LogsFilterInput,
@@ -70,6 +80,7 @@ export function TaskLogsFilterBar<TData>(props: TaskLogsFilterBarProps<TData>) {
   const queryClient = useQueryClient()
   const searchParams = route.useSearch()
   const { isAdminView: isAdmin } = useLogsViewScope()
+  const modelOptions = useLogModelOptions()
   const fetchingLogs = useIsFetching({ queryKey: ['logs', props.logCategory] })
 
   const [filters, setFilters] = useState<TaskLogsFilters>({})
@@ -87,6 +98,8 @@ export function TaskLogsFilterBar<TData>(props: TaskLogsFilterBarProps<TData>) {
       ...(searchParams.channel
         ? { channel: String(searchParams.channel) }
         : {}),
+      ...(searchParams.model ? { model: searchParams.model } : {}),
+      ...(searchParams.status ? { status: searchParams.status } : {}),
     }
     const next: TaskLogsFilters =
       props.logCategory === 'drawing'
@@ -105,6 +118,8 @@ export function TaskLogsFilterBar<TData>(props: TaskLogsFilterBarProps<TData>) {
     searchParams.startTime,
     searchParams.endTime,
     searchParams.channel,
+    searchParams.model,
+    searchParams.status,
     searchParams.filter,
   ])
 
@@ -155,7 +170,22 @@ export function TaskLogsFilterBar<TData>(props: TaskLogsFilterBarProps<TData>) {
     searchParams.startTime != null ||
     searchParams.endTime != null ||
     !!filterValue ||
+    !!filters.model ||
+    !!filters.status ||
     !!filters.channel
+  const statusOptions = useMemo(() => {
+    const mappings =
+      props.logCategory === 'drawing'
+        ? MJ_STATUS_MAPPINGS
+        : TASK_STATUS_MAPPINGS
+    return [
+      { value: 'all', label: t('All Status') },
+      ...Object.entries(mappings).map(([value, config]) => ({
+        value,
+        label: t(config.label),
+      })),
+    ]
+  }, [props.logCategory, t])
   const defaultRange = hasCustomRange ? undefined : getDefaultTimeRange()
   const dateRangeFilter = (
     <LogsFilterField wide>
@@ -181,6 +211,43 @@ export function TaskLogsFilterBar<TData>(props: TaskLogsFilterBarProps<TData>) {
       />
     </LogsFilterField>
   )
+  const modelFilter = (
+    <LogsFilterField>
+      <Combobox
+        options={modelOptions}
+        aria-label={t('Model')}
+        emptyText={t('No models found.')}
+        placeholder={t('Model')}
+        className='h-8 min-w-0 text-sm leading-5'
+        value={filters.model || ''}
+        onValueChange={(value) => handleChange('model', value ?? '')}
+        onKeyDown={handleKeyDown}
+      />
+    </LogsFilterField>
+  )
+  const statusFilter = (
+    <LogsFilterField>
+      <Select
+        items={statusOptions}
+        value={filters.status || 'all'}
+        onValueChange={(value) => {
+          const selected = value == null ? 'all' : String(value)
+          handleChange('status', selected === 'all' ? '' : selected)
+        }}
+      >
+        <SelectTrigger aria-label={t('Status')}>
+          <SelectValue placeholder={t('All Status')} />
+        </SelectTrigger>
+        <SelectContent>
+          {statusOptions.map((option) => (
+            <SelectItem key={option.value} value={option.value}>
+              {option.label}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+    </LogsFilterField>
+  )
   const channelFilter = isAdmin ? (
     <LogsFilterField>
       <LogsFilterInput
@@ -201,6 +268,8 @@ export function TaskLogsFilterBar<TData>(props: TaskLogsFilterBarProps<TData>) {
       primaryFilters={
         <>
           {dateRangeFilter}
+          {modelFilter}
+          {statusFilter}
           {taskIdFilter}
         </>
       }
@@ -210,6 +279,8 @@ export function TaskLogsFilterBar<TData>(props: TaskLogsFilterBarProps<TData>) {
       mobilePinnedFilters={
         <div className='grid gap-2'>
           {dateRangeFilter}
+          {modelFilter}
+          {statusFilter}
           {taskIdFilter}
         </div>
       }

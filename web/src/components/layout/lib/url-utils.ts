@@ -59,6 +59,18 @@ export function checkIsActive(
   item: NavItem,
   mainNav = false
 ): boolean {
+  if (item.exact) {
+    const currentPath = normalizeHref(href)
+    const targets = [
+      ...(item.activeUrls ?? []),
+      ...(item.url ? [item.url] : []),
+    ]
+    return targets.some((url) => {
+      const target = urlToString(url)
+      return target !== null && normalizeHref(target) === currentPath
+    })
+  }
+
   const hrefWithoutQuery = href.split('?')[0]
 
   if (item.activeUrls?.some((url) => urlToString(url) === hrefWithoutQuery)) {
@@ -81,14 +93,19 @@ export function checkIsActive(
         const subItemUrlHasQuery = subItemUrl.includes('?')
         if (subItemUrlWithoutQuery === hrefWithoutQuery) {
           // If sub-item URL has no query params, pathname match is enough (href may have query params)
-          if (!subItemUrlHasQuery) return true
+          if (!subItemUrlHasQuery) {
+            return true
+          }
           // If sub-item URL has query params, they must match exactly
-          if (subItemUrlHasQuery && href === subItemUrl) return true
+          if (subItemUrlHasQuery && href === subItemUrl) {
+            return true
+          }
         }
         return false
       })
-    )
+    ) {
       return true
+    }
   }
 
   // For regular link items, check the item's URL

@@ -191,6 +191,10 @@ func canvasModelIcon(family, icon string) string {
 		return "ByteDance.Color"
 	case f == "wan3":
 		return "Qwen.Color"
+	case f == "happywan":
+		return "AlibabaCloud.Color"
+	case f == "magi-2":
+		return "Magi-2"
 	case f == "minimax h3":
 		return "Minimax.Color"
 	case f == "gemini omni", f == "banana":

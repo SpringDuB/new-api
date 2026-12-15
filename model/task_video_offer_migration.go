@@ -13,26 +13,6 @@ import (
 // The same former public ID can move to different tiers on different providers.
 // An empty replacement means that none of the former upstream routes are sold.
 var taskVideoOfferReplacements = map[string]map[string]string{
-	"lecapi": {
-		"sd2-720p-per-video-1.44":      "sd2-720p-per-video-2.9",
-		"sd2-720p-per-video-3.5":       "sd2-720p-per-video-3.8",
-		"sd2-720p-per-video-4":         "sd2-720p-per-video-3.8",
-		"sd2-720p-per-video-5":         "",
-		"sd2-720p-per-video-5.5":       "",
-		"sd2-fast-720p-per-video-1.08": "sd2-fast-720p-per-video-1.5",
-		"sd2-fast-720p-per-video-1.2":  "sd2-fast-720p-per-video-1.5",
-		"sd2-fast-720p-per-video-1.56": "sd2-fast-720p-per-video-1.5",
-		"sd2-fast-720p-per-video-4.5":  "",
-		"sd2-mini-480p-per-video-1.8":  "sd2-mini-480p-per-video-1.7",
-		"sd2-mini-720p-per-video-0.96": "sd2-mini-720p-per-video-1",
-		"sd2-mini-720p-per-video-3":    "sd2-mini-720p-per-video-2.7",
-		"sd25-480p-per-video-4.5":      "sd25-480p-per-video-5.5",
-		"sd25-720p-per-video-3":        "sd25-720p-per-video-4",
-		"sd25-720p-per-video-4.5":      "sd25-720p-per-video-5.5",
-		"sd25-720p-per-video-5":        "sd25-720p-per-video-5.5",
-		"sd25-720p-per-video-6":        "sd25-720p-per-video-5.5",
-		"sd25-720p-per-video-6.5":      "",
-	},
 	"g7zy": {
 		"sd25-720p-per-video-4":          "sd25-flash-720p-per-video-2.3",
 		"sd25-720p-per-video-4.5":        "sd25-flash-720p-per-video-2.3",

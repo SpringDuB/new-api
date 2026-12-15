@@ -183,12 +183,14 @@ export function useSidebarData(badges: SidebarBadges = {}): SidebarData {
           {
             title: t('Upstream model management'),
             url: '/task-plugins/models',
+            exact: true,
             icon: Route,
             requiredRole: ROLE.SUPER_ADMIN,
           },
           {
             title: t('Task Plugins'),
             url: '/task-plugins',
+            exact: true,
             icon: PlugZap,
             requiredRole: ROLE.SUPER_ADMIN,
           },

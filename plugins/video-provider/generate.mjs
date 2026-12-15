@@ -26,8 +26,8 @@ for (const [key, version] of Object.entries(versions)) {
   }
 }
 
-// These two standalone drivers also contain hand-maintained protocol code. Regenerate only the shared offer book.
-for (const [key, version] of Object.entries({ lecapi: '1.33.0', g7zy: '1.10.0' })) {
+// This standalone driver also contains hand-maintained protocol code. Regenerate only the shared offer book.
+for (const [key, version] of Object.entries({ g7zy: '1.10.0' })) {
   const target = new URL(`../tasks/${key}/plugin.js`, import.meta.url);
   const existing = (await readFile(target, 'utf8')).replaceAll('\r\n', '\n');
   const section = /(?<=^\/\/ @begin price-book.js\n)[\s\S]*?(?=^\/\/ @end price-book.js$)/gm;
@@ -40,7 +40,7 @@ for (const [key, version] of Object.entries({ lecapi: '1.33.0', g7zy: '1.10.0' }
 }
 
 // Other standalone drivers share the same data-only configuration helper.
-for (const key of ['doubao']) {
+for (const key of ['doubao', 'lecapi']) {
   const target = new URL(`../tasks/${key}/plugin.js`, import.meta.url);
   const existing = (await readFile(target, 'utf8')).replaceAll('\r\n', '\n');
   const section = /^\/\/ @begin model-config.js\n[\s\S]*?^\/\/ @end model-config.js\n/gm;

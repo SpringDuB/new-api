@@ -97,12 +97,12 @@ func TestCanvasModelCatalogDatabaseMatrix(t *testing.T) {
 			other := model.Token{UserId: user.Id, Key: "nondefaultkey", Status: common.TokenStatusEnabled, ExpiredTime: -1, UnlimitedQuota: true}
 			require.NoError(t, db.Create(&other).Error)
 			require.NoError(t, ratio_setting.UpdateModelPriceByJSONString(`{"gpt-image-hidden":1,"gpt-image-1":1,"gpt-image-private":1,"catalog-video":1}`))
-			common.OptionMap[model.ModelSquareDisplayOption] = `{"order":["sd2-720p-per-video-2.9","gpt-image-1"],"models":{"gpt-image-1":{"highlight":true,"tags":["image-extra"]},"sd2-720p-per-video-2.9":{"badge":"推荐","color":"violet","tags":["video-extra"]}}}`
+			common.OptionMap[model.ModelSquareDisplayOption] = `{"order":["jw-seedance-2-0-fast","gpt-image-1"],"models":{"gpt-image-1":{"highlight":true,"tags":["image-extra"]},"jw-seedance-2-0-fast":{"badge":"推荐","color":"violet","tags":["video-extra"]}}}`
 			channels := []model.Channel{
-				{Name: "not-public-channel", Key: "not-public-upstream-key", Type: constant.ChannelTypeTaskPlugin, Group: "default", Models: "sd2-720p-per-video-2.9", Status: common.ChannelStatusEnabled},
-				{Name: "backup", Key: "backup-key", Type: constant.ChannelTypeTaskPlugin, Group: "default", Models: "sd2-720p-per-video-2.9", Status: common.ChannelStatusEnabled},
+				{Name: "not-public-channel", Key: "not-public-upstream-key", Type: constant.ChannelTypeTaskPlugin, Group: "default", Models: "jw-seedance-2-0-fast", Status: common.ChannelStatusEnabled},
+				{Name: "backup", Key: "backup-key", Type: constant.ChannelTypeTaskPlugin, Group: "default", Models: "jw-seedance-2-0-fast", Status: common.ChannelStatusEnabled},
 				{Name: "other group", Key: "other-key", Type: constant.ChannelTypeOpenAI, Group: "private", Models: "gpt-image-private", Status: common.ChannelStatusEnabled},
-				{Name: "image", Key: "image-key", Type: constant.ChannelTypeOpenAI, Group: "default", Models: "gpt-image-1,gpt-image-unpriced,gpt-image-hidden,catalog-video,sd2-720p-per-video-2.9", Status: common.ChannelStatusEnabled},
+				{Name: "image", Key: "image-key", Type: constant.ChannelTypeOpenAI, Group: "default", Models: "gpt-image-1,gpt-image-unpriced,gpt-image-hidden,catalog-video,jw-seedance-2-0-fast,sd2-720p-per-video-2.9", Status: common.ChannelStatusEnabled},
 			}
 			for i := range 2 {
 				channels[i].SetSetting(dto.ChannelSettings{TaskPluginKey: "lecapi"})
@@ -113,7 +113,7 @@ func TestCanvasModelCatalogDatabaseMatrix(t *testing.T) {
 			metadata := []model.Model{
 				{ModelName: "gpt-image-hidden", Status: 1},
 				{ModelName: "gpt-image-1", Status: 1, Description: "Image generation model", Tags: "image,official"},
-				{ModelName: "sd2-720p-per-video-2.9", Status: 1, Description: "Video generation model; images: 最多 3", Tags: "video;cinematic"},
+				{ModelName: "jw-seedance-2-0-fast", Status: 1, Description: "Video generation model; images: 最多 3", Tags: "video;cinematic"},
 			}
 			require.NoError(t, db.Create(&metadata).Error)
 			require.NoError(t, db.Model(&metadata[0]).Update("status", 0).Error)
@@ -130,7 +130,7 @@ func TestCanvasModelCatalogDatabaseMatrix(t *testing.T) {
 			for _, denied := range []*httptest.ResponseRecorder{read(token.Key, ""), read("invalid", secret), read(other.Key, secret)} {
 				assert.Equal(t, http.StatusUnauthorized, denied.Code)
 				assert.Contains(t, denied.Header().Get("Cache-Control"), "no-store")
-				assert.NotContains(t, denied.Body.String(), "sd2-720p-per-video-2.9")
+				assert.NotContains(t, denied.Body.String(), "jw-seedance-2-0-fast")
 			}
 			catalog := func() []canvasCatalogModel {
 				res := read(token.Key, secret)
@@ -191,15 +191,15 @@ func TestCanvasModelCatalogDatabaseMatrix(t *testing.T) {
 			assert.Empty(t, image.Tags)
 			require.NotNil(t, image.Price)
 			assert.Equal(t, []canvasPriceRate{{Unit: "request", Min: 1, Max: 1}}, image.Price.Rates)
-			assert.Equal(t, "sd2-720p-per-video-2.9", video.ID)
-			assert.Equal(t, "Seedance 2.0 · 720p · 特惠低价", video.DisplayName)
+			assert.Equal(t, "jw-seedance-2-0-fast", video.ID)
+			assert.Equal(t, "Seedance 2.0 · Fast（JW）", video.DisplayName)
 			assert.Equal(t, "Video generation model", video.Description)
 			assert.Equal(t, []canvasCatalogTag{{Text: "推荐", Color: "purple"}}, video.Tags)
-			assert.Equal(t, "seedance-2.0", video.Family)
+			assert.Equal(t, "seedance-2.0-fast", video.Family)
 			assert.Equal(t, "ByteDance.Color", video.Icon)
 			assert.Equal(t, []string{"video"}, video.Capabilities)
-			assert.Equal(t, 3, video.Parameters["images"].Max)
-			assert.Equal(t, []string{"16:9", "9:16", "1:1", "4:3", "3:4", "21:9"}, video.Parameters["aspect_ratio"].Values)
+			assert.Equal(t, 9, video.Parameters["images"].Max)
+			assert.Equal(t, []string{"16:9", "9:16", "1:1", "4:3", "3:4", "21:9", "auto"}, video.Parameters["aspect_ratio"].Values)
 			assert.Equal(t, canvasMediaParameter{Min: 4, Max: 15, Default: "5"}, video.Parameters["duration"])
 			require.NotNil(t, video.Price)
 			assert.NotEmpty(t, video.Price.Rates)
@@ -207,14 +207,14 @@ func TestCanvasModelCatalogDatabaseMatrix(t *testing.T) {
 			assert.Equal(t, []canvasCatalogModel{image, video}, catalog(), "a backup route keeps the same published ID")
 			require.NoError(t, db.Model(&model.Channel{}).Where("id = ?", channels[1].Id).Update("status", common.ChannelStatusManuallyDisabled).Error)
 			assert.Equal(t, []canvasCatalogModel{image}, catalog(), "the last disabled route withdraws the model, even with warm pricing metadata")
-			require.NoError(t, db.Model(token).Updates(map[string]any{"model_limits_enabled": true, "model_limits": "sd2-720p-per-video-2.9"}).Error)
+			require.NoError(t, db.Model(token).Updates(map[string]any{"model_limits_enabled": true, "model_limits": "jw-seedance-2-0-fast"}).Error)
 			assert.Equal(t, []canvasCatalogModel{}, catalog(), "model limits can produce a successful empty result")
 			require.NoError(t, db.Model(token).Update("expired_time", time.Now().Add(-time.Minute).Unix()).Error)
 			assert.Equal(t, http.StatusUnauthorized, read(token.Key, secret).Code)
 
 			// The public square must not promise plugin limits for the generic OpenAI route above.
-			mapping := `{"square-sd25":"seedance-2-5-per-second"}`
-			square := model.Channel{Name: "square fixture", Key: "fixture", Type: constant.ChannelTypeNewAPI, Group: "default", Models: "square-sd25,sd25-720p-per-video-5.5,sd2-720p-per-video-2.9,ms-minimax-h3,ms-minimax-h3-upscale,ap-minimax-h3,st-gpt-image-2", ModelMapping: &mapping, Status: common.ChannelStatusEnabled}
+			mapping := `{"square-wan":"aj-wan-3-0"}`
+			square := model.Channel{Name: "square fixture", Key: "fixture", Type: constant.ChannelTypeNewAPI, Group: "default", Models: "square-wan,mg-seedance-2-5,sd2-720p-per-video-2.9,ms-minimax-h3,ms-minimax-h3-upscale,ap-minimax-h3,s9-image-2", ModelMapping: &mapping, Status: common.ChannelStatusEnabled}
 			// Binding order is not execution order on the shared /v1/videos endpoint.
 			square.SetSetting(dto.ChannelSettings{TaskExtendPluginKeys: []string{"yuanxiang", "lecapi"}})
 			require.NoError(t, square.Insert())
@@ -229,19 +229,19 @@ func TestCanvasModelCatalogDatabaseMatrix(t *testing.T) {
 			}
 			modelManagementRequest(t, GetPricing, http.MethodGet, "/api/pricing", nil, &public)
 			entriesByName := make(map[string][]catalogVideoSpec)
-			var pooledImage []catalogImageSpec
+			var directImage []catalogImageSpec
 			for _, entry := range public.Data {
 				entriesByName[entry.ModelName] = entry.VideoSpecs
-				if entry.ModelName == "st-gpt-image-2" {
-					pooledImage = entry.ImageSpecs
+				if entry.ModelName == "s9-image-2" {
+					directImage = entry.ImageSpecs
 				}
 			}
-			require.Len(t, pooledImage, 3)
+			require.Len(t, directImage, 4)
 			require.Contains(t, entriesByName, "sd2-720p-per-video-2.9")
 			assert.Empty(t, entriesByName["sd2-720p-per-video-2.9"])
-			shared := entriesByName["sd25-720p-per-video-5.5"]
-			require.Len(t, shared, 1, "the retail ID fixes the price and resolution")
-			rates := map[string]float64{"720p": 5.5}
+			shared := entriesByName["mg-seedance-2-5"]
+			require.Len(t, shared, 1, "the MG model has one fixed resolution")
+			rates := map[string]float64{"720p": 4.6}
 			for _, row := range shared {
 				assert.Empty(t, row.Provider)
 				require.Contains(t, rates, row.Resolution)
@@ -253,12 +253,12 @@ func TestCanvasModelCatalogDatabaseMatrix(t *testing.T) {
 			require.Len(t, ms, 5)
 			for _, row := range ms {
 				assert.Equal(t, 5, row.IncludedImages)
-				assert.Contains(t, row.WithoutReference, canvasPriceAmount{"reference_image", 0.24})
+				assert.Contains(t, row.WithoutReference, canvasPriceAmount{"reference_image", 0.3})
 				if row.Resolution == "480p" {
 					assert.Empty(t, row.WithReference)
 				}
 				if row.Resolution == "768P" && row.DurationTier == "long" {
-					assert.Equal(t, []canvasPriceAmount{{"second", 0.24}, {"reference_second", 0.6}, {"reference_image", 0.24}}, row.WithReference)
+					assert.Equal(t, []canvasPriceAmount{{"second", 0.21}, {"reference_second", 0.51}, {"reference_image", 0.3}}, row.WithReference)
 				}
 				if row.Resolution == "2K" {
 					assert.Equal(t, "short", row.DurationTier)
@@ -288,7 +288,7 @@ func TestCanvasModelCatalogDatabaseMatrix(t *testing.T) {
 			assert.Empty(t, sd2[0].WithReference)
 
 			// Yuanxiang still serves its original entry. Enabling it must neither change
-			// the LecAPI tier's price nor add reference video support to Yuanxiang.
+			// the other entry's price nor add reference video support to Yuanxiang.
 			legacy := model.Channel{Name: "legacy provider", Key: "fixture", Type: constant.ChannelTypeNewAPI, Group: "default", Models: "seedance-2-0-per-request", Status: common.ChannelStatusEnabled}
 			legacy.SetSetting(dto.ChannelSettings{TaskExtendPluginKeys: []string{"yuanxiang"}})
 			require.NoError(t, legacy.Insert())
@@ -298,11 +298,11 @@ func TestCanvasModelCatalogDatabaseMatrix(t *testing.T) {
 			assert.Equal(t, []canvasPriceAmount{{"request", 2.9}}, legacySpecs[0].WithoutReference)
 			assert.Empty(t, legacySpecs[0].WithReference)
 
-			idx := slices.IndexFunc(entriesByName["square-sd25"], func(spec catalogVideoSpec) bool { return spec.Preferred })
+			idx := slices.IndexFunc(entriesByName["square-wan"], func(spec catalogVideoSpec) bool { return spec.Preferred })
 			require.NotEqual(t, -1, idx, "plugin model mapping carries its preferred resolution to /api/pricing")
-			selected := entriesByName["square-sd25"][idx]
+			selected := entriesByName["square-wan"][idx]
 			assert.Equal(t, "720p", selected.Resolution)
-			assert.Equal(t, []canvasPriceAmount{{Unit: "second", Amount: 0.39}}, selected.WithoutReference)
+			assert.Equal(t, []canvasPriceAmount{{Unit: "second", Amount: 0.33}}, selected.WithoutReference)
 
 		})
 	}
@@ -345,13 +345,12 @@ func TestCanvasPublishedMediaPools(t *testing.T) {
 				return payload.Data
 			}
 			// The square and the signed-in Canvas must agree even with mapped vendor IDs.
-			const value, premium = "sd25-720p-per-video-4", "sd25-720p-per-video-5.5"
+			const value, premium = "mg-seedance-2-5", "sd25-720p-per-video-5.5"
 			require.NoError(t, db.Model(token).Updates(map[string]any{"model_limits_enabled": true, "model_limits": value + "," + premium}).Error)
 			var mili *model.Channel
 			for _, spec := range []struct{ plugin, id, target, group string }{
-				{"zenveo", value, "活动2seadanco2.5-720", "default"}, {"miliapi", value, "ak-seedance2.5", "default"},
-				{"ling-light", value, "seedance2.5-LL", "default"}, {"g7zy", value, "seedance_v2.5_full", "private"},
 				{"lecapi", value, "", "default"}, {"miliapi", premium, "bd-seedance2.5", "default"},
+				{"g7zy", premium, "seedance_v2.5_full", "private"},
 			} {
 				ch := &model.Channel{Name: "not-public-" + spec.plugin, Group: spec.group, Key: "fixture", Type: constant.ChannelTypeTaskPlugin, Status: common.ChannelStatusEnabled, Models: spec.id}
 				if spec.target != "" {
@@ -377,23 +376,23 @@ func TestCanvasPublishedMediaPools(t *testing.T) {
 				assert.True(t, entry.ParametersAuthoritative)
 				assert.Equal(t, []string{"video"}, entry.Capabilities)
 				assert.Equal(t, "720p", entry.Parameters["resolution"].Default)
-				ratios := []string{"16:9", "9:16"}
-				duration := canvasMediaParameter{Min: 15, Max: 15, Default: "15"}
-				maxVideos := 0
+				ratios := []string{"21:9", "16:9", "4:3", "1:1", "3:4", "9:16"}
+				duration := canvasMediaParameter{Min: 5, Max: 30, Default: "5"}
+				maxMedia := 50
 				if id == premium {
 					ratios = []string{"16:9", "9:16", "1:1", "4:3", "3:4", "21:9", "auto"}
 					duration = canvasMediaParameter{Min: 4, Max: 30, Default: "5"}
-					maxVideos = 10
+					maxMedia = 30
 				}
 				assert.Equal(t, ratios, entry.Parameters["aspect_ratio"].Values)
 				assert.Equal(t, duration, entry.Parameters["duration"])
-				assert.Equal(t, 30, entry.Parameters["reference_media"].Max)
+				assert.Equal(t, maxMedia, entry.Parameters["reference_media"].Max)
 				assert.Equal(t, 30, entry.Parameters["images"].Max)
-				assert.Equal(t, maxVideos, entry.Parameters["videos"].Max)
+				assert.Equal(t, 10, entry.Parameters["videos"].Max)
 				assert.Equal(t, 10, entry.Parameters["audios"].Max)
 				assert.NotContains(t, entry.Parameters, "first_frame")
 				require.NotNil(t, entry.Price)
-				assert.Equal(t, []canvasPriceAmount{{Unit: "request", Amount: map[string]float64{value: 4, premium: 5.5}[id]}}, entry.Price.Estimate)
+				assert.Equal(t, []canvasPriceAmount{{Unit: "request", Amount: map[string]float64{value: 4.6, premium: 5.5}[id]}}, entry.Price.Estimate)
 			}
 			assert.Equal(t, 2, pools[slices.IndexFunc(pools, func(entry canvasCatalogModel) bool { return entry.ID == premium })].Parameters["reference_clips"].MinClipSeconds)
 			require.NoError(t, db.Model(mili).Update("status", common.ChannelStatusManuallyDisabled).Error)
@@ -442,7 +441,7 @@ func TestCanvasPublishedMediaPools(t *testing.T) {
 	}
 }
 
-func TestCanvasLecAPIVideoPoolRatios(t *testing.T) {
+func TestCanvasLecAPIDirectVideoRatios(t *testing.T) {
 	source, err := builtinplugins.Source("lecapi")
 	require.NoError(t, err)
 	plugin, err := jsplugin.NewRegistry().RegisterFactory(source, jsplugin.Options{Key: "lecapi"})
@@ -452,13 +451,12 @@ func TestCanvasLecAPIVideoPoolRatios(t *testing.T) {
 		name   string
 		ratios []string
 	}{
-		{"seedance-2-5-per-second", []string{"16:9", "9:16", "1:1", "4:3", "3:4", "21:9"}},
-		{"sd25-720p-per-video-4", []string{"16:9", "9:16"}},
-		{"seedance-2-0-per-second", []string{"16:9", "9:16", "1:1", "4:3", "3:4", "21:9"}},
-
-		{"seedance-2-0-fast-per-second", []string{"16:9", "9:16", "1:1", "auto"}},
-		{"seedance-2-0-mini-per-second", []string{"16:9", "9:16", "1:1", "auto"}},
-		{"wan-3-0-per-second", []string{"16:9", "9:16", "1:1", "4:3", "3:4", "21:9", "adaptive"}},
+		{"mg-seedance-2-5", []string{"21:9", "16:9", "4:3", "1:1", "3:4", "9:16"}},
+		{"mf-seedance-2-5-gz", []string{"16:9", "9:16", "1:1", "4:3", "3:4", "21:9"}},
+		{"mjs-seedance-2-0-full", []string{"16:9", "9:16", "1:1", "4:3", "3:4", "21:9"}},
+		{"mjs-seedance-2-0-fast", []string{"16:9", "9:16", "1:1", "4:3", "3:4", "21:9"}},
+		{"mjs-seedance-2-0-mini", []string{"16:9", "9:16", "1:1", "4:3", "3:4", "21:9"}},
+		{"ml-wan-3", []string{"16:9", "9:16", "1:1", "4:3", "3:4", "21:9"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			defaults, ok := plugin.Meta.DefaultsForModel(tc.name)
@@ -484,9 +482,9 @@ func TestCanvasLecAPIImageReferenceLimits(t *testing.T) {
 		model string
 		max   int
 	}{
-		{"st-gpt-image-2", 9},
-		{"st-image-2.5", 9},
-		{"st-gpt-image-2.6", 9},
+		{"s9-image-2", 9},
+		{"nw-image-2-5", 9},
+		{"nw-image-2-6", 9},
 		{"nw-nano-banana-2-1", 9},
 		{"tinysnow-banana-3-1", 9},
 		{"tinysnow-banana-3", 9},
@@ -506,8 +504,8 @@ func TestCanvasLecAPIImageReferenceLimits(t *testing.T) {
 		model, description string
 		max                int
 	}{
-		{"st-gpt-image-2", "images: up to 2 items", 2},
-		{"st-gpt-image-2", "images: not supported by this model", 0},
+		{"s9-image-2", "images: up to 2 items", 2},
+		{"s9-image-2", "images: not supported by this model", 0},
 		{"ty-seedream-5-5", "images: public HTTPS URLs", 1},
 	} {
 		_, params, _, _ := canvasMediaCapabilities(generation, tc.model, tc.description, []*model.Channel{channel})
@@ -520,15 +518,15 @@ func TestCanvasLecAPIVideoFramesFollowUpstreamModel(t *testing.T) {
 	require.NoError(t, err)
 	plugin, err := jsplugin.NewRegistry().RegisterFactory(source, jsplugin.Options{Key: "lecapi"})
 	require.NoError(t, err)
-	for _, name := range []string{"ap-muse-video-720-10s", "am-minimax-h3-official", "wan-3-0-per-second", "ms-minimax-h3"} {
+	for _, name := range []string{"ap-muse-video-720-10s", "am-minimax-h3-official", "ml-wan-3", "ms-minimax-h3"} {
 		_, frames := canvasPluginVideoContract(plugin.Meta, name, &model.Channel{})
 		assert.Equal(t, 2, frames, name)
 	}
-	mapping := `{"custom":"route","route":"lec-wan-3-0-per-second","wan-3-0-per-second":"wan-3-0-per-request"}`
+	mapping := `{"custom":"route","route":"lec-ml-wan-3","ml-wan-3":"mg-seedance-2-5"}`
 	channel := &model.Channel{ModelMapping: &mapping}
 	_, frames := canvasPluginVideoContract(plugin.Meta, "custom", channel)
 	assert.Equal(t, 2, frames)
-	for _, name := range []string{"wan-3-0-per-second", "seedance-2-5-01", "seedance-2-5-per-token"} {
+	for _, name := range []string{"ml-wan-3", "seedance-2-5-01", "seedance-2-5-per-token"} {
 		_, frames := canvasPluginVideoContract(plugin.Meta, name, channel)
 		assert.Zero(t, frames, name)
 	}
@@ -633,9 +631,9 @@ func TestCanvasVideoPriceEstimatesUseSelectedVideoInput(t *testing.T) {
 		plain, reference []canvasPriceAmount
 		tokensPerSecond  int
 	}{
-		{"seedance-2-5-per-second", "720p", []canvasPriceAmount{{"second", 0.39}}, []canvasPriceAmount{{"second", 0.39}, {"reference_second", 0.31}}, 0},
-		{"seedance-2-5-per-second", "1080p", []canvasPriceAmount{{"second", 0.65}}, nil, 0},
-		{"seedance-2-0-per-second", "720p", []canvasPriceAmount{{"second", 0.35}}, nil, 0},
+		{"aj-wan-3-0", "720p", []canvasPriceAmount{{"second", 0.33}, {"reference_second", 0.33}}, nil, 0},
+		{"mf-seedance-2-5-gz", "1080p", []canvasPriceAmount{{"second", 0.61}}, []canvasPriceAmount{{"second", 1.21}}, 0},
+		{"ml-wan-3", "720p", []canvasPriceAmount{{"second", 0.29}}, nil, 0},
 		{"doubao-seedance-2-5-260628", "1080p", []canvasPriceAmount{{"video_tokens", 77}}, []canvasPriceAmount{{"video_tokens", 46}}, 48_600},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -683,12 +681,12 @@ func TestCatalogVideoSpecsOnlyQuoteEffectivePrices(t *testing.T) {
 		model, resolution, unit string
 		price                   float64
 	}{
-		{"seedance-2-5-per-second", "720p", "second", 0.39},
-		{"seedance-2-5-per-second", "1080p", "second", 0.65},
-		{"sd25-720p-per-video-5.5", "720p", "request", 5.5},
+		{"aj-wan-3-0", "720p", "second", 0.33},
+		{"mf-seedance-2-5-gz", "1080p", "second", 0.61},
+		{"mg-seedance-2-5", "720p", "request", 4.6},
 		{"doubao-seedance-2-5-260628", "1080p", "video_tokens", 77},
-		{"ap-minimax-h3", "720p", "request", 1},
-		{"ms-minimax-h3-upscale", "2K", "second", 0.1},
+		{"jw-seedance-2-0-fast", "720p", "request", 1.1},
+		{"ms-minimax-h3-upscale", "2K", "second", 0.09},
 		{"sd25-full-per-video", "720p", "request", 3.5},
 		{"sd25-full-per-video", "1080p", "request", 5},
 		{"sd25-full-per-video", "2k", "request", 6},
@@ -712,12 +710,12 @@ func TestCatalogVideoSpecsOnlyQuoteEffectivePrices(t *testing.T) {
 		require.NotEmpty(t, spec.WithoutReference)
 		assert.Equal(t, tc.unit, spec.WithoutReference[0].Unit)
 		assert.InDelta(t, tc.price, spec.WithoutReference[0].Amount, 1e-9)
-		if tc.model == "seedance-2-5-per-second" && tc.resolution == "720p" {
+		if tc.model == "aj-wan-3-0" {
 			assert.True(t, spec.Preferred)
-			assert.Contains(t, spec.WithReference, canvasPriceAmount{Unit: "reference_second", Amount: 0.31})
+			assert.Contains(t, spec.WithReference, canvasPriceAmount{Unit: "reference_second", Amount: 0.33})
 		}
-		if tc.model == "seedance-2-5-per-second" && tc.resolution == "1080p" {
-			assert.Equal(t, []canvasPriceAmount{{"second", 0.65}}, spec.WithReference)
+		if tc.model == "mf-seedance-2-5-gz" {
+			assert.Equal(t, []canvasPriceAmount{{"second", 1.21}}, spec.WithReference)
 		}
 		item.BillingPluginVariants[0].BillingExpr = `tier("custom", u("seconds") * u("seconds"))`
 		assert.Empty(t, catalogVideoSpecs(item), "never substitute the global price for an unquotable provider override")
@@ -752,11 +750,11 @@ func TestCatalogImageSpecsQuoteImageAndRequestPrices(t *testing.T) {
 		amount                        float64
 		min, max, outputs             int
 	}{
-		{"st-gpt-image-2", "1K", "", "", "image", 0.032, 0, -1, 10},
-		{"st-gpt-image-2", "4K", "", "", "image", 0.06, 0, -1, 10},
-		{"ty-seedream-5-5", "2K", "", "", "request", 0.156, 0, 8, 0},
-		{"sl-midjourney", "", "0.25", "imagine", "request", 0.54, 0, 10, 0},
-		{"sl-midjourney", "", "0.25", "blend", "request", 0.576, 1, 10, 0},
+		{"s9-image-2", "1K", "", "", "image", 0.13, 0, -1, 10},
+		{"nw-image-2", "4K", "", "", "request", 0.15, 0, -1, 0},
+		{"ty-seedream-5-5", "2K", "", "", "request", 0.23, 0, 8, 0},
+		{"sl-midjourney", "", "0.25", "imagine", "request", 0.55, 0, 10, 0},
+		{"sl-midjourney", "", "0.25", "blend", "request", 0.58, 1, 10, 0},
 	} {
 		t.Run(tc.name+"/"+tc.res+tc.action, func(t *testing.T) {
 			d, ok := plugin.Meta.DefaultsForModel(tc.name)
@@ -799,6 +797,22 @@ func TestCanvasModelFamilies(t *testing.T) {
 		{"fh-magi2", "Magi-2 · FH", "", "Magi-2"},
 		{"magi-2-per-second", "Magi-2 · 按秒", "", "Magi-2"},
 		{"mf-magi-2", "Magi-2 · MF", "自定义系列", "自定义系列"},
+		{"tk-magi-2-official", "", "", "Magi-2"},
+		{"aj-happywan-preview", "HappyWan Preview（AJ）", "", "HappyWan"},
+		{"gt-happywan", "HappyWan（官渠）", "", "HappyWan"},
+		{"hj-happy-wan-30s", "", "", "HappyWan"},
+		{"vtd-happy-horse-2-0", "", "", "HappyHorse"},
+		{"ap-kling-4-5-preview", "Kling 4.5 Preview（AP）", "", "Kling"},
+		{"custom-name", "Kling4.0（JL）", "", "Kling"},
+		{"mw-vidu-q4-nopeak", "", "", "Vidu"},
+		{"chan-vidu1.5", "", "", "Vidu"},
+		{"nw-grok-video-1-5", "", "", "Grok"},
+		{"am-pixverse-v7", "Kung Fu Santa（PixVerse V7）（AM）", "", "PixVerse"},
+		{"mw-midjourney-8-2", "", "", "Midjourney"},
+		{"mf-video-upscale", "", "", "画质与人脸工具"},
+		{"ty-face-processing-1-0", "", "", "画质与人脸工具"},
+		{"gt-kling-4-5-preview", "", "自定义系列", "自定义系列"},
+		{"sparkling-video", "", "", ""},
 		{"mf-gemini-omni", "Gemini Omni Flash", "", "Gemini Omni"},
 		{"muse-zr-700", "Muse Video · Character", "", "Muse"},
 		{"nw-image-2", "Image 2 · 画质可调", "", "gpt-image-2"},

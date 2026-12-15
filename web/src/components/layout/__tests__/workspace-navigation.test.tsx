@@ -345,6 +345,42 @@ describe('Stolas workspace navigation', () => {
       expect(nav.getByRole('link', { name: visible })).toBeVisible()
     }
   )
+
+  it.each([
+    {
+      path: '/task-plugins',
+      active: 'Task Plugins',
+      inactive: 'Upstream model management',
+    },
+    {
+      path: '/task-plugins/',
+      active: 'Task Plugins',
+      inactive: 'Upstream model management',
+    },
+    {
+      path: '/task-plugins/models',
+      active: 'Upstream model management',
+      inactive: 'Task Plugins',
+    },
+    {
+      path: '/task-plugins/models?plugin=lecapi',
+      active: 'Upstream model management',
+      inactive: 'Task Plugins',
+    },
+  ])('activates only $active on $path', async ({ path, active, inactive }) => {
+    await renderWorkspace(path, { role: ROLE.SUPER_ADMIN })
+    const nav = within(
+      screen.getByRole('navigation', { name: 'Workspace pages' })
+    )
+    const activeLink = nav.getByRole('link', { name: active })
+    const inactiveLink = nav.getByRole('link', { name: inactive })
+
+    expect(activeLink).toHaveAttribute('aria-current', 'page')
+    expect(activeLink).toHaveAttribute('data-active')
+    expect(inactiveLink).not.toHaveAttribute('aria-current')
+    expect(inactiveLink).not.toHaveAttribute('data-active')
+  })
+
   it('opens a mobile drawer and dismisses it on Escape or navigation', async () => {
     vi.stubGlobal('innerWidth', 390)
     await renderWorkspace('/keys')

@@ -281,6 +281,8 @@ func UpdateTaskArtifactArchive(ctx context.Context, task *Task, archive TaskArti
 type ImageLogQuery struct {
 	UserID         int
 	TaskID         string
+	ModelName      string
+	Status         string
 	ChannelID      string
 	StartTimestamp string
 	EndTimestamp   string
@@ -303,6 +305,19 @@ func GetImageLogs(offset, limit int, params ImageLogQuery) ([]*Task, int64, erro
 	if params.TaskID != "" {
 		tasks = tasks.Where("task_id = ?", params.TaskID)
 		mj = mj.Where("mj_id = ?", params.TaskID)
+	}
+	if params.ModelName != "" {
+		modelName := taskOriginModelNameExpression()
+		tasks = tasks.Where(modelName+" = ?", params.ModelName)
+		if action, ok := midjourneyActionForModelName(params.ModelName); ok {
+			mj = mj.Where("action = ?", action)
+		} else {
+			mj = mj.Where("action = ?", "__no_such_midjourney_action__")
+		}
+	}
+	if params.Status != "" {
+		tasks = tasks.Where("status = ?", params.Status)
+		mj = mj.Where("status = ?", params.Status)
 	}
 	for _, bound := range []struct{ value, operator string }{{params.StartTimestamp, ">="}, {params.EndTimestamp, "<="}} {
 		if bound.value == "" {
@@ -387,7 +402,7 @@ func MidjourneyImageLog(item Midjourney) *Task {
 	task := &Task{ID: -int64(item.Id), TaskID: fmt.Sprintf("mjlog_%d", item.Id), Platform: "mj", UserId: item.UserId, ChannelId: item.ChannelId,
 		Action: item.Action, Status: TaskStatus(item.Status), Progress: item.Progress, FailReason: item.FailReason,
 		SubmitTime: item.SubmitTime / 1000, StartTime: item.StartTime / 1000, FinishTime: item.FinishTime / 1000, Quota: item.Quota,
-		Properties: Properties{Input: item.Prompt}, PrivateData: TaskPrivateData{UpstreamTaskID: item.MjId, ImageRequestMode: "asynchronous"}}
+		Properties: Properties{Input: item.Prompt, OriginModelName: midjourneyModelName(item.Action)}, PrivateData: TaskPrivateData{UpstreamTaskID: item.MjId, ImageRequestMode: "asynchronous"}}
 	if item.ImageUrl != "" {
 		task.PrivateData.ImageArtifacts = []TaskImageArtifact{{Key: "image", MimeType: "image/png", SourceURL: item.ImageUrl}}
 	}

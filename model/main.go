@@ -137,6 +137,20 @@ func normalizeClickHouseDSN(dsn string) string {
 	return parsed.String()
 }
 
+func databaseJSONTextExpression(databaseType common.DatabaseType, column, key string) string {
+	path := "'$." + key + "'"
+	switch databaseType {
+	case common.DatabaseTypeMySQL:
+		return "JSON_UNQUOTE(JSON_EXTRACT(CASE WHEN JSON_VALID(" + column + ") THEN " + column + " ELSE '{}' END, " + path + "))"
+	case common.DatabaseTypePostgreSQL:
+		return "(NULLIF(BTRIM(" + column + "), '')::jsonb ->> '" + key + "')"
+	case common.DatabaseTypeClickHouse:
+		return "JSONExtractString(" + column + ", '" + key + "')"
+	default:
+		return "CASE WHEN json_valid(" + column + ") THEN json_extract(" + column + ", " + path + ") END"
+	}
+}
+
 func chooseDB(envName string, isLog bool) (*gorm.DB, common.DatabaseType, error) {
 	dsn := os.Getenv(envName)
 	if dsn != "" {

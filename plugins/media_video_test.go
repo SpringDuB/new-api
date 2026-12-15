@@ -110,14 +110,14 @@ func TestMediaVideoRetailRouting(t *testing.T) {
 		assert.ElementsMatch(t, public, p.Meta.Models, key)
 	}
 	for public, providers := range map[string][]string{
-		"sd2-720p-per-video-2.9":        {"lecapi", "yuanxiang"},
-		"sd2-720p-per-video-3.8":        {"lecapi"},
+		"sd2-720p-per-video-2.9":        {"yuanxiang"},
+		"sd2-720p-per-video-3.8":        {},
 		"sd2-fast-720p-per-video-0.8":   {"g7zy"},
-		"sd2-fast-720p-per-video-1.5":   {"lecapi"},
-		"sd25-720p-per-video-4":         {"lecapi"},
+		"sd2-fast-720p-per-video-1.5":   {},
+		"sd25-720p-per-video-4":         {},
 		"sd25-flash-720p-per-video-2.3": {"g7zy"},
-		"sd25-flash-720p-per-video-4":   {"lecapi", "mjapi"},
-		"sd25-720p-per-video-5.5":       {"lecapi", "ling-light", "miliapi", "mjapi", "yueqi", "zenveo"},
+		"sd25-flash-720p-per-video-4":   {"mjapi"},
+		"sd25-720p-per-video-5.5":       {"ling-light", "miliapi", "mjapi", "yueqi", "zenveo"},
 	} {
 		var keys []string
 		for _, candidate := range gen.LookupEndpointCandidates(http.MethodPost, "/v1/videos", public) {
@@ -126,7 +126,7 @@ func TestMediaVideoRetailRouting(t *testing.T) {
 		assert.ElementsMatch(t, providers, keys, public)
 	}
 	for key, id := range map[string]string{
-		"g7zy": "sd25-flash-720p-per-video-2.3", "lecapi": "sd25-flash-720p-per-video-4", "mjapi": "sd25-flash-720p-per-video-4",
+		"g7zy": "sd25-flash-720p-per-video-2.3", "mjapi": "sd25-flash-720p-per-video-4",
 	} {
 		p, ok := gen.Get(key)
 		require.True(t, ok)
@@ -234,20 +234,18 @@ func TestMediaVideoPollAndContent(t *testing.T) {
 }
 
 // A request outside the shared contract must be rejected before choosing the provider.
-func TestMediaVideoPoolInputLimits(t *testing.T) {
-	const pool = "sd25-720p-per-video-4"
+func TestMediaVideoDirectInputLimits(t *testing.T) {
+	const pool = "c1-seedance-2-5-3010"
 	p, ok := jsplugin.DefaultRegistry.Get("lecapi")
 	require.True(t, ok)
 	defaults, ok := p.Meta.DefaultsForModel(pool)
 	require.True(t, ok)
 	require.Len(t, defaults.VideoSpecs, 1)
 	spec := defaults.VideoSpecs[0]
-	require.NotNil(t, spec.Controls)
-	assert.Equal(t, 15, spec.Controls.MinSeconds)
-	assert.Equal(t, 15, spec.Controls.MaxSeconds)
+	assert.Equal(t, "720p", spec.Resolution)
 	for _, seconds := range []int{4, 16, 20, 30} {
 		body := map[string]any{"prompt": "waves", "duration": seconds}
-		_, err := p.Engine.CallPath(t.Context(), "protocols", []string{"openai_video", "decodeRequest"}, map[string]any{"model": pool, "body": map[string]any{"kind": "json", "value": body}})
+		_, err := p.Engine.Call(t.Context(), "buildSubmitRequest", lecAPIContext(pool, body))
 		require.Error(t, err, "%d seconds", seconds)
 	}
 	body := map[string]any{"prompt": "waves", "duration": 15, "images": slices.Repeat([]string{"https://cdn.example/img.png"}, 29), "audios": []string{"https://cdn.example/audio.wav"}}

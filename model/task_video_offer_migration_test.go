@@ -74,7 +74,7 @@ func TestTaskVideoOfferUpgradeDatabaseMatrix(t *testing.T) {
 			}{
 				{"g7zy", old + ",seedance_v2.0_fast,fh-magi2", flash + ",sd2-fast-720p-per-video-0.8", "", "", constant.ChannelTypeTaskPlugin},
 				{"g7zy", value + ",video-alias", flash + ",video-alias", `{"` + value + `":"seedance_v2.5_full","video-alias":"` + value + `"}`, `{"` + flash + `":"seedance_v2.5_full","video-alias":"` + flash + `"}`, constant.ChannelTypeTaskPlugin},
-				{"lecapi", old + ",sd25-720p-per-video-3," + stable + "," + second, stable + "," + value + "," + second, "", "", constant.ChannelTypeTaskPlugin},
+				{"lecapi", old + ",sd25-720p-per-video-3," + stable + "," + second, old + ",sd25-720p-per-video-3," + stable + "," + second, "", "", constant.ChannelTypeTaskPlugin},
 				{"ling-light", "sd25-720p-per-video-3,sd25-720p-per-video-3.5", stable, "", "", constant.ChannelTypeTaskPlugin},
 				{"ling-light", value + ",sd25-720p-per-video-3.5", value + ",sd25-720p-per-video-3.5", `{"sd25-720p-per-video-3.5":"seedance2.5-LL-XS"}`, `{"sd25-720p-per-video-3.5":"seedance2.5-LL-XS"}`, constant.ChannelTypeTaskPlugin},
 				{"mjapi", value + ",sd25-all-resolutions-per-second", stable, "", "", constant.ChannelTypeTaskPlugin},

@@ -117,16 +117,6 @@ export type TaskPluginDetail = {
   has_icon?: boolean
   /** Declared routes the gateway serves only under /{key}, as "METHOD /path". */
   skipped_routes?: string[]
-  video_routes?: Array<{
-    model: string
-    route: string
-    resolutions: string[]
-    stats?: Array<{
-      channel_id: number
-      request_count: number
-      success_rate: number
-    }>
-  }>
   /** Set when the upload put this version into service. */
   pricing_issues?: ModelPricingIssue[]
 }
@@ -233,25 +223,16 @@ export type TaskOfferEdit = {
   saleFen: number | null
   enabled: boolean
   template?: string
-  publicModel?: string
-  maxSeconds?: number
-  aspectRatios?: string[]
 }
 export type TaskPriceOffer = TaskOfferEdit & {
   model: string
   price: number
   canClone: boolean
-  limits?: {
-    minSeconds: number
-    maxSeconds: number
-    aspectRatios: string[]
-  }
 }
 export type TaskOfferState = {
   revision: string
   offers: TaskPriceOffer[]
   canImport?: boolean
-  canManageModels?: boolean
 }
 export type CatalogOffer = {
   wire: string
@@ -280,4 +261,31 @@ export type TaskOfferPreview = {
     remove: string[] | null
   }[]
   confirmation: string
+}
+
+export type LecAPIModel = {
+  id: string
+  upstream: string
+  name: string
+  kind: 'video' | 'image'
+  override?: boolean
+  rates: Array<{ label: string; unit: string; cost: number; sale: number }>
+}
+export type LecAPIMonitorState = {
+  channel_id: number
+  enabled: boolean
+  checked_at: number
+  succeeded_at: number
+  changed_at: number
+  added: string[] | null
+  updated: string[] | null
+  removed: string[] | null
+  skipped: string[] | null
+  problem?: string
+}
+export type LecAPISnapshot = {
+  monitor: LecAPIMonitorState
+  models: LecAPIModel[]
+  version: string
+  interval: number
 }

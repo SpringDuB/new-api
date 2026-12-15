@@ -46,6 +46,7 @@ import { requireServerSuccess } from '@/lib/server-error-message'
 import { LOG_TYPE_ALL_VALUE, LOG_TYPE_FILTERS } from '../constants'
 import { buildSearchParams } from '../lib/filter'
 import { DEFAULT_LOG_RANGE_DAYS, getDefaultTimeRange } from '../lib/utils'
+import { useLogModelOptions } from '../hooks/use-log-model-options'
 import type { CommonLogFilters } from '../types'
 import { CommonLogsStats } from './common-logs-stats'
 import { CompactDateTimeRangePicker } from './compact-date-time-range-picker'
@@ -93,6 +94,8 @@ function buildSearchSourceKey(values: {
   username?: unknown
   requestId?: unknown
   upstreamRequestId?: unknown
+  filter?: unknown
+  status?: unknown
   type?: unknown
 }) {
   return [
@@ -105,6 +108,8 @@ function buildSearchSourceKey(values: {
     values.username,
     values.requestId,
     values.upstreamRequestId,
+    values.filter,
+    values.status,
     Array.isArray(values.type) ? values.type.join(',') : values.type,
   ]
     .map((value) => String(value ?? ''))
@@ -126,6 +131,7 @@ export function CommonLogsFilterBar<TData>(
   const queryClient = useQueryClient()
   const searchParams = route.useSearch()
   const { isAdminView: isAdmin } = useLogsViewScope()
+  const modelOptions = useLogModelOptions()
   const { sensitiveVisible, setSensitiveVisible } = useUsageLogsContext()
   const fetchingLogs = useIsFetching({ queryKey: ['logs', 'common'] })
   const { data: adminGroups } = useQuery({
@@ -158,6 +164,8 @@ export function CommonLogsFilterBar<TData>(
       username: searchParams.username,
       requestId: searchParams.requestId,
       upstreamRequestId: searchParams.upstreamRequestId,
+      filter: searchParams.filter,
+      status: searchParams.status,
       type: searchParams.type,
     }
     const filters: CommonLogFilters = {
@@ -171,6 +179,8 @@ export function CommonLogsFilterBar<TData>(
           : undefined,
       channel: searchParams.channel || undefined,
       model: searchParams.model || undefined,
+      status: searchParams.status || undefined,
+      taskId: searchParams.filter || undefined,
       token: searchParams.token || undefined,
       group: searchParams.group || undefined,
       username: searchParams.username || undefined,
@@ -187,6 +197,8 @@ export function CommonLogsFilterBar<TData>(
     searchParams.endTime,
     searchParams.channel,
     searchParams.model,
+    searchParams.status,
+    searchParams.filter,
     searchParams.token,
     searchParams.group,
     searchParams.username,
@@ -269,12 +281,14 @@ export function CommonLogsFilterBar<TData>(
     filters.token,
     isAdmin ? filters.username : undefined,
     isAdmin ? filters.channel : undefined,
+    filters.taskId,
     filters.requestId,
     filters.upstreamRequestId,
   ].filter(Boolean).length
   const hasActiveFilters =
     hasCustomRange ||
     !!filters.model ||
+    !!filters.status ||
     hasTypeFilter ||
     expandedFilterCount > 0
   const sensitiveInputClass = sensitiveVisible
@@ -290,6 +304,14 @@ export function CommonLogsFilterBar<TData>(
     [t]
   )
   const selectedLogType = logTypeItems.find((type) => type.value === logType)
+  const statusItems = [
+    { value: 'all', label: t('All Status') },
+    { value: 'success', label: t('Success') },
+    { value: 'failed', label: t('Failed') },
+  ]
+  const selectedStatus = statusItems.find(
+    (status) => status.value === (filters.status || 'all')
+  )
   const deprecatedTypeDescription = t(
     'Only used to find historical logs. New records are available in Audit Logs.'
   )
@@ -342,13 +364,54 @@ export function CommonLogsFilterBar<TData>(
   )
   const modelFilter = (
     <LogsFilterField>
-      <LogsFilterInput
+      <Combobox
+        options={modelOptions}
         aria-label={t('Model Name')}
+        emptyText={t('No models found.')}
         placeholder={t('Model Name')}
+        className='h-8 min-w-0 text-sm leading-5'
         value={filters.model || ''}
-        onChange={(e) => handleChange('model', e.target.value)}
+        onValueChange={(value) => handleChange('model', value ?? '')}
         onKeyDown={handleKeyDown}
       />
+    </LogsFilterField>
+  )
+  const statusFilter = (
+    <LogsFilterField>
+      <Select
+        items={statusItems}
+        value={filters.status || 'all'}
+        onValueChange={(value) => {
+          const selected = value == null ? 'all' : String(value)
+          const nextStatus = selected === 'all' ? '' : selected
+          setDraft((current) => {
+            const base =
+              current.sourceKey === searchState.sourceKey
+                ? current
+                : searchState
+            return {
+              sourceKey: searchState.sourceKey,
+              filters: { ...base.filters, status: nextStatus },
+              logType: base.logType,
+            }
+          })
+        }}
+      >
+        <SelectTrigger aria-label={t('Status')}>
+          <SelectValue className='min-w-0'>
+            <span className='truncate'>
+              {selectedStatus?.label ?? t('All Status')}
+            </span>
+          </SelectValue>
+        </SelectTrigger>
+        <SelectContent>
+          {statusItems.map((status) => (
+            <SelectItem key={status.value} value={status.value}>
+              {status.label}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
     </LogsFilterField>
   )
   const groupFilter = (
@@ -444,6 +507,15 @@ export function CommonLogsFilterBar<TData>(
     <>
       <LogsFilterField>
         <LogsFilterInput
+          aria-label={t('Task ID')}
+          placeholder={t('Task ID')}
+          value={filters.taskId || ''}
+          onChange={(e) => handleChange('taskId', e.target.value)}
+          onKeyDown={handleKeyDown}
+        />
+      </LogsFilterField>
+      <LogsFilterField>
+        <LogsFilterInput
           aria-label={t('Token Name')}
           placeholder={t('Token Name')}
           className={sensitiveInputClass}
@@ -509,6 +581,7 @@ export function CommonLogsFilterBar<TData>(
         <>
           {dateRangeFilter}
           {modelFilter}
+          {statusFilter}
           {typeFilter}
         </>
       }
@@ -522,6 +595,7 @@ export function CommonLogsFilterBar<TData>(
         <div className='grid min-w-0 grid-cols-[minmax(0,1fr)_auto] gap-2 [&>:first-child]:col-span-2'>
           {dateRangeFilter}
           {modelFilter}
+          {statusFilter}
           {typeFilter}
         </div>
       }

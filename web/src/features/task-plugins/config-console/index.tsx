@@ -44,6 +44,7 @@ import {
   type ConfigEdit,
   type ConfigPreview,
 } from './config-types'
+import { LecAPIMonitor } from './lecapi-monitor'
 import { PublishedModelList } from './published-model-list'
 
 type EditTarget = { table: string; entry?: string; template?: string }
@@ -66,12 +67,14 @@ export function UpstreamModelConsole(props: { initialPlugin?: string }) {
   const query = useQuery({
     queryKey: ['task-model-config', key],
     queryFn: () => getTaskModelConfig(key),
-    enabled: !!key,
+    enabled: !!key && key !== 'lecapi',
     retry: false,
     refetchOnWindowFocus: false,
   })
   let content: ReactNode
-  if (plugins.isError || query.isError) {
+  if (key === 'lecapi') {
+    content = <LecAPIMonitor />
+  } else if (plugins.isError || query.isError) {
     content = (
       <ErrorState
         description={getServerErrorMessage(plugins.error ?? query.error)}
@@ -95,9 +98,13 @@ export function UpstreamModelConsole(props: { initialPlugin?: string }) {
         {t('Upstream model management')}
       </SectionPageLayout.Title>
       <SectionPageLayout.Description>
-        {t(
-          'Manage the models, upstream routes, capabilities and pricing served by each task plugin.'
-        )}
+        {key === 'lecapi'
+          ? t(
+              'Sync image and video models from a dedicated LecAPI channel. Each upstream ID stays separate.'
+            )
+          : t(
+              'Manage the models, upstream routes, capabilities and pricing served by each task plugin.'
+            )}
       </SectionPageLayout.Description>
       <SectionPageLayout.Actions>
         <div className='flex items-center gap-2'>
