@@ -31,6 +31,23 @@ func TestClassifyRelayOutcome(t *testing.T) {
 		{"upstream bad request", context.Background(), types.InitOpenAIError("unknown", 400), OutcomeIgnored},
 		{"upstream credentials returned as 400", context.Background(), types.InitOpenAIError("invalid_api_key", 400), OutcomeFailure},
 		{"wrapped credentials keep their cause", context.Background(), types.NewErrorWithStatusCode(types.InitOpenAIError("invalid_api_key", 400), types.ErrorCodeInvalidRequest, 400), OutcomeFailure},
+		{"moderation as a gateway error", context.Background(), types.InitOpenAIError("content_moderation_failed", 502), OutcomeIgnored},
+		{"moderation type only", context.Background(), types.WithOpenAIError(types.OpenAIError{Type: "moderation_blocked"}, 500), OutcomeIgnored},
+		{"moderation message only", context.Background(), types.WithOpenAIError(types.OpenAIError{Message: "Your request was rejected as a result of our safety system."}, 500), OutcomeIgnored},
+		{"specific policy code wins over broad error type", context.Background(), types.WithOpenAIError(types.OpenAIError{Code: "content_policy_violation", Type: "server_error"}, 500), OutcomeIgnored},
+		{"copyright block", context.Background(), types.InitOpenAIError("copyright_violation", 403), OutcomeIgnored},
+		{"invalid parameter with provider suffix", context.Background(), types.InitOpenAIError("InvalidParameter.Seed", 500), OutcomeIgnored},
+		{"unsupported media type", context.Background(), types.WithOpenAIError(types.OpenAIError{Type: "unsupported_image_format"}, 502), OutcomeIgnored},
+		{"invalid input in message", context.Background(), types.WithOpenAIError(types.OpenAIError{Message: "The parameter `seed` specified in the request is not valid."}, 500), OutcomeIgnored},
+		{"copyright checker offline", context.Background(), types.WithOpenAIError(types.OpenAIError{Message: "Copyright verification service unavailable"}, 503), OutcomeFailure},
+		{"missing generated image", context.Background(), types.WithOpenAIError(types.OpenAIError{Message: "Missing image in upstream response"}, 502), OutcomeFailure},
+		{"malformed response", context.Background(), types.WithOpenAIError(types.OpenAIError{Message: "Invalid video response from upstream"}, 502), OutcomeFailure},
+		{"content service outage", context.Background(), types.WithOpenAIError(types.OpenAIError{Message: "Safety: service unavailable"}, 503), OutcomeFailure},
+		{"checker fault in Chinese", context.Background(), types.WithOpenAIError(types.OpenAIError{Message: "内容审核失败：审核服务调用超时"}, 504), OutcomeFailure},
+		{"material fetch timed out", context.Background(), types.WithOpenAIError(types.OpenAIError{Message: "参考素材下载超时"}, 504), OutcomeFailure},
+		{"input service fault", context.Background(), types.WithOpenAIError(types.OpenAIError{Code: "server_error", Message: "Invalid parameter"}, 500), OutcomeFailure},
+		{"content inspection service timeout", context.Background(), types.WithOpenAIError(types.OpenAIError{Message: "Content moderation service timed out"}, 504), OutcomeFailure},
+		{"explicit technical failure wins over message", context.Background(), types.WithOpenAIError(types.OpenAIError{Code: "server_error", Message: "Content was filtered"}, 500), OutcomeFailure},
 		{"upstream context limit returned as 500", context.Background(), types.InitOpenAIError("context_length_exceeded", 500), OutcomeIgnored},
 		{"local rate limit", context.Background(), types.NewErrorWithStatusCode(errors.New("limited"), types.ErrorCodeInvalidRequest, 429), OutcomeIgnored},
 		{"upstream rate limit", context.Background(), types.InitOpenAIError("rate_limit_exceeded", 429), OutcomeFailure},
@@ -52,6 +69,47 @@ func TestClassifyRelayOutcome(t *testing.T) {
 	assert.Equal(t, OutcomeIgnored, ClassifyRelayOutcome(context.Background(), &relaycommon.RelayInfo{PerformanceBusinessRejection: true}, nil))
 }
 
+// The same PROVIDER_REJECTED code is used for both input refusals and
+// technical failures. Keep examples free of user input and request IDs.
+func TestProviderFailureHealth(t *testing.T) {
+	for _, tc := range []struct {
+		code, reason string
+		ignored      bool
+	}{
+		{"PROVIDER_REJECTED", "The request failed because the output video may be related to copyright restrictions.", true},
+		{"PROVIDER_REJECTED", "参考素材数量超过所选模型限制，请减少参考图片、视频或音频的数量后重试", true},
+		{"PROVIDER_REJECTED", "参考视频+输出时长超过30秒上限，请缩短参考视频或降低输出时长", true},
+		{"PROVIDER_REJECTED", "参考素材的组合或文件信息不符合生成要求。请核对素材类型、数量和文件格式后重新提交。", true},
+		{"PROVIDER_REJECTED", "审核未通过请调整", true},
+		{"PROVIDER_REJECTED", "Upstream channel is temporarily unavailable. Please retry later or route to another channel.", false},
+		{"PROVIDER_REJECTED", "等待生成超时，未出现新的生成结果", false},
+		{"PROVIDER_REJECTED", "视频已经生成好了，但保存到你的作品库时出错，未能交付。", false},
+		{"PROVIDER_REJECTED", "生成失败", false},
+		{"failed", "当前没有可用的生成资源，请稍后重试或减少参考素材", false},
+		{"model_unpublished", "Model is unpublished", false},
+		{"", "Image generation failed", false},
+		{"", "No image was returned", false},
+		{"output_policy_rejected", "", true},
+		{"upstream_policy_refusal_text", "", true},
+		{"invalid_references", "", true},
+		{"invalid_reference_videos", "", true},
+		{"", "Your request was rejected by the safety system.", true},
+		{"", "非常抱歉，生成的图片可能违反了我们的内容政策。", true},
+		{"", "image placeholders must match the number of reference files", true},
+		{"", "参考图最多 14 张", true},
+		{"", "生成时长 1 秒超出范围，分辨率 720p 支持 4～30 秒", true},
+		{"", "请求参数或格式不正确，请检查请求。", true},
+		{"", "The request parameters or format are invalid.", true},
+		{"", "No LecAPI route supports this combination of resolution, duration and reference materials.", true},
+		{"", "Model does not support video reference assets", true},
+		{"", "请求被拒绝", false},
+		{"", `bad response status code 502, body: {"input":"内容审核拦截"}`, false},
+		{"", `{"prompt":"Invalid parameter"}`, false},
+	} {
+		assert.Equal(t, tc.ignored, IsTaskBusinessRejection(tc.code, "", tc.reason), "%s %s", tc.code, tc.reason)
+	}
+}
+
 func TestStreamOutcomeClassification(t *testing.T) {
 	for _, tc := range []struct {
 		name string
@@ -64,6 +122,9 @@ func TestStreamOutcomeClassification(t *testing.T) {
 		{"service error", func(s *relaycommon.StreamStatus) { s.MarkFailed("server_error", "", 0) }, relaycommon.StreamEndReasonEOF, OutcomeFailure},
 		{"error after completion", func(s *relaycommon.StreamStatus) { s.MarkCompleted(); s.MarkFailed("", "server_error", 0) }, relaycommon.StreamEndReasonEOF, OutcomeFailure},
 		{"output limit", func(s *relaycommon.StreamStatus) { s.MarkIncomplete("max_output_tokens") }, relaycommon.StreamEndReasonEOF, OutcomeSuccess},
+		{"moderation in terminal code", func(s *relaycommon.StreamStatus) { s.MarkFailed("OutputImageSensitiveContentDetected", "", 500) }, relaycommon.StreamEndReasonEOF, OutcomeIgnored},
+		{"copyright refusal", func(s *relaycommon.StreamStatus) { s.MarkIncomplete("copyright_restricted") }, relaycommon.StreamEndReasonEOF, OutcomeIgnored},
+		{"moderation in incomplete reason", func(s *relaycommon.StreamStatus) { s.MarkIncomplete("moderation_blocked") }, relaycommon.StreamEndReasonEOF, OutcomeIgnored},
 		{"content filter", func(s *relaycommon.StreamStatus) { s.MarkIncomplete("content_filter") }, relaycommon.StreamEndReasonEOF, OutcomeIgnored},
 		{"client cancel", (*relaycommon.StreamStatus).MarkCancelled, relaycommon.StreamEndReasonEOF, OutcomeIgnored},
 		{"client gone", nil, relaycommon.StreamEndReasonClientGone, OutcomeIgnored},
@@ -145,6 +206,10 @@ func TestRecordTaskResultSamplesTerminalTasks(t *testing.T) {
 		FinishTime: now,
 		Properties: model.Properties{OriginModelName: "video-model"},
 	}, &relaycommon.TaskInfo{UpstreamErrorCode: "content_policy_violation"})
+	RecordTaskResult(&model.Task{
+		Status: model.TaskStatusFailure, Group: "a", Properties: model.Properties{OriginModelName: "video-model"},
+		FailReason: common.MediaPolicyFailureMessage(common.MediaContentSimilarityBlocked),
+	}, nil)
 	RecordTaskResult(&model.Task{Status: model.TaskStatusSuccess, FinishTime: now}, nil)
 
 	assert.Equal(t, map[bucketKey]counters{
@@ -165,6 +230,12 @@ func TestRecordImmediateTaskResultSamplesTerminalOnly(t *testing.T) {
 	info := &relaycommon.RelayInfo{OriginModelName: "image-model", UsingGroup: "a", StartTime: time.Now().Add(-2 * time.Second)}
 	RecordImmediateTaskResult(info, &relaycommon.TaskInfo{Status: model.TaskStatusSuccess, TotalTokens: 4096})
 	RecordImmediateTaskResult(info, &relaycommon.TaskInfo{Status: model.TaskStatusFailure, TotalTokens: 100})
+	RecordImmediateTaskResult(info, relaycommon.FailTaskInfo("DataInspectionFailed: Output data may contain inappropriate content."))
+	RecordImmediateTaskResult(info, relaycommon.FailTaskInfo("内容审核未通过，请调整提示词后重试"))
+	RecordImmediateTaskResult(info, relaycommon.FailTaskInfo("触发内容审核拦截，请更换提示词"))
+	RecordImmediateTaskResult(info, relaycommon.FailTaskInfo("该素材受版权限制，无法处理"))
+	RecordImmediateTaskResult(info, relaycommon.FailTaskInfo("参考图片尺寸不符合要求"))
+	RecordImmediateTaskResult(info, relaycommon.FailTaskInfo("Invalid reference video format"))
 	RecordImmediateTaskResult(info, &relaycommon.TaskInfo{Status: model.TaskStatusInProgress})
 	RecordImmediateTaskResult(info, nil)
 
@@ -259,6 +330,7 @@ func TestPerformanceAggregationAndFlush(t *testing.T) {
 				rejectedTask := *task
 				rejectedTask.Status = model.TaskStatusFailure
 				RecordTaskResult(&rejectedTask, &relaycommon.TaskInfo{UpstreamErrorCode: "content_policy_violation"})
+				RecordTaskResult(&rejectedTask, relaycommon.FailTaskInfo("审核被卡，请调整提示词、参考素材后重新提交。"))
 				require.NoError(t, model.RecordLecAPIRouteOutcome(4, route, true))
 				stats, err := model.LecAPIRouteStats(3, []string{route})
 				require.NoError(t, err)

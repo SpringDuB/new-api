@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/QuantumNous/new-api/common"
+	perfmetrics "github.com/QuantumNous/new-api/pkg/perf_metrics"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
@@ -129,13 +130,35 @@ func TestObserveResponsesOutcomeRecordsProtocolFacts(t *testing.T) {
 			var event dto.ResponsesStreamResponse
 			require.NoError(t, common.UnmarshalJsonStr(tc.event, &event))
 			info := &relaycommon.RelayInfo{StreamStatus: relaycommon.NewStreamStatus()}
-			ObserveResponsesOutcome(info, &event)
+			ObserveResponsesOutcome(info, &event, []byte(tc.event))
 			outcome := info.StreamStatus.OutcomeSnapshot()
 			assert.Equal(t, tc.wantOutcome, outcome.Response)
 			assert.Equal(t, tc.wantCode, outcome.ErrorCode)
 			assert.Equal(t, tc.wantType, outcome.ErrorType)
 			assert.Equal(t, tc.wantIncompl, outcome.IncompleteReason)
 		})
+	}
+}
+
+func TestResponsesStreamHealthUsesRejectionMessagesWithoutKeepingThem(t *testing.T) {
+	for _, tc := range []struct {
+		event string
+		want  perfmetrics.Outcome
+	}{
+		{`{"type":"error","message":"参考素材不合规"}`, perfmetrics.OutcomeIgnored},
+		{`{"type":"error","error":{"message":"素材受版权限制"}}`, perfmetrics.OutcomeIgnored},
+		{`{"type":"response.failed","response":{"error":{"message":"Blocked by content moderation"}}}`, perfmetrics.OutcomeIgnored},
+		{`{"type":"response.failed","response":{"error":{"message":"Copyright verification service unavailable"}}}`, perfmetrics.OutcomeFailure},
+	} {
+		var event dto.ResponsesStreamResponse
+		require.NoError(t, common.UnmarshalJsonStr(tc.event, &event))
+		info := &relaycommon.RelayInfo{StreamStatus: relaycommon.NewStreamStatus()}
+		ObserveResponsesOutcome(info, &event, []byte(tc.event))
+		assert.Equal(t, tc.want, perfmetrics.ClassifyRelayOutcome(t.Context(), info, nil), tc.event)
+		assert.True(t, info.StreamStatus.ResponseFailed())
+		assert.Empty(t, info.StreamStatus.OutcomeSnapshot().ErrorCode)
+		ObserveResponsesOutcome(info, &dto.ResponsesStreamResponse{Type: "error", Code: "server_error"}, nil)
+		assert.Equal(t, perfmetrics.OutcomeFailure, perfmetrics.ClassifyRelayOutcome(t.Context(), info, nil))
 	}
 }
 

@@ -84,8 +84,13 @@ func RecordTaskResult(task *model.Task, result *relaycommon.TaskInfo) {
 	if task == nil || task.Status != model.TaskStatusSuccess && task.Status != model.TaskStatusFailure {
 		return
 	}
-	businessRejection := task.Status == model.TaskStatusFailure && result != nil &&
-		IsTaskBusinessRejection(result.UpstreamErrorCode, result.UpstreamErrorType)
+	businessRejection := false
+	if task.Status == model.TaskStatusFailure {
+		if result == nil {
+			result = &relaycommon.TaskInfo{}
+		}
+		businessRejection = IsTaskBusinessRejection(result.UpstreamErrorCode, result.UpstreamErrorType, cmp.Or(result.Reason, task.FailReason))
+	}
 	if execution := task.PrivateData.Execution; execution != nil && execution.TaskPlugin != nil && execution.TaskPlugin.Key == "lecapi" {
 		var state struct {
 			Route string `json:"lecapiSubmitRoute"`
@@ -150,22 +155,55 @@ func RecordTaskSubmissionFailure(ctx context.Context, info *relaycommon.RelayInf
 	}
 	var apiErr *types.NewAPIError
 	if !errors.As(failure.Error, &apiErr) {
-		apiErr = types.InitOpenAIError(types.ErrorCode(failure.Code), failure.StatusCode)
-		// Task HTTP errors carry the vendor body, not a typed relay error. Keep a
-		// specific provider code (e.g. content_filter) ahead of its HTTP status.
+		upstream := types.OpenAIError{Code: failure.Code, Message: failure.Message}
 		if failure.Code == "fail_to_fetch_task" {
-			if failure.StatusCode >= 400 && failure.StatusCode < 500 && common.MediaPolicyFailureFromResponse([]byte(failure.Message)) != "" {
-				return
+			// Native replies keep the original body separately from the HTTP status text.
+			body := []byte(failure.Message)
+			if failure.UpstreamReply != nil && len(failure.UpstreamReply.Body) > 0 {
+				body = failure.UpstreamReply.Body
 			}
-			var body dto.GeneralErrorResponse
-			if common.UnmarshalJsonStr(failure.Message, &body) == nil {
-				if upstream := body.TryToOpenAIError(); upstream != nil {
-					apiErr = types.WithOpenAIError(*upstream, failure.StatusCode)
+			upstream = taskSubmissionError(body)
+			// Chained gateways can wrap the vendor JSON as an error message.
+			// Only unwrap known envelopes, with a fixed depth limit.
+			for range 2 {
+				if upstream.Code != "fail_to_fetch_task" || !strings.HasPrefix(strings.TrimSpace(upstream.Message), "{") {
+					break
 				}
+				upstream = taskSubmissionError([]byte(upstream.Message))
 			}
 		}
+		apiErr = types.WithOpenAIError(upstream, failure.StatusCode)
 	}
 	RecordRelayResult(ctx, info, apiErr)
+}
+
+// A provider may return just an error code, with no message, or a flat
+// error_code/error_message pair. Only inspect error fields, never echoed input.
+func taskSubmissionError(body []byte) types.OpenAIError {
+	var response struct {
+		dto.GeneralErrorResponse
+		Code         any    `json:"code"`
+		Type         string `json:"type"`
+		ErrorCode    any    `json:"error_code"`
+		ErrorType    string `json:"error_type"`
+		ErrorMessage string `json:"error_message"`
+	}
+	if common.Unmarshal(body, &response) != nil {
+		return types.OpenAIError{Message: string(body)}
+	}
+	var upstream types.OpenAIError
+	if len(response.Error) > 0 && common.GetJsonType(response.Error) == "object" {
+		_ = common.Unmarshal(response.Error, &upstream)
+	}
+	if upstream.Code == nil {
+		upstream.Code = cmp.Or(response.ErrorCode, response.Code)
+	}
+	upstream.Type = cmp.Or(upstream.Type, response.ErrorType, response.Type)
+	if upstream.Message == "" {
+		upstream.Message = cmp.Or(response.ErrorMessage, response.ToMessage())
+	}
+	// Only classify the error itself, never metadata appended by WithOpenAIError.
+	return types.OpenAIError{Code: upstream.Code, Type: upstream.Type, Message: upstream.Message}
 }
 
 // A durable immediate result will not be polled. A receipt without a terminal
@@ -174,7 +212,7 @@ func RecordImmediateTaskResult(info *relaycommon.RelayInfo, result *relaycommon.
 	if info == nil || info.PerformanceBusinessRejection || result == nil || (result.Status != model.TaskStatusSuccess && result.Status != model.TaskStatusFailure) {
 		return
 	}
-	if result.Status == model.TaskStatusFailure && IsTaskBusinessRejection(result.UpstreamErrorCode, result.UpstreamErrorType) {
+	if result.Status == model.TaskStatusFailure && IsTaskBusinessRejection(result.UpstreamErrorCode, result.UpstreamErrorType, result.Reason) {
 		return
 	}
 	sample := Sample{

@@ -1,10 +1,12 @@
 package service
 
 import (
+	"cmp"
 	"fmt"
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
+	perfmetrics "github.com/QuantumNous/new-api/pkg/perf_metrics"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/relaykit/relayconvert"
@@ -39,7 +41,7 @@ func (a *ResponsesUsageAccumulator) Observe(event *dto.ResponsesStreamResponse, 
 		a.info.ObserveResponseModel(event.Response.Model)
 	}
 	a.started = true
-	ObserveResponsesOutcome(a.info, event)
+	ObserveResponsesOutcome(a.info, event, raw)
 	switch event.Type {
 	case "response.completed", "response.done", "response.failed", "response.incomplete", "response.cancelled", "response.canceled":
 		if event.Response != nil {
@@ -118,7 +120,7 @@ func (a *ResponsesUsageAccumulator) Finish() *dto.Usage {
 // ObserveResponsesOutcome records the protocol outcome of one Responses event
 // on the stream status for health classification. Only codes and types are
 // kept; messages never leave the event.
-func ObserveResponsesOutcome(info *relaycommon.RelayInfo, event *dto.ResponsesStreamResponse) {
+func ObserveResponsesOutcome(info *relaycommon.RelayInfo, event *dto.ResponsesStreamResponse, raw []byte) {
 	if info == nil || info.StreamStatus == nil || event == nil {
 		return
 	}
@@ -128,16 +130,33 @@ func ObserveResponsesOutcome(info *relaycommon.RelayInfo, event *dto.ResponsesSt
 	}
 	switch {
 	case event.Type == "error" || event.Type == "response.failed" || event.Type == "response.error" || responseStatus == "failed":
-		code, errorType := event.Code, ""
+		code, errorType, message := event.Code, "", event.Message
+		var failure any
 		if event.Response != nil {
-			if oaiErr := event.Response.GetOpenAIError(); oaiErr != nil {
-				if oaiErr.Code != nil {
-					code = fmt.Sprint(oaiErr.Code)
-				}
-				errorType = oaiErr.Type
+			failure = event.Response.Error
+		} else if len(raw) > 0 {
+			// Some error events put the error object beside type, outside response.
+			var envelope struct {
+				Error any `json:"error"`
+			}
+			if common.Unmarshal(raw, &envelope) == nil {
+				failure = envelope.Error
 			}
 		}
+		if upstream := dto.GetOpenAIError(failure); upstream != nil {
+			if upstream.Code != nil {
+				code = fmt.Sprint(upstream.Code)
+			}
+			errorType = upstream.Type
+			message = cmp.Or(upstream.Message, message)
+		}
 		info.StreamStatus.MarkFailed(code, errorType, 0)
+		if code != "" || errorType != "" || message != "" {
+			// Keep only the decision. A later structured failure supersedes a
+			// message-only refusal, while an empty envelope preserves it.
+			outcome := info.StreamStatus.OutcomeSnapshot()
+			info.PerformanceBusinessRejection = perfmetrics.ClassifyStreamFailure(outcome, message) == perfmetrics.OutcomeIgnored
+		}
 	case event.Type == "response.incomplete" || responseStatus == "incomplete":
 		reason := ""
 		if event.Response != nil && event.Response.IncompleteDetails != nil {

@@ -957,7 +957,7 @@ func (a *TaskAdaptor) ParseResponse(c *gin.Context, resp *http.Response, info *r
 	}
 	normalizeTaskPolicyFailure(immediate)
 	response.Immediate = immediate
-	routeFailure := immediate.Status == model.TaskStatusFailure && !perfmetrics.IsTaskBusinessRejection(immediate.UpstreamErrorCode, immediate.UpstreamErrorType)
+	routeFailure := immediate.Status == model.TaskStatusFailure && !perfmetrics.IsTaskBusinessRejection(immediate.UpstreamErrorCode, immediate.UpstreamErrorType, immediate.Reason)
 	if a.lecapiTracked {
 		outcome := "unknown"
 		if immediate.Status == model.TaskStatusSuccess {

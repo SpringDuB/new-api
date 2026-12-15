@@ -291,14 +291,63 @@ func TestTaskSubmissionMarketplaceSummary(t *testing.T) {
 	require.NoError(t, err)
 	const policy = `{"success":false,"error":{"code":"content_policy_violation","message":"Content was filtered"}}`
 	perfmetrics.RecordTaskSubmissionFailure(context.Background(), &relaycommon.RelayInfo{OriginModelName: name, UsingGroup: "default"}, &dto.TaskError{UpstreamSubmit: true, Code: "fail_to_fetch_task", StatusCode: 422, Message: policy})
+	perfmetrics.RecordTaskSubmissionFailure(t.Context(), &relaycommon.RelayInfo{OriginModelName: name, UsingGroup: "default"}, &dto.TaskError{
+		UpstreamSubmit: true, Code: "fail_to_fetch_task", StatusCode: 502, Message: "Bad Gateway",
+		UpstreamReply: &dto.TaskUpstreamReply{Body: []byte(`{"code":"InvalidParameter","message":"invalid seed"}`)},
+	})
+	for _, body := range []string{
+		`{"error":{"code":"InputTextSensitiveContentDetected"}}`,
+		`{"code":"content_policy_violation","message":"blocked"}`,
+		`{"error":{"message":"内容审查未通过，请修改输入"}}`,
+		`{"error_code":"copyright_restriction","error":{"message":"blocked"}}`,
+		`{"error":{"code":"fail_to_fetch_task","message":"{\"error\":{\"code\":\"PROVIDER_REJECTED\",\"message\":\"Model does not support video reference assets\"}}"}}`,
+	} {
+		perfmetrics.RecordTaskSubmissionFailure(t.Context(), &relaycommon.RelayInfo{OriginModelName: name, UsingGroup: "default"}, &dto.TaskError{UpstreamSubmit: true, Code: "fail_to_fetch_task", StatusCode: 502, Message: body})
+	}
+	adaptor := pluginadaptor.New(plugin)
+	adaptor.Init(taskSubmissionRelayInfo(nil))
+	for _, body := range []string{
+		`{"status":"failed","error":{"code":"content_policy_violation","message":"blocked"}}`,
+		`{"object":"lecapi.task","status":"failed","output":{"error":{"type":"moderation_blocked"}}}`,
+		`{"status":"failed","error_code":"OutputVideoSensitiveContentDetected","error_message":"blocked"}`,
+		`{"status":"failed","fail_reason":"生成内容未通过审核，请调整提示词"}`,
+		`{"status":"failed","error":{"code":"copyright_violation"}}`,
+		`{"status":"failed","error":{"code":"PROVIDER_REJECTED","message":"参考素材数量超过所选模型限制，请减少参考图片、视频或音频的数量后重试"}}`,
+		`{"status":"failed","error":{"type":"invalid_reference_image"}}`,
+		`{"object":"lecapi.task","status":"failed","fail_reason":"参考素材不合规","output":{}}`,
+		`{"status":"failed","error":"Content moderation failed"}`,
+		`{"status":"failed","fail_reason":"参数不合规，请检查时长"}`,
+		`{"status":"failed","fail_reason":"素材不符合要求，请重新上传"}`,
+	} {
+		task := &model.Task{Status: model.TaskStatusFailure, Group: "default", Properties: model.Properties{OriginModelName: name}}
+		result, err := adaptor.ParseTaskResult(task, &http.Response{StatusCode: http.StatusOK}, []byte(body))
+		require.NoError(t, err)
+		require.Equal(t, model.TaskStatusFailure, result.Status)
+		perfmetrics.RecordTaskResult(task, result)
+	}
+	// Video Specials keeps the public failure generic, even for media limits.
+	videoSource, err := builtinplugins.Source("g7zy")
+	require.NoError(t, err)
+	videoPlugin, err := pluginruntime.NewRegistry().RegisterFactory(videoSource, pluginruntime.Options{Key: "g7zy"})
+	require.NoError(t, err)
+	videoTask := &model.Task{Status: model.TaskStatusFailure, Group: "default", Properties: model.Properties{OriginModelName: name}}
+	videoTask.PrivateData.UpstreamTaskID = "test-video"
+	videoResult, err := pluginadaptor.New(videoPlugin).ParseTaskResult(videoTask, &http.Response{StatusCode: http.StatusOK}, []byte(`{"id":"test-video","status":"failed","error_code":"VIDEO_CANVAS_MEDIA_COUNT_LIMIT","error_message":"画布参考音视频合计数量超限"}`))
+	require.NoError(t, err)
+	require.Equal(t, model.TaskStatusFailure, videoResult.Status)
+	assert.Equal(t, "Video generation failed", videoResult.Reason)
+	perfmetrics.RecordTaskResult(videoTask, videoResult)
+
 	for _, tc := range []struct{ model, body, reason string }{
 		{name, policy, "Content was rejected by the upstream safety check. Change the prompt or reference media and try again."},
 		{name, `{"object":"lecapi.task","output":{"error":{"type":"invalid_request_error","message":"bad parameter"}}}`, "bad parameter"},
+		{name, `{"status":"failed","error_code":"copyright_violation","error_message":"blocked"}`, "blocked"},
 		{failed, `{"success":false,"error":{"code":"server_error","type":"invalid_request_error","message":"Content was filtered"}}`, "Content was filtered"},
 	} {
 		c := taskSubmissionTestContext()
 		info := taskSubmissionRelayInfo(nil)
 		info.PublicTaskID, info.OriginModelName, info.StartTime = model.GenerateTaskID(), tc.model, time.Now()
+		info.UpstreamModelName = "ty-seedream-5-5"
 		info.LockedChannel.(*model.Channel).Key = "fixture"
 		outcome, taskErr := executeTaskSubmissionWith(c, info, func(c *gin.Context, info *relaycommon.RelayInfo) (*relay.TaskSubmitResult, *dto.TaskError) {
 			adaptor := pluginadaptor.New(plugin)

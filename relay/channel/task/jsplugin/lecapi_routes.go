@@ -507,7 +507,12 @@ func (a *TaskAdaptor) RetryTaskAfterFailure(ctx context.Context, task *model.Tas
 	if a.info == nil || !a.info.HasChannelMeta() || a.info.ChannelType == constant.ChannelTypeNewAPI || result == nil {
 		return false, nil
 	}
-	lecapirouting.Observe(task.ChannelId, task.TaskID, currentRoute, "failure", 0)
+	currentRejected := perfmetrics.IsTaskBusinessRejection(result.UpstreamErrorCode, result.UpstreamErrorType, result.Reason)
+	if currentRejected {
+		lecapirouting.Observe(task.ChannelId, task.TaskID, currentRoute, "unknown", 0)
+	} else {
+		lecapirouting.Observe(task.ChannelId, task.TaskID, currentRoute, "failure", 0)
+	}
 	key, baseURL, proxy := a.queryCredentials()
 	if task.PrivateData.Key != "" {
 		key = task.PrivateData.Key
@@ -696,7 +701,7 @@ func (a *TaskAdaptor) RetryTaskAfterFailure(ctx context.Context, task *model.Tas
 		}
 		if parsed.Immediate != nil && parsed.Immediate.Status == model.TaskStatusFailure {
 			outcome := "failure"
-			if perfmetrics.IsTaskBusinessRejection(parsed.Immediate.ErrorCode, parsed.Immediate.ErrorType) {
+			if perfmetrics.IsTaskBusinessRejection(parsed.Immediate.ErrorCode, parsed.Immediate.ErrorType, parsed.Immediate.Reason) {
 				outcome = "unknown"
 			}
 			lecapirouting.Observe(task.ChannelId, task.TaskID, candidate.Route, outcome, 0)
@@ -710,8 +715,10 @@ func (a *TaskAdaptor) RetryTaskAfterFailure(ctx context.Context, task *model.Tas
 		if parsed.TaskID == "" {
 			return markLecAPIRetryAmbiguous(task, result, state)
 		}
-		if err = model.RecordLecAPIRouteOutcome(task.ChannelId, currentRoute, false); err != nil {
-			logger.LogWarn(ctx, common.LogText("could not record LecAPI route outcome: %s", err.Error()))
+		if !currentRejected {
+			if err = model.RecordLecAPIRouteOutcome(task.ChannelId, currentRoute, false); err != nil {
+				logger.LogWarn(ctx, common.LogText("could not record LecAPI route outcome: %s", err.Error()))
+			}
 		}
 		task.PrivateData.UpstreamTaskID = parsed.TaskID
 		task.PrivateData.LecAPIPoll = nextPoll

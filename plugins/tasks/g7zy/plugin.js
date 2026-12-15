@@ -457,6 +457,9 @@ export function parseTaskResult(ctx, body) {
           reason: "Content was rejected by the upstream safety check. Change the prompt or reference media and try again.",
         };
       }
+      if (body.error_code === "VIDEO_CANVAS_MEDIA_COUNT_LIMIT") {
+        return { status: "FAILURE", errorCode: body.error_code, reason: "Video generation failed" };
+      }
       return { status: "FAILURE", reason: "Video generation failed" };
     case "cancelled": return { status: "FAILURE", reason: "Video generation cancelled" };
     default: return { status: "UNKNOWN", reason: "Unrecognized video task status" };

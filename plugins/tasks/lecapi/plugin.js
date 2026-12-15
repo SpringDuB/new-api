@@ -6227,6 +6227,22 @@ function signedURLExpiration(value) {
   return 0;
 }
 
+// Carry structured rejection details through both immediate and polled failures.
+function lecapiTaskFailure(response, body) {
+  const code = response.error?.code ?? body.error?.code ?? body.error_code ?? response.error_code ?? body.code ?? response.code;
+  const type = response.error?.type ?? body.error?.type ?? body.error_type ?? response.error_type;
+  return {
+    status: "FAILURE",
+    reason:
+      response.error?.message || body.error?.message || body.fail_reason || response.fail_reason ||
+      body.error_message || response.error_message || body.message || response.message ||
+      (typeof body.error === "string" && body.error) || (typeof response.error === "string" && response.error) ||
+      "LecAPI generation failed",
+    errorCode: typeof code === "string" ? code : undefined,
+    errorType: typeof type === "string" ? type : undefined,
+  };
+}
+
 export function parseTaskResult(ctx, response) {
   const body = responseObject(response),
     id = response.object === "lecapi.task" ? response.id : body.id || body.task_id || body.metadata?.task_id;
@@ -6248,8 +6264,7 @@ export function parseTaskResult(ctx, response) {
     canceled: "FAILURE",
   }[String(rawStatus || "").toLowerCase()];
   if (!status) return { status: "UNKNOWN", reason: "Unrecognized LecAPI task status" };
-  if (status === "FAILURE" || body.success === false)
-    return { status: "FAILURE", reason: response.error?.message || body.error?.message || body.fail_reason || body.message || "LecAPI generation failed" };
+  if (status === "FAILURE" || body.success === false) return lecapiTaskFailure(response, body);
   if (status === "SUCCESS") {
     const images = imageEntries(response, modelProfile(ctx).kind === "image");
     if (!images.length && !resultURL(response)) return { status: "FAILURE", reason: "LecAPI completed without a deliverable" };
@@ -6261,17 +6276,11 @@ export function parseTaskResult(ctx, response) {
 
 export function parseSubmitResponse(ctx, response) {
   const body = responseObject(response.body);
-  // Preserve the vendor's structured classification without exposing it as the failure reason.
-  const error = response.body.error || body.error;
-  const failure = {
-    errorCode: typeof error?.code === "string" ? error.code : undefined,
-    errorType: typeof error?.type === "string" ? error.type : undefined,
-  };
   if (body.success === false || body.error)
     return {
       taskId: ctx.publicTaskId || utils.uuid(),
       taskData: response.body,
-      immediate: { ...failure, status: "FAILURE", reason: body.error?.message || body.message || "LecAPI generation failed" },
+      immediate: lecapiTaskFailure(response.body, body),
     };
   const id = response.body.object === "lecapi.task" ? response.body.id : body.id || body.task_id || body.metadata?.task_id;
   const profile = modelProfile(ctx);
@@ -6294,7 +6303,7 @@ export function parseSubmitResponse(ctx, response) {
   const rawStatus = response.body.object === "lecapi.task" ? response.body.status : body.status;
   if (["failed", "failure", "cancelled", "canceled"].includes(String(rawStatus || "").toLowerCase())) {
     const taskId = typeof id === "string" && id.trim() ? id : ctx.publicTaskId || utils.uuid();
-    return { taskId: taskId, taskData: response.body, immediate: { ...parseTaskResult({ ...ctx, taskId: taskId }, response.body), ...failure }, state: state };
+    return { taskId: taskId, taskData: response.body, immediate: lecapiTaskFailure(response.body, body), state: state };
   }
   const terminalSuccess = ["completed", "succeeded", "success"].includes(String(rawStatus || "").toLowerCase());
   if (terminalSuccess || (images.length && !rawStatus)) {
