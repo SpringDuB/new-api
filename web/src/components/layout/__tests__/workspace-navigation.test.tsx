@@ -167,6 +167,23 @@ describe('Stolas workspace navigation', () => {
     }
   )
 
+  it('keeps the page title and both shortcut names available with a tablet-width header', async () => {
+    const matchMedia = window.matchMedia
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      ...matchMedia(query),
+      matches: query === '(max-width: 1151px)',
+    }))
+    vi.stubGlobal('innerWidth', 1024)
+    await renderWorkspace('/dashboard/overview')
+    const header = within(screen.getByRole('banner'))
+    expect(header.getByText('Console')).toBeVisible()
+    for (const name of ['Infinite Canvas', 'Model library']) {
+      const link = header.getByRole('link', { name })
+      expect(link).toHaveAttribute('title', name)
+      expect(within(link).getByText(name)).toHaveClass('sr-only')
+    }
+  })
+
   it('previews on hover and navigates directly when the model library label is clicked', async () => {
     const user = userEvent.setup()
     const router = await renderWorkspace('/dashboard/overview')

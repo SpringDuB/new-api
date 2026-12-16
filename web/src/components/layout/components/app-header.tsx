@@ -36,7 +36,7 @@ import {
 } from '@/components/ui/dropdown-menu'
 import { SystemUpdateAction } from '@/features/system-update/system-update-action'
 import { useWalletUser } from '@/features/wallet/hooks/use-wallet-user'
-import { useIsMobile } from '@/hooks/use-mobile'
+import { useMediaQuery } from '@/hooks/use-media-query'
 import { useNotifications } from '@/hooks/use-notifications'
 import { useIsSidebarModuleVisible } from '@/hooks/use-sidebar-config'
 import { useTopNavLinks } from '@/hooks/use-top-nav-links'
@@ -136,7 +136,7 @@ export function AppHeader({
   const library = links.find(
     (link) => link.href === '/pricing' && !link.disabled
   )
-  const isMobile = useIsMobile()
+  const compactLinks = useMediaQuery('(max-width: 1151px)')
 
   // Notifications hook
   const notifications = useNotifications()
@@ -155,14 +155,14 @@ export function AppHeader({
                 href={canvas.href}
                 target='_blank'
                 rel='noopener noreferrer'
-                title={isMobile ? canvas.title : undefined}
+                title={compactLinks ? canvas.title : undefined}
                 className={buttonVariants({
                   variant: 'ghost',
-                  size: isMobile ? 'icon' : 'default',
+                  size: compactLinks ? 'icon' : 'default',
                 })}
               >
                 <StolasNavigationIcon destination='canvas' />
-                <span className={isMobile ? 'sr-only' : undefined}>
+                <span className={compactLinks ? 'sr-only' : undefined}>
                   {canvas.title}
                 </span>
               </a>
@@ -171,7 +171,7 @@ export function AppHeader({
               <ModelLibraryNavigation
                 title={library.title}
                 className='stolas-library-trigger'
-                compact={isMobile}
+                compact={compactLinks}
                 directLink
               />
             )}

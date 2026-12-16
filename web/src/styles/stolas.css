@@ -431,35 +431,6 @@ For commercial licensing, please contact support@quantumnous.com
     display: none;
   }
 }
-.stolas-launch-actions {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 0.75rem;
-}
-.stolas-launch-action {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.65rem 1rem;
-  min-width: 0;
-  padding: 0.65rem 1rem;
-  border: 1px solid var(--border);
-  border-radius: 0.75rem;
-  background: var(--card);
-}
-.stolas-launch-canvas {
-  background-image:
-    linear-gradient(
-      90deg,
-      var(--card) 0%,
-      color-mix(in srgb, var(--card) 72%, transparent) 100%
-    ),
-    url('../assets/stolas-art/ochre-paint.webp');
-  background-size: 9rem 100%;
-  background-position: right;
-  background-repeat: no-repeat;
-}
 .stolas-account-initial {
   display: grid;
   place-items: center;
@@ -471,43 +442,6 @@ For commercial licensing, please contact support@quantumnous.com
   color: var(--accent-foreground);
   font-family: var(--font-serif);
 }
-.stolas-usage-strip {
-  padding: 0.9rem 1rem 1rem;
-  border: 1px solid var(--border);
-  border-radius: 0.85rem;
-  background: var(--card);
-}
-.stolas-usage-metrics {
-  display: grid;
-  grid-template-columns: minmax(0, 1.4fr) repeat(3, minmax(0, 1fr));
-  align-items: stretch;
-  margin-top: 0.65rem;
-}
-.stolas-usage-metric {
-  min-width: 0;
-  padding: 0.85rem clamp(0.65rem, 1.5vw, 1.5rem);
-}
-.stolas-usage-metric + .stolas-usage-metric:not(:nth-child(2)) {
-  border-inline-start: 1px solid var(--border);
-}
-.stolas-usage-balance {
-  border-radius: 0.6rem;
-  background: var(--accent);
-  color: var(--accent-foreground);
-}
-@media (max-width: 767px) {
-  .stolas-launch-actions {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .stolas-usage-metrics {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 0.4rem 0;
-  }
-  .stolas-usage-metric + .stolas-usage-metric:not(:nth-child(2)) {
-    border: 0;
-  }
-}
-
 @media (prefers-reduced-motion: reduce) {
   .stolas-surface *,
   .stolas-surface *::before,

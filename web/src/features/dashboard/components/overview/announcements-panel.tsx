@@ -16,11 +16,11 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { Megaphone } from 'lucide-react'
+import { ChevronRight, Megaphone } from 'lucide-react'
 import { memo, useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
-import { IconBadge } from '@/components/ui/icon-badge'
+import { Button } from '@/components/ui/button'
 import { ScrollArea } from '@/components/ui/scroll-area'
 import { getPreviewText } from '@/features/dashboard/lib'
 import type { AnnouncementItem } from '@/features/dashboard/types'
@@ -37,7 +37,7 @@ const AnnouncementStatusDot = memo(function AnnouncementStatusDot(props: {
   return (
     <span
       className={cn(
-        'mt-1.5 inline-block size-2 shrink-0 rounded-full',
+        'mt-1.5 inline-block size-2 shrink-0 self-start rounded-full',
         getAnnouncementColorClass(props.type)
       )}
     />
@@ -67,58 +67,54 @@ export function AnnouncementsPanel({ items }: { items: AnnouncementItem[] }) {
   return (
     <PanelWrapper
       title={
-        <h2 className='stolas-editorial flex items-center gap-2 text-lg'>
-          <IconBadge tone='warning' size='sm'>
-            <Megaphone />
-          </IconBadge>
+        <h2 className='flex items-center gap-2 text-base font-semibold'>
+          <Megaphone className='size-4' aria-hidden='true' />
           {t('Announcements')}
         </h2>
       }
       description={t('Latest platform updates and notices')}
       empty={!list.length}
       emptyMessage={t('No announcements at this time')}
-      className='h-full'
-      contentClassName='p-0'
+      className='h-full rounded-xl shadow-none'
+      contentClassName='p-0 sm:p-0'
     >
       <ScrollArea className='max-h-80 [&_[data-slot=scroll-area-viewport]]:max-h-80'>
         <div>
           {list.map((item: AnnouncementItem, idx: number) => {
             const key = item.id ?? `announcement-${idx}`
             return (
-              <button
+              <Button
+                variant='ghost'
                 key={key}
                 type='button'
                 onClick={() => handleAnnouncementClick(item)}
                 className={cn(
-                  'group hover:bg-muted/40 w-full px-3 py-3 text-left transition-colors sm:px-5 sm:py-3.5',
+                  'h-auto w-full justify-start gap-2.5 rounded-none border-0 px-4 py-4 text-start whitespace-normal focus-visible:ring-inset sm:px-5',
                   idx < list.length - 1 && 'border-border/60 border-b'
                 )}
               >
-                <div className='flex items-start gap-2.5'>
-                  <AnnouncementStatusDot type={item.type} />
-                  <div className='flex min-w-0 flex-1 flex-col gap-1'>
-                    <p
-                      className={
-                        idx === 0
-                          ? 'line-clamp-2 text-base leading-snug font-semibold'
-                          : 'line-clamp-1 text-sm font-medium'
-                      }
-                    >
-                      {getPreviewText(item.content, idx === 0 ? 120 : 60)}
-                    </p>
-                    <div className='flex items-center justify-between'>
-                      {item.publishDate && (
-                        <time className='text-muted-foreground/60 text-xs'>
-                          {formatDateTimeObject(new Date(item.publishDate))}
-                        </time>
-                      )}
-                      <span className='text-muted-foreground/40 text-xs opacity-0 transition-opacity group-hover:opacity-100'>
-                        {t('Click for details')}
-                      </span>
-                    </div>
-                  </div>
-                </div>
-              </button>
+                <AnnouncementStatusDot type={item.type} />
+                <span className='flex min-w-0 flex-1 flex-col gap-1.5'>
+                  <span
+                    className={
+                      idx === 0
+                        ? 'line-clamp-2 text-sm font-semibold [overflow-wrap:anywhere]'
+                        : 'line-clamp-1 text-sm font-medium [overflow-wrap:anywhere]'
+                    }
+                  >
+                    {getPreviewText(item.content, idx === 0 ? 120 : 60)}
+                  </span>
+                  {item.publishDate && (
+                    <time className='text-muted-foreground text-xs font-normal'>
+                      {formatDateTimeObject(new Date(item.publishDate))}
+                    </time>
+                  )}
+                </span>
+                <ChevronRight
+                  className='text-muted-foreground size-3.5'
+                  aria-hidden='true'
+                />
+              </Button>
             )
           })}
         </div>

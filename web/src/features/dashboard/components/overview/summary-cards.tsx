@@ -18,6 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { useQuery } from '@tanstack/react-query'
 import { Link } from '@tanstack/react-router'
+import { ArrowUpRight, Wallet } from 'lucide-react'
 import { useMemo, type ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
@@ -26,23 +27,32 @@ import { Skeleton } from '@/components/ui/skeleton'
 import { getUserQuotaDates } from '@/features/dashboard/api'
 import { useSummaryCardsConfig } from '@/features/dashboard/hooks/use-dashboard-config'
 import { useStatus } from '@/hooks/use-status'
-import { getCurrencyLabel, isCurrencyDisplayEnabled } from '@/lib/currency'
+import { toIntlLocale } from '@/i18n/languages'
 import { formatNumber, formatQuota } from '@/lib/format'
 import { requireServerSuccess } from '@/lib/server-error-message'
 import { computeTimeRange } from '@/lib/time'
 import { useAuthStore } from '@/stores/auth-store'
+import { useSystemConfigStore } from '@/stores/system-config-store'
 
-export function SummaryCards() {
-  const { t } = useTranslation()
-  const user = useAuthStore((state) => state.auth.user)
-  const { status, loading } = useStatus()
+interface SummaryCardsProps {
+  remainQuota: number
+  usedQuota: number
+  requestCount: number
+}
+
+export function SummaryCards(props: SummaryCardsProps) {
+  const { t, i18n } = useTranslation()
+  const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
+  const userId = useAuthStore((state) => state.auth.user?.id)
+  const { loading } = useStatus()
+  useSystemConfigStore((state) => state.config.currency)
   const timeRange = useMemo(() => computeTimeRange(1), [])
   const usageQuery = useQuery({
     queryKey: [
       'dashboard',
       'overview',
       'summary-sparklines',
-      user?.id,
+      userId,
       timeRange.start_timestamp,
       timeRange.end_timestamp,
     ],
@@ -55,63 +65,54 @@ export function SummaryCards() {
         })
       ),
     staleTime: 60 * 1000,
-    enabled: Boolean(user),
+    enabled: userId != null,
   })
   const recentUsage = (usageQuery.data?.data ?? []).reduce(
     (total, item) => total + (Number(item.quota) || 0),
     0
   )
-  const currencyEnabled =
-    typeof status?.display_in_currency === 'boolean'
-      ? status.display_in_currency
-      : isCurrencyDisplayEnabled()
   const items = useSummaryCardsConfig({
-    usedDisplay: formatQuota(Number(user?.used_quota ?? 0)),
-    requestCountDisplay: formatNumber(Number(user?.request_count ?? 0)),
+    usedDisplay: formatQuota(props.usedQuota),
+    requestCountDisplay: formatNumber(props.requestCount, locale),
     todayUsageDisplay: formatQuota(recentUsage),
-    currencyEnabled,
-    currencyLabel: currencyEnabled ? getCurrencyLabel() : 'Tokens',
   })
 
   return (
-    <section
-      aria-labelledby='stolas-usage-title'
-      className='stolas-usage-strip'
-    >
-      <div className='flex flex-wrap items-center justify-between gap-3'>
-        <h2 id='stolas-usage-title' className='text-base font-semibold'>
-          {t('Usage at a glance')}
-        </h2>
-        <Button
-          variant='ghost'
-          size='sm'
-          role='link'
-          render={<Link to='/usage-logs' />}
+    <section aria-labelledby='stolas-usage-title'>
+      <h2 id='stolas-usage-title' className='sr-only'>
+        {t('Usage at a glance')}
+      </h2>
+      <dl className='bg-border grid grid-cols-2 gap-px overflow-hidden rounded-xl border @3xl/overview:grid-cols-4'>
+        <div
+          className='bg-primary text-primary-foreground flex min-w-0 flex-col justify-between gap-2 p-4 @3xl/overview:p-5'
+          aria-busy={loading}
         >
-          {t('Usage Logs')} ↗
-        </Button>
-      </div>
-      <dl className='stolas-usage-metrics'>
-        <div className='stolas-usage-metric stolas-usage-balance'>
-          <dt className='text-muted-foreground text-xs'>
-            {t('Credit remaining')}
+          <dt className='flex min-h-6 flex-wrap items-center justify-between gap-x-2 text-sm'>
+            <span className='flex items-center gap-2'>
+              <Wallet
+                className='hidden size-4 shrink-0 @lg/overview:block'
+                aria-hidden='true'
+              />
+              {t('Credit remaining')}
+            </span>
+            <Button
+              variant='link'
+              size='sm'
+              role='link'
+              className='text-primary-foreground h-6 px-0 text-xs has-data-[icon=inline-end]:pr-0'
+              render={<Link to='/wallet' />}
+            >
+              {t('Wallet')}
+              <ArrowUpRight data-icon='inline-end' aria-hidden='true' />
+            </Button>
           </dt>
-          <dd className='stolas-editorial mt-1 text-3xl break-all tabular-nums'>
+          <dd className='text-2xl font-semibold tracking-tight [overflow-wrap:anywhere] tabular-nums @3xl/overview:text-3xl'>
             {loading ? (
-              <Skeleton className='h-9 w-24' />
+              <Skeleton className='bg-primary-foreground/20 h-8 w-24 max-w-full' />
             ) : (
-              formatQuota(Number(user?.quota ?? 0))
+              formatQuota(props.remainQuota)
             )}
           </dd>
-          <Button
-            variant='link'
-            size='sm'
-            role='link'
-            className='h-auto p-0 text-xs'
-            render={<Link to='/wallet' />}
-          >
-            {t('Wallet')} ↗
-          </Button>
         </div>
         {items.map((item) => {
           const pending =
@@ -119,22 +120,30 @@ export function SummaryCards() {
           const failed = item.key === 'todayUsage' && usageQuery.isError
           let valueContent: ReactNode = item.value
           if (failed) valueContent = '—'
-          if (pending) valueContent = <Skeleton className='h-8 w-24' />
+          if (pending) {
+            valueContent = <Skeleton className='h-8 w-24 max-w-full' />
+          }
           return (
             <div
               key={item.key}
-              className='stolas-usage-metric'
+              className='bg-card flex min-w-0 flex-col justify-between gap-2 p-4 @3xl/overview:p-5'
               aria-busy={pending}
             >
-              <dt className='text-muted-foreground text-xs'>{item.title}</dt>
-              <dd className='mt-2 font-mono text-2xl font-medium break-all tabular-nums'>
+              <dt className='text-muted-foreground flex min-h-6 items-center gap-2 text-sm'>
+                <item.icon
+                  className='hidden size-4 shrink-0 @lg/overview:block'
+                  aria-hidden='true'
+                />
+                {item.title}
+              </dt>
+              <dd className='text-2xl font-medium tracking-tight [overflow-wrap:anywhere] tabular-nums @3xl/overview:text-3xl'>
                 {valueContent}
+                {failed && (
+                  <span className='text-muted-foreground ml-2 text-xs font-normal'>
+                    {t('Unable to load usage')}
+                  </span>
+                )}
               </dd>
-              {failed && (
-                <p className='text-muted-foreground mt-2 text-xs'>
-                  {t('Unable to load usage')}
-                </p>
-              )}
             </div>
           )
         })}

@@ -16,93 +16,84 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { CodeIcon, Film01Icon } from '@hugeicons/core-free-icons'
-import { HugeiconsIcon } from '@hugeicons/react'
 import { Link } from '@tanstack/react-router'
+import { Boxes, KeyRound, Network, SquareTerminal } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
 
 import { CanvasEntry } from '@/components/canvas-entry'
 import { CopyButton } from '@/components/copy-button'
 import { Button } from '@/components/ui/button'
 
-export function CreativeWorkspace({
-  apiBaseUrl,
-  isAdmin,
-}: {
+interface CreativeWorkspaceProps {
   apiBaseUrl: string
   isAdmin: boolean
-}) {
+}
+
+export function CreativeWorkspace(props: CreativeWorkspaceProps) {
   const { t } = useTranslation()
+  const actions = [
+    { to: '/keys', label: t('API Keys'), icon: KeyRound },
+    { to: '/playground', label: t('Playground'), icon: SquareTerminal },
+    { to: '/pricing', label: t('Model library'), icon: Boxes },
+    { to: '/channels', label: t('Channels'), icon: Network },
+  ] as const
+
   return (
-    <section aria-label={t('Quick actions')} className='stolas-launch-actions'>
-      <div className='stolas-launch-action stolas-launch-canvas'>
-        <h2 className='flex items-center gap-2 text-sm font-semibold'>
-          <HugeiconsIcon
-            icon={Film01Icon}
-            className='text-primary size-5 shrink-0'
-            aria-hidden='true'
-          />
-          {t('Infinite Canvas')}
-        </h2>
-        <CanvasEntry className='h-8 px-3 text-xs' />
+    <section
+      aria-label={t('Quick actions')}
+      className='grid min-w-0 grid-cols-1 gap-4 @3xl/overview:grid-cols-[5fr_7fr]'
+    >
+      <div className='bg-card relative isolate flex min-w-0 flex-col items-start justify-between gap-5 overflow-hidden rounded-xl border p-5'>
+        <img
+          src='/stolas/art/collection/home/birds-in-flight.webp'
+          alt=''
+          width={960}
+          height={320}
+          className='pointer-events-none absolute inset-0 -z-10 size-full [mask-image:linear-gradient(95deg,transparent_8%,rgba(0,0,0,0.17)_44%,black_90%)] object-cover object-right dark:opacity-70'
+        />
+        <div className='max-w-[66%]'>
+          <h2 className='stolas-editorial text-xl leading-7'>
+            {t('Infinite Canvas')}
+          </h2>
+          <p className='mt-1 max-w-64 text-sm leading-relaxed text-pretty'>
+            {t('Arrange scripts, images and video on one canvas.')}
+          </p>
+        </div>
+        <CanvasEntry className='h-auto min-h-9 max-w-full py-1.5 whitespace-normal' />
       </div>
-      <div className='stolas-launch-action'>
-        <h2 className='flex items-center gap-2 text-sm font-semibold'>
-          <HugeiconsIcon
-            icon={CodeIcon}
-            className='text-primary size-5 shrink-0'
-            aria-hidden='true'
-          />
+      <div className='bg-card @container/api flex min-w-0 flex-col justify-between gap-3 rounded-xl border p-5'>
+        <h2 className='stolas-editorial text-xl leading-7'>
           {t('API access')}
         </h2>
-        <div className='flex flex-wrap items-center gap-2'>
-          <Button
-            role='link'
-            size='sm'
-            variant='outline'
-            render={<Link to='/keys' />}
-          >
-            {t('API Keys')}
-          </Button>
-          <Button
-            role='link'
-            size='sm'
-            variant='ghost'
-            render={<Link to='/playground' />}
-          >
-            {t('Playground')}
-          </Button>
-          <Button
-            role='link'
-            size='sm'
-            variant='ghost'
-            render={<Link to='/pricing' />}
-          >
-            {t('Model Square')}
-          </Button>
-          {isAdmin && (
-            <Button
-              role='link'
-              size='sm'
-              variant='ghost'
-              render={<Link to='/channels' />}
-            >
-              {t('Channels')}
-            </Button>
-          )}
-        </div>
-        <div className='bg-muted/50 flex w-full min-w-0 items-center gap-2 rounded-md py-0.5 ps-2 pe-1'>
-          <span className='text-muted-foreground shrink-0 text-xs'>
+        <div className='bg-muted flex min-w-0 items-center gap-3 rounded-lg py-1 ps-3 pe-1'>
+          <span className='text-muted-foreground hidden shrink-0 border-e pe-3 text-xs @xs/api:inline'>
             {t('Base URL')}
           </span>
-          <code className='min-w-0 flex-1 truncate text-xs' title={apiBaseUrl}>
-            {apiBaseUrl}
+          <code
+            className='min-w-0 flex-1 truncate text-[0.8125rem]'
+            title={props.apiBaseUrl}
+          >
+            {props.apiBaseUrl}
           </code>
-          <CopyButton
-            value={apiBaseUrl}
-            className='size-8'
-            aria-label={t('Copy API URL')}
-          />
+          <CopyButton value={props.apiBaseUrl} tooltip={t('Copy API URL')} />
+        </div>
+        <div className='flex flex-wrap gap-2'>
+          {actions.map((action) => {
+            if (action.to === '/channels' && !props.isAdmin) return null
+            return (
+              <Button
+                key={action.to}
+                role='link'
+                size='sm'
+                variant='outline'
+                className='h-8 gap-1.5'
+                render={<Link to={action.to} />}
+              >
+                <action.icon data-icon='inline-start' aria-hidden='true' />
+                {action.label}
+              </Button>
+            )
+          })}
         </div>
       </div>
     </section>
