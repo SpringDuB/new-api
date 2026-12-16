@@ -3,6 +3,7 @@ package common
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"io"
 	"net/http"
 	"net/mail"
@@ -33,11 +34,18 @@ func ValidateResendConfiguration(apiKey, from string) error {
 	return nil
 }
 
+type resendEmailAttachment struct {
+	Filename    string `json:"filename"`
+	Content     string `json:"content"`
+	ContentID   string `json:"content_id,omitempty"`
+	ContentType string `json:"content_type,omitempty"`
+}
+
 // API contract: https://resend.com/docs/api-reference/emails/send-email
 // OWASP Authentication / Session Management / Forgot Password cheat sheets:
 // do not expose credentials, verification codes or reset links in errors/logs.
 // This transport does not change token expiry, single-use or session rules.
-func sendResendEmail(apiKey, from, subject, receiver, content string) error {
+func sendResendEmail(apiKey, from, subject, receiver, content string, includeInlineLogo bool) error {
 	if err := ValidateResendConfiguration(apiKey, from); err != nil {
 		return err
 	}
@@ -54,12 +62,22 @@ func sendResendEmail(apiKey, from, subject, receiver, content string) error {
 		}
 		to = append(to, recipient.Address)
 	}
+	attachments := []resendEmailAttachment(nil)
+	if includeInlineLogo {
+		attachments = append(attachments, resendEmailAttachment{
+			Filename:    "stolas-brand-lockup.png",
+			Content:     base64.StdEncoding.EncodeToString(stolasEmailLogo),
+			ContentID:   stolasEmailLogoContentID,
+			ContentType: "image/png",
+		})
+	}
 	payload, err := Marshal(struct {
-		From    string   `json:"from"`
-		To      []string `json:"to"`
-		Subject string   `json:"subject"`
-		HTML    string   `json:"html"`
-	}{sender.String(), to, subject, content})
+		From        string                  `json:"from"`
+		To          []string                `json:"to"`
+		Subject     string                  `json:"subject"`
+		HTML        string                  `json:"html"`
+		Attachments []resendEmailAttachment `json:"attachments,omitempty"`
+	}{sender.String(), to, subject, content, attachments})
 	if err != nil {
 		return NewMessage("Resend request failed")
 	}

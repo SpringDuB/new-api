@@ -2,15 +2,22 @@ package common
 
 import (
 	"bufio"
+	"bytes"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/base64"
 	"encoding/pem"
 	"fmt"
+	"io"
 	"math/big"
+	"mime"
+	"mime/multipart"
+	"mime/quotedprintable"
 	"net"
+	"net/mail"
 	"net/smtp"
 	"strconv"
 	"strings"
@@ -343,7 +350,24 @@ func TestSendEmailDoesNotAutoUpgradeWhenStartTLSDisabled(t *testing.T) {
 
 	select {
 	case message := <-server.messages:
-		require.Contains(t, message, "<p>123456</p>")
+		parsedMessage, err := mail.ReadMessage(strings.NewReader(message))
+		require.NoError(t, err)
+		mediaType, params, err := mime.ParseMediaType(parsedMessage.Header.Get("Content-Type"))
+		require.NoError(t, err)
+		require.Equal(t, "multipart/related", mediaType)
+		multipartReader := multipart.NewReader(parsedMessage.Body, params["boundary"])
+		htmlPart, err := multipartReader.NextPart()
+		require.NoError(t, err)
+		htmlContent, err := io.ReadAll(quotedprintable.NewReader(htmlPart))
+		require.NoError(t, err)
+		require.Contains(t, string(htmlContent), `src="cid:stolas-brand-lockup"`)
+		require.Contains(t, string(htmlContent), "<p>123456</p>")
+		logoPart, err := multipartReader.NextPart()
+		require.NoError(t, err)
+		require.Equal(t, "<stolas-brand-lockup>", logoPart.Header.Get("Content-ID"))
+		logoContent, err := io.ReadAll(base64.NewDecoder(base64.StdEncoding, logoPart))
+		require.NoError(t, err)
+		require.True(t, bytes.HasPrefix(logoContent, []byte{0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A}))
 	case <-time.After(2 * time.Second):
 		t.Fatal("timed out waiting for SMTP DATA")
 	}

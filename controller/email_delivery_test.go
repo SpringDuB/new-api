@@ -1,6 +1,7 @@
 package controller
 
 import (
+	"encoding/base64"
 	"errors"
 	"io"
 	"net/http"
@@ -54,20 +55,81 @@ func TestResendDeliversThroughSelectedProvider(t *testing.T) {
 		_, hasDeadline := request.Context().Deadline()
 		assert.True(t, hasDeadline, "email delivery must have a bounded wait")
 		var body struct {
-			From    string   `json:"from"`
-			To      []string `json:"to"`
-			Subject string   `json:"subject"`
-			HTML    string   `json:"html"`
+			From        string   `json:"from"`
+			To          []string `json:"to"`
+			Subject     string   `json:"subject"`
+			HTML        string   `json:"html"`
+			Attachments []struct {
+				Filename    string `json:"filename"`
+				Content     string `json:"content"`
+				ContentID   string `json:"content_id"`
+				ContentType string `json:"content_type"`
+			} `json:"attachments"`
 		}
 		require.NoError(t, common.DecodeJson(request.Body, &body))
 		assert.Equal(t, `"New API" <sender@example.com>`, body.From)
 		assert.Equal(t, []string{"one@example.com", "two@example.com"}, body.To)
 		assert.Equal(t, "验证码", body.Subject)
-		assert.Equal(t, "<p>123456</p>", body.HTML)
+		assert.Contains(t, body.HTML, "<!doctype html>")
+		assert.Contains(t, body.HTML, "New API")
+		assert.Contains(t, body.HTML, `src="cid:stolas-brand-lockup"`)
+		assert.Contains(t, body.HTML, "40+ AI PROVIDERS")
+		assert.Contains(t, body.HTML, "<p>123456</p>")
+		assert.NotContains(t, body.HTML, ">N</span>")
+		require.Len(t, body.Attachments, 1)
+		assert.Equal(t, "stolas-brand-lockup.png", body.Attachments[0].Filename)
+		assert.Equal(t, "stolas-brand-lockup", body.Attachments[0].ContentID)
+		assert.Equal(t, "image/png", body.Attachments[0].ContentType)
+		logo, err := base64.StdEncoding.DecodeString(body.Attachments[0].Content)
+		require.NoError(t, err)
+		assert.Equal(t, []byte{0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A}, logo[:8])
 		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"id":"email-test-id"}`)), Header: make(http.Header)}, nil
 	})
 	require.NoError(t, common.SendEmail("验证码", "one@example.com; two@example.com", "<p>123456</p>"))
 	assert.Equal(t, 1, calls, "no SMTP configuration is needed and no duplicate request is made")
+}
+
+func TestResendEmailUsesSafeConfiguredBranding(t *testing.T) {
+	configureEmailDelivery(t, map[string]string{"EmailProvider": "resend", "ResendApiKey": "test-key", "ResendFrom": "New API <sender@example.com>"})
+	originalSystemName, originalLogo := common.SystemName, common.Logo
+	common.SystemName = `New <script>alert("brand")</script> & API`
+	common.Logo = ""
+	t.Cleanup(func() { common.SystemName, common.Logo = originalSystemName, originalLogo })
+
+	for _, test := range []struct {
+		name, logo, logoHTML string
+		hasInlineLogo        bool
+	}{
+		{"configured URL is escaped", `https://cdn.example/logo.png?theme=dark&v=1`, `src="https://cdn.example/logo.png?theme=dark&amp;v=1"`, false},
+		{"unsafe URL uses embedded brand logo", `javascript:alert(1)`, `src="cid:stolas-brand-lockup"`, true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			common.Logo = test.logo
+			http.DefaultTransport = emailHTTPTransport(func(request *http.Request) (*http.Response, error) {
+				var body struct {
+					HTML        string `json:"html"`
+					Attachments []struct {
+						ContentID string `json:"content_id"`
+					} `json:"attachments"`
+				}
+				require.NoError(t, common.DecodeJson(request.Body, &body))
+				assert.Contains(t, body.HTML, `New &lt;script&gt;alert(&#34;brand&#34;)&lt;/script&gt; &amp; API`)
+				assert.Contains(t, body.HTML, test.logoHTML)
+				assert.NotContains(t, body.HTML, `javascript:`)
+				assert.Contains(t, body.HTML, `<p>123456</p>`)
+				assert.NotContains(t, body.HTML, `>N</span>`)
+				if test.hasInlineLogo {
+					require.Len(t, body.Attachments, 1)
+					assert.Equal(t, "stolas-brand-lockup", body.Attachments[0].ContentID)
+				} else {
+					assert.Empty(t, body.Attachments)
+				}
+				return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(`{"id":"email-test-id"}`)), Header: make(http.Header)}, nil
+			})
+
+			require.NoError(t, common.SendEmail("verification", "one@example.com", "<p>123456</p>"))
+		})
+	}
 }
 
 func TestResendFailuresDoNotRetryFallbackOrExposeSensitiveContent(t *testing.T) {
