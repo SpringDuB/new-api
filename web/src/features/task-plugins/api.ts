@@ -312,12 +312,13 @@ export async function getLecAPIMonitor(signal?: AbortSignal) {
 }
 
 export async function updateLecAPIMonitor(
-  action: 'enable' | 'disable' | 'sync',
-  channel: number
+  request:
+    | { action: 'enable' | 'disable' | 'sync'; channel_id: number }
+    | { action: 'interval'; interval: number }
 ) {
   const response = await api.post<ApiResponse<LecAPIMonitorState>>(
     '/api/plugin/task/lecapi/monitor',
-    { action, channel_id: channel },
+    request,
     { ...mutationConfig, timeout: 50000 }
   )
   return requireSuccess(response.data)

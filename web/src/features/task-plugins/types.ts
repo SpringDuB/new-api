@@ -272,6 +272,8 @@ export type LecAPIModel = {
   rates: Array<{ label: string; unit: string; cost: number; sale: number }>
 }
 export type LecAPIMonitorState = {
+  interval: number
+  next_check_at: number
   channel_id: number
   enabled: boolean
   checked_at: number
@@ -284,6 +286,7 @@ export type LecAPIMonitorState = {
   problem?: string
 }
 export type LecAPISnapshot = {
+  server_time: number
   monitor: LecAPIMonitorState
   models: LecAPIModel[]
   version: string

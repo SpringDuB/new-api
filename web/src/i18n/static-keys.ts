@@ -907,6 +907,8 @@ export const STATIC_I18N_KEYS = [
   'Channel priorities changed. Refresh and try again.',
   'Invalid channel priority move',
   'Channel priority is outside the sortable range',
+  // LecAPI schedule form and API validation.
+  'The sync interval must be between 30 seconds and 7 days.',
   // Model documentation parameter labels.
   'Video duration',
   'Output resolution',

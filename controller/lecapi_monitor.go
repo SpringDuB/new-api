@@ -28,8 +28,12 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-const lecAPIMonitorOption = "LecAPIMonitor"
-const lecAPICheckInterval = time.Minute
+const (
+	lecAPIMonitorOption   = "LecAPIMonitor"
+	lecAPIDefaultInterval = 5 * 60 // seconds
+	lecAPIMinInterval     = 30
+	lecAPIMaxInterval     = 7 * 24 * 60 * 60
+)
 
 var lecAPISyncLock sync.Mutex
 var lecAPIWire = regexp.MustCompile(`(?i)^[a-z0-9][a-z0-9_.-]{0,126}$`)
@@ -39,6 +43,8 @@ type lecAPIMonitor struct {
 	saved     string   // Original option value, used to discard stale checks from another node.
 	ChannelID int      `json:"channel_id"`
 	Enabled   bool     `json:"enabled"`
+	Interval  int64    `json:"interval"`
+	NextCheck int64    `json:"next_check_at"`
 	Checked   int64    `json:"checked_at"`
 	Succeeded int64    `json:"succeeded_at"`
 	Changed   int64    `json:"changed_at"`
@@ -75,6 +81,14 @@ func readLecAPIMonitor() (lecAPIMonitor, error) {
 			return state, err
 		}
 	}
+	// Legacy options only store the last check. A deadline relative to the
+	// current read would be postponed indefinitely on each scheduler wakeup.
+	if state.Interval < lecAPIMinInterval || state.Interval > lecAPIMaxInterval {
+		state.Interval = lecAPIDefaultInterval
+	}
+	if state.Enabled && state.NextCheck == 0 {
+		state.NextCheck = state.Checked + state.Interval
+	}
 	return state, nil
 }
 
@@ -102,16 +116,21 @@ func GetLecAPIMonitor(c *gin.Context) {
 		}
 		slices.SortFunc(rows, func(a, b lecAPICatalogRow) int { return strings.Compare(a.ID, b.ID) })
 	}
-	common.ApiSuccess(c, gin.H{"monitor": state, "models": rows, "version": version, "interval": int(lecAPICheckInterval.Seconds())})
+	common.ApiSuccess(c, gin.H{"monitor": state, "models": rows, "version": version, "interval": state.Interval, "server_time": time.Now().Unix()})
 }
 
 func UpdateLecAPIMonitor(c *gin.Context) {
 	var request struct {
 		ChannelID int    `json:"channel_id"`
 		Action    string `json:"action"`
+		Interval  int64  `json:"interval"`
 	}
-	if c.ShouldBindJSON(&request) != nil || !slices.Contains([]string{"enable", "disable", "sync"}, request.Action) {
+	if c.ShouldBindJSON(&request) != nil || !slices.Contains([]string{"enable", "disable", "sync", "interval"}, request.Action) {
 		common.ApiErrorT(c, "Invalid request")
+		return
+	}
+	if request.Action == "interval" && (request.Interval < lecAPIMinInterval || request.Interval > lecAPIMaxInterval) {
+		common.ApiErrorT(c, "The sync interval must be between 30 seconds and 7 days.")
 		return
 	}
 	if !lecAPISyncLock.TryLock() {
@@ -124,16 +143,23 @@ func UpdateLecAPIMonitor(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
-	if request.Action == "disable" {
+	switch request.Action {
+	case "interval":
+		if request.Interval != state.Interval {
+			state.Interval = request.Interval
+			state.scheduleNext()
+		}
+	case "disable":
 		state.Enabled = false
-	} else {
+		state.NextCheck = 0
+	case "enable", "sync":
 		id := request.ChannelID
 		if _, err := lecAPISource(id); err != nil || state.Enabled && id != state.ChannelID {
 			common.ApiErrorT(c, "This channel is unavailable for the selected plugin")
 			return
 		}
 		if state.ChannelID != id {
-			state = lecAPIMonitor{ChannelID: id, saved: state.saved}
+			state = lecAPIMonitor{ChannelID: id, Interval: state.Interval, saved: state.saved}
 		}
 		if request.Action == "enable" {
 			state.Enabled = true
@@ -144,7 +170,7 @@ func UpdateLecAPIMonitor(c *gin.Context) {
 		common.ApiError(c, err)
 		return
 	}
-	recordManageAudit(c, "task_plugin.lecapi."+request.Action, map[string]any{"channel_id": state.ChannelID, "problem": state.Problem, "changed_at": state.Changed})
+	recordManageAudit(c, "task_plugin.lecapi."+request.Action, map[string]any{"channel_id": state.ChannelID, "interval": state.Interval, "problem": state.Problem, "changed_at": state.Changed})
 	common.ApiSuccess(c, state)
 }
 
@@ -170,21 +196,43 @@ func (state lecAPIMonitor) save() error {
 	return nil
 }
 
+func (state *lecAPIMonitor) scheduleNext() {
+	if state.Enabled {
+		state.NextCheck = time.Now().Unix() + state.Interval
+	}
+}
+
 func MonitorLecAPI() {
-	for range time.NewTicker(lecAPICheckInterval).C {
-		if !constant.TaskPluginEnabled || !lecAPISyncLock.TryLock() {
-			continue
-		}
-		state, err := readLecAPIMonitor()
-		if err == nil && state.Enabled {
-			state.check(context.Background())
-			err = state.save()
-		}
-		lecAPISyncLock.Unlock()
-		if err != nil {
+	for {
+		time.Sleep(pollLecAPIMonitor())
+	}
+}
+
+func pollLecAPIMonitor() time.Duration {
+	// A schedule saved on any node starts a fresh interval. Re-read the option
+	// by the earliest possible new deadline, but only contact LecAPI when due.
+	const refresh = lecAPIMinInterval * time.Second
+	if !constant.TaskPluginEnabled {
+		return refresh
+	}
+	lecAPISyncLock.Lock()
+	defer lecAPISyncLock.Unlock()
+	state, err := readLecAPIMonitor()
+	if err != nil {
+		common.SysError("Could not read LecAPI monitor status")
+		return refresh
+	}
+	if !state.Enabled {
+		return refresh
+	}
+	if state.NextCheck <= time.Now().Unix() {
+		state.check(context.Background())
+		if err := state.save(); err != nil {
 			common.SysError("Could not persist LecAPI monitor status")
+			return refresh
 		}
 	}
+	return min(refresh, time.Until(time.Unix(state.NextCheck, 0)))
 }
 
 func lecAPISource(id int) (*model.Channel, error) {
@@ -293,6 +341,8 @@ func fetchLecAPICatalog(ctx context.Context, channel *model.Channel) ([][]map[st
 func (state *lecAPIMonitor) check(parent context.Context) {
 	ctx, cancel := context.WithTimeout(parent, 45*time.Second)
 	defer cancel()
+	// Start the interval on completion, including failures and slow responses.
+	defer state.scheduleNext()
 	state.Checked = time.Now().Unix()
 	channel, err := lecAPISource(state.ChannelID)
 	if err != nil {

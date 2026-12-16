@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
@@ -2502,8 +2503,9 @@ func TestLecAPIMonitorDatabaseMatrix(t *testing.T) {
 			override, err := common.Marshal(map[string]string{"lecapi::mg-seedance-2-5": customPrice})
 			require.NoError(t, err)
 			require.NoError(t, config.GlobalConfig.LoadFromDB(map[string]string{billing_setting.PluginBillingExprOption: string(override)}))
-			var phase atomic.Int32
+			var phase, upstreamReads atomic.Int32
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				upstreamReads.Add(1)
 				assert.Equal(t, "Bearer test-catalog-key", r.Header.Get("Authorization"))
 				step := phase.Load()
 				if step == 3 {
@@ -2551,6 +2553,34 @@ func TestLecAPIMonitorDatabaseMatrix(t *testing.T) {
 				Message string
 				Data    lecAPIMonitor
 			}
+			var snapshot struct {
+				Success bool
+				Data    struct {
+					Monitor    lecAPIMonitor
+					Interval   int64
+					ServerTime int64 `json:"server_time"`
+				}
+			}
+			modelManagementRequest(t, GetLecAPIMonitor, "GET", "/monitor", nil, &snapshot)
+			require.True(t, snapshot.Success)
+			assert.Equal(t, int64(300), snapshot.Data.Interval)
+			assert.Zero(t, snapshot.Data.Monitor.NextCheck)
+			for _, interval := range []any{nil, -1, 0, 29, 30.5, 604801} {
+				modelManagementRequest(t, UpdateLecAPIMonitor, "POST", "/monitor", gin.H{"action": "interval", "interval": interval}, &reply)
+				require.False(t, reply.Success, "invalid interval %v", interval)
+			}
+			// An installation with an old option must not keep postponing its first check.
+			require.NoError(t, db.Create(&model.Option{Key: lecAPIMonitorOption, Value: `{"enabled":true,"checked_at":1000}`}).Error)
+			legacy, err := readLecAPIMonitor()
+			require.NoError(t, err)
+			assert.Equal(t, int64(1300), legacy.NextCheck)
+			modelManagementRequest(t, UpdateLecAPIMonitor, "POST", "/monitor", gin.H{"action": "disable"}, &reply)
+			require.True(t, reply.Success, reply.Message)
+			modelManagementRequest(t, UpdateLecAPIMonitor, "POST", "/monitor", gin.H{"action": "interval", "interval": 604800}, &reply)
+			require.True(t, reply.Success, reply.Message)
+			assert.False(t, reply.Data.Enabled)
+			assert.Zero(t, reply.Data.NextCheck)
+			assert.Zero(t, upstreamReads.Load())
 			modelManagementRequest(t, UpdateLecAPIMonitor, "POST", "/monitor", gin.H{"action": "enable", "channel_id": ch.Id}, &reply)
 			require.True(t, reply.Success, reply.Message)
 			require.Empty(t, reply.Data.Problem)
@@ -2571,6 +2601,40 @@ func TestLecAPIMonitorDatabaseMatrix(t *testing.T) {
 			assert.Contains(t, updated.GetModels(), public)
 			assert.NotContains(t, updated.GetModels(), "sd25-720p-per-video-4")
 			before := loaded.Meta.Version
+			assert.Equal(t, int64(604800), state.Interval)
+			assert.GreaterOrEqual(t, state.NextCheck, state.Checked+604800)
+			reads := upstreamReads.Load()
+			// Saving an interval starts a new countdown without contacting the provider,
+			// discarding history, changing the channel or publishing a configuration.
+			start := time.Now().Unix()
+			modelManagementRequest(t, UpdateLecAPIMonitor, "POST", "/monitor", gin.H{"action": "interval", "interval": 30}, &reply)
+			require.True(t, reply.Success, reply.Message)
+			modelManagementRequest(t, GetLecAPIMonitor, "GET", "/monitor", nil, &snapshot)
+			require.True(t, snapshot.Success)
+			assert.Equal(t, int64(30), snapshot.Data.Interval)
+			assert.GreaterOrEqual(t, snapshot.Data.Monitor.NextCheck, start+30)
+			assert.LessOrEqual(t, snapshot.Data.Monitor.NextCheck, snapshot.Data.ServerTime+30)
+			assert.Equal(t, ch.Id, snapshot.Data.Monitor.ChannelID)
+			assert.Equal(t, state.Checked, snapshot.Data.Monitor.Checked)
+			assert.Equal(t, state.Added, snapshot.Data.Monitor.Added)
+			pollLecAPIMonitor()
+			assert.Equal(t, reads, upstreamReads.Load())
+			active, err := model.GetTaskPluginVersion("lecapi", "")
+			require.NoError(t, err)
+			assert.Equal(t, before, active.Version)
+			// Simulate restart after a missed deadline, then an upstream failure.
+			state, err = readLecAPIMonitor()
+			require.NoError(t, err)
+			state.NextCheck = 1
+			require.NoError(t, state.save())
+			phase.Store(3)
+			pollLecAPIMonitor()
+			state, err = readLecAPIMonitor()
+			require.NoError(t, err)
+			assert.Equal(t, "credentials", state.Problem)
+			assert.GreaterOrEqual(t, state.NextCheck, state.Checked+30)
+			pollLecAPIMonitor()
+			assert.Equal(t, reads+1, upstreamReads.Load())
 			for _, step := range []int32{0, 3, 4, 1, 2} {
 				phase.Store(step)
 				state.check(t.Context())
@@ -2623,10 +2687,6 @@ func TestLecAPIMonitorDatabaseMatrix(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, updated.Models, unchanged.Models)
 			jsplugin.DefaultRegistry.Unregister("lecapi")
-			var snapshot struct {
-				Success bool
-				Data    struct{ Monitor lecAPIMonitor }
-			}
 			modelManagementRequest(t, GetLecAPIMonitor, "GET", "/monitor", nil, &snapshot)
 			require.True(t, snapshot.Success)
 			assert.True(t, snapshot.Data.Monitor.Enabled)
@@ -2637,6 +2697,8 @@ func TestLecAPIMonitorDatabaseMatrix(t *testing.T) {
 			state, err = readLecAPIMonitor()
 			require.NoError(t, err)
 			assert.False(t, state.Enabled)
+			assert.Zero(t, state.NextCheck)
+			assert.Equal(t, int64(30), state.Interval)
 		})
 	}
 }

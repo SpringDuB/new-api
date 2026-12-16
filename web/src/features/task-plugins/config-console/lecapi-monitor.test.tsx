@@ -17,13 +17,14 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { render, screen, waitFor } from '@testing-library/react'
+import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { expect, test, vi } from 'vitest'
 
 import { api } from '@/lib/api'
 
 import { LecAPIMonitor } from './lecapi-monitor'
+import { LecAPISchedule } from './lecapi-schedule'
 
 test('LecAPI sync uses the saved channel, keeps the catalog on error and displays per-unit prices', async () => {
   const user = userEvent.setup()
@@ -32,6 +33,8 @@ test('LecAPI sync uses the saved channel, keeps the catalog on error and display
   })
   const state = {
     enabled: false,
+    interval: 300,
+    next_check_at: 0,
     channel_id: 0,
     checked_at: 0,
     succeeded_at: 0,
@@ -57,14 +60,25 @@ test('LecAPI sync uses the saved channel, keeps the catalog on error and display
       success: true,
       data: url.endsWith('/catalog-channels')
         ? [{ id: 21, name: 'LecAPI' }]
-        : { monitor: { ...state }, models, interval: 60, version: '1.34.1' },
+        : {
+            monitor: { ...state },
+            models,
+            interval: state.interval,
+            server_time: 10000,
+            version: '1.34.2',
+          },
     },
   }))
   const post = vi.spyOn(api, 'post').mockImplementation(async (_url, body) => {
-    const { action } = body as { action: string }
-    state.enabled = action !== 'disable'
-    state.channel_id = 21
-    state.problem = action === 'sync' ? 'incomplete' : ''
+    const { action, interval } = body as { action: string; interval: number }
+    if (action === 'interval') {
+      state.interval = interval
+    } else {
+      state.enabled = action !== 'disable'
+      state.channel_id = 21
+      state.problem = action === 'sync' ? 'incomplete' : ''
+    }
+    state.next_check_at = state.enabled ? 10000 + state.interval : 0
     return { data: { success: true, data: { ...state } } }
   })
   try {
@@ -79,6 +93,33 @@ test('LecAPI sync uses the saved channel, keeps the catalog on error and display
     expect(screen.getByText(/0\.15/)).toBeInTheDocument()
     expect(screen.getByText(/0\.06/)).toBeInTheDocument()
     const toggle = screen.getByRole('switch')
+    const amount = screen.getByRole('spinbutton', { name: 'Sync interval' })
+    const unit = screen.getByRole('combobox', { name: 'Interval unit' })
+    const save = screen.getByRole('button', { name: 'Save' })
+    expect(amount).toHaveValue(5)
+    expect(unit).toHaveDisplayValue('minutes')
+    expect(save).toBeDisabled()
+    expect(screen.queryByRole('timer')).not.toBeInTheDocument()
+    await user.selectOptions(unit, 'seconds')
+    expect(
+      await screen.findByText(/between 30 seconds and 7 days/)
+    ).toBeVisible()
+    expect(amount).toHaveAttribute('aria-invalid', 'true')
+    expect(save).toBeDisabled()
+    await user.clear(amount)
+    await user.type(amount, '30')
+    await waitFor(() => expect(save).toBeEnabled())
+    await user.keyboard('{Enter}')
+    await waitFor(() =>
+      expect(post).toHaveBeenCalledWith(
+        '/api/plugin/task/lecapi/monitor',
+        { action: 'interval', interval: 30 },
+        expect.anything()
+      )
+    )
+    await waitFor(() => expect(toggle).toBeEnabled())
+    expect(toggle).not.toBeChecked()
+    expect(screen.queryByRole('timer')).not.toBeInTheDocument()
     await user.click(toggle)
     await waitFor(() => expect(toggle).toBeChecked())
     expect(post).toHaveBeenCalledWith(
@@ -86,6 +127,30 @@ test('LecAPI sync uses the saved channel, keeps the catalog on error and display
       { channel_id: 21, action: 'enable' },
       expect.anything()
     )
+    expect(
+      await screen.findByRole('timer', { name: 'Next sync' })
+    ).toHaveTextContent('00:00:30')
+    const nextAmount = screen.getByRole('spinbutton', { name: 'Sync interval' })
+    await user.clear(nextAmount)
+    await user.type(nextAmount, '2')
+    await user.selectOptions(
+      screen.getByRole('combobox', { name: 'Interval unit' }),
+      'hours'
+    )
+    await act(async () => {
+      await client.refetchQueries()
+    })
+    expect(nextAmount).toHaveValue(2)
+    await user.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() =>
+      expect(screen.getByRole('timer')).toHaveTextContent('02:00:00')
+    )
+    expect(post).toHaveBeenLastCalledWith(
+      '/api/plugin/task/lecapi/monitor',
+      { action: 'interval', interval: 7200 },
+      expect.anything()
+    )
+    expect(toggle).toBeChecked()
     await user.click(screen.getByRole('button', { name: 'Sync now' }))
     expect(await screen.findByRole('alert')).toHaveTextContent(
       'Incomplete upstream catalog'
@@ -93,6 +158,7 @@ test('LecAPI sync uses the saved channel, keeps the catalog on error and display
     expect(screen.getByText('mg-seedance-2-5')).toBeInTheDocument()
     await user.click(toggle)
     await waitFor(() => expect(toggle).not.toBeChecked())
+    expect(screen.queryByRole('timer')).not.toBeInTheDocument()
     await user.type(
       screen.getByRole('textbox', { name: 'Search models' }),
       'not-in-catalog'
@@ -103,5 +169,36 @@ test('LecAPI sync uses the saved channel, keeps the catalog on error and display
     post.mockRestore()
     get.mockRestore()
     client.clear()
+  }
+})
+
+test('the countdown follows the server deadline and stops while waiting for a fresh schedule', () => {
+  vi.useFakeTimers()
+  const props = {
+    interval: 60,
+    disabled: false,
+    saving: false,
+    onSave: vi.fn(),
+  }
+  try {
+    const view = render(
+      <LecAPISchedule {...props} deadline={Date.now() + 2000} />
+    )
+    const timer = screen.getByRole('timer', { name: 'Next sync' })
+    expect(timer).toHaveTextContent('00:00:02')
+    act(() => {
+      vi.advanceTimersByTime(1000)
+    })
+    expect(timer).toHaveTextContent('00:00:01')
+    act(() => {
+      vi.advanceTimersByTime(1000)
+    })
+    expect(timer).toHaveTextContent('Waiting')
+    view.rerender(<LecAPISchedule {...props} deadline={Date.now() + 60000} />)
+    expect(timer).toHaveTextContent('00:01:00')
+    expect(props.onSave).not.toHaveBeenCalled()
+    view.unmount()
+  } finally {
+    vi.useRealTimers()
   }
 })

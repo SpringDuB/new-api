@@ -22,6 +22,7 @@ import {
 } from '../api'
 import { refreshOfferQueries } from '../lib/offer-prices'
 import { LecAPIModels } from './lecapi-models'
+import { LecAPISchedule } from './lecapi-schedule'
 
 const monitorKey = ['task-plugin-monitor', 'lecapi']
 
@@ -37,8 +38,13 @@ export function LecAPIMonitor() {
   const query = useQuery({
     queryKey: monitorKey,
     queryFn: ({ signal }) => getLecAPIMonitor(signal),
-    refetchInterval: (query) =>
-      query.state.data?.monitor.enabled ? 15000 : false,
+    refetchInterval: ({ state: { data } }) => {
+      if (!data?.monitor.enabled) return false
+      const remaining = data.monitor.next_check_at - data.server_time
+      // Recheck just after the deadline instead of leaving the timer at zero.
+      if (remaining > 0) return Math.min(15000, (remaining + 1) * 1000)
+      return remaining > -45 ? 3000 : 15000
+    },
     retry: false,
   })
   const state = query.data?.monitor
@@ -48,17 +54,20 @@ export function LecAPIMonitor() {
   if (!selected && choices.length === 1) selected = String(choices[0].id)
   const valid = choices.some((channel) => String(channel.id) === selected)
   const update = useMutation({
-    mutationFn: (action: 'enable' | 'disable' | 'sync') =>
-      updateLecAPIMonitor(action, Number(selected)),
-    onSuccess: async (result, action) => {
+    mutationFn: updateLecAPIMonitor,
+    onSuccess: async (result, { action }) => {
       await client.invalidateQueries({ queryKey: monitorKey })
+      if (action === 'interval') {
+        toast.success(t('Setting saved'))
+        return
+      }
       if (action === 'disable') return
       if (!result.problem) {
         toast.success(t('Sync completed'))
         await refreshOfferQueries(client, 'lecapi')
       }
     },
-    onError: handleServerError,
+    onError: (error) => handleServerError(error),
   })
   if (query.isError || channels.isError) {
     return (
@@ -82,6 +91,9 @@ export function LecAPIMonitor() {
       'Could not publish the catalog. Check model pricing and channel mappings.'
     ),
   }
+  const saving = update.isPending && update.variables.action === 'interval'
+  const syncing =
+    update.isPending && !saving && update.variables.action !== 'disable'
   const locale = toIntlLocale(i18n.language)
   const timestamp = (value: number) => (value ? formatTimestamp(value) : '—')
   const changes = [
@@ -110,26 +122,43 @@ export function LecAPIMonitor() {
             <Switch
               checked={state.enabled}
               disabled={update.isPending || (!state.enabled && !valid)}
-              onCheckedChange={(on) => update.mutate(on ? 'enable' : 'disable')}
+              onCheckedChange={(on) =>
+                update.mutate({
+                  action: on ? 'enable' : 'disable',
+                  channel_id: Number(selected),
+                })
+              }
             />
             {t('Auto sync')}
           </label>
           <Button
             className='ml-auto'
             disabled={update.isPending || !valid}
-            onClick={() => update.mutate('sync')}
+            onClick={() =>
+              update.mutate({ action: 'sync', channel_id: Number(selected) })
+            }
           >
-            <RefreshCw
-              className={update.isPending ? 'animate-spin' : undefined}
-            />
-            {update.isPending ? t('Syncing...') : t('Sync now')}
+            <RefreshCw className={syncing ? 'animate-spin' : undefined} />
+            {syncing ? t('Syncing...') : t('Sync now')}
           </Button>
         </div>
+        <LecAPISchedule
+          key={query.data.interval}
+          interval={query.data.interval}
+          deadline={
+            state.enabled && state.next_check_at
+              ? query.dataUpdatedAt +
+                (state.next_check_at - query.data.server_time) * 1000
+              : null
+          }
+          disabled={update.isPending}
+          saving={saving}
+          onSave={(interval) => update.mutate({ action: 'interval', interval })}
+        />
         <div className='text-muted-foreground space-y-1 text-sm'>
           <p>
             {t(
-              'Every {{seconds}} seconds, sync model additions, price changes and removals to the plugin and selected channel.',
-              { seconds: formatNumber(query.data.interval, locale) }
+              'Auto sync applies model additions, price changes and removals to the plugin and selected channel.'
             )}
           </p>
           <p>
