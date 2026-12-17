@@ -55,6 +55,27 @@ export type PerformanceMetricsData = {
 
 export type SuccessRatePoint = { ts: number; success_rate: number }
 
+export type CatalogMetricHour = {
+  ts: number
+  success_rate: number | null
+  avg_latency_ms?: number
+  status?: 'healthy' | 'degraded' | 'unhealthy'
+}
+
+export type CatalogMetric = {
+  model_name: string
+  avg_latency_ms: number
+  success_rate: number | null
+  recent_success_series?: CatalogMetricHour[]
+  supplemented?: boolean
+}
+
+export type CatalogMetricsData = {
+  success: boolean
+  message?: string
+  data: { window_start: number; window_end: number; models: CatalogMetric[] }
+}
+
 export type PerfModelSummary = {
   model_name: string
   avg_latency_ms: number

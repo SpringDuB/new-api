@@ -272,6 +272,9 @@ export type LecAPIModel = {
   rates: Array<{ label: string; unit: string; cost: number; sale: number }>
 }
 export type LecAPIMonitorState = {
+  metrics_at?: number
+  metrics_models?: number
+  metrics_failed?: boolean
   interval: number
   next_check_at: number
   channel_id: number

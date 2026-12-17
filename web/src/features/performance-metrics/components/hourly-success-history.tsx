@@ -21,11 +21,15 @@ import { useTranslation } from 'react-i18next'
 import { toIntlLocale } from '@/i18n/languages'
 import { cn } from '@/lib/utils'
 
-import { formatUptimePct, getSuccessRateDotClass } from '../lib/format'
-import type { SuccessRatePoint } from '../types'
+import {
+  formatLatency,
+  formatUptimePct,
+  getSuccessRateDotClass,
+} from '../lib/format'
+import type { CatalogMetricHour } from '../types'
 
 export function HourlySuccessHistory(props: {
-  points: SuccessRatePoint[]
+  points: CatalogMetricHour[]
   windowEnd: number
   className: string
   slotClassName?: string
@@ -38,20 +42,36 @@ export function HourlySuccessHistory(props: {
   })
   const latestHour = Math.floor(props.windowEnd / 3600) * 3600
   const points = new Map(
-    props.points
-      .filter(
-        (point) =>
-          Number.isFinite(point.success_rate) &&
-          point.success_rate >= 0 &&
-          point.success_rate <= 100
-      )
-      .map((point) => [Math.floor(point.ts / 3600) * 3600, point.success_rate])
+    props.points.map((point) => [Math.floor(point.ts / 3600) * 3600, point])
   )
+  const health = {
+    healthy: { color: 'bg-emerald-500', label: t('Healthy') },
+    degraded: { color: 'bg-amber-500', label: t('Warning') },
+    unhealthy: { color: 'bg-red-500', label: t('Error') },
+  }
   const slots = Array.from({ length: 24 }, (_, index) => {
     const ts = latestHour - (24 - index - 1) * 3600
-    return { ts, rate: points.get(ts) }
+    const point = points.get(ts)
+    const rate = point?.success_rate
+    const valid =
+      rate != null && Number.isFinite(rate) && rate >= 0 && rate <= 100
+    const status = point?.status && health[point.status]
+    const observed = valid || !!status
+    const details = [clock.format(ts * 1000)]
+    if (status) details.push(status.label)
+    if (valid) details.push(formatUptimePct(rate))
+    if (point?.avg_latency_ms && point.avg_latency_ms > 0) {
+      details.push(formatLatency(point.avg_latency_ms))
+    }
+    return {
+      ts,
+      observed,
+      color: status?.color ?? (valid && getSuccessRateDotClass(rate)),
+      title:
+        details.length > 1 ? details.join(' · ') : t('No recorded requests'),
+    }
   })
-  const observedHours = slots.filter((slot) => slot.rate != null).length
+  const observedHours = slots.filter((slot) => slot.observed).length
   return (
     <div
       className={props.className}
@@ -63,16 +83,9 @@ export function HourlySuccessHistory(props: {
       {slots.map((slot) => (
         <span
           key={slot.ts}
-          data-observed={slot.rate != null}
-          className={cn(
-            props.slotClassName,
-            slot.rate != null && getSuccessRateDotClass(slot.rate)
-          )}
-          title={
-            slot.rate == null
-              ? t('No recorded requests')
-              : `${clock.format(slot.ts * 1000)} · ${formatUptimePct(slot.rate)}`
-          }
+          data-observed={slot.observed}
+          className={cn(props.slotClassName, slot.color)}
+          title={slot.title}
         />
       ))}
     </div>

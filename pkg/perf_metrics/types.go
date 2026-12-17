@@ -62,8 +62,10 @@ type QueryResult struct {
 }
 
 type SuccessRatePoint struct {
-	Ts          int64   `json:"ts"`
-	SuccessRate float64 `json:"success_rate"`
+	// Only the catalog needs the hourly mean. Keep the ordinary summaries unchanged.
+	AvgLatencyMs int64   `json:"-"`
+	Ts           int64   `json:"ts"`
+	SuccessRate  float64 `json:"success_rate"`
 }
 
 type ModelSummary struct {

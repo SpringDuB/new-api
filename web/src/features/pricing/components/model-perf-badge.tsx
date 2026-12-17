@@ -16,23 +16,26 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { Activity } from 'lucide-react'
+import { Activity, Info } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from '@/components/ui/popover'
 import { HourlySuccessHistory } from '@/features/performance-metrics/components/hourly-success-history'
 import {
   formatLatency,
   formatUptimePct,
   getSuccessRateTextClass,
 } from '@/features/performance-metrics/lib/format'
-import type { PerfModelSummary } from '@/features/performance-metrics/types'
-import { toIntlLocale } from '@/i18n/languages'
-import { formatNumber } from '@/lib/format'
+import type { CatalogMetric } from '@/features/performance-metrics/types'
 
 export type CatalogActivity = {
   status: 'pending' | 'error' | 'success'
-  models: ReadonlyMap<string, PerfModelSummary>
+  models: ReadonlyMap<string, CatalogMetric>
   windowEnd?: number
 }
 
@@ -41,14 +44,10 @@ export function ModelPerfBadge(props: {
   modelName: string
   children: ReactNode
 }) {
-  const { t, i18n } = useTranslation()
+  const { t } = useTranslation()
   const { status, models, windowEnd } = props.activity
   const metrics = models.get(props.modelName)
-  const recorded =
-    status === 'success' &&
-    metrics &&
-    (metrics.request_count == null || metrics.request_count > 0)
-  const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
+  const recorded = status === 'success' && metrics
   const rate = metrics?.success_rate
   const validRate = typeof rate === 'number' && rate >= 0 && rate <= 100
   let message = t('No recorded requests')
@@ -65,6 +64,25 @@ export function ModelPerfBadge(props: {
         <div className='text-muted-foreground flex min-w-0 flex-wrap items-center gap-x-1.5 text-xs'>
           <Activity aria-hidden='true' className='size-3.5' />
           {t('Past 24 hours')}
+          {recorded && !metrics.supplemented && (
+            <Popover>
+              <PopoverTrigger
+                aria-label={t('About these metrics')}
+                className='inline-flex size-5 items-center justify-center rounded-sm focus-visible:ring-2'
+              >
+                <Info className='size-3.5' aria-hidden='true' />
+              </PopoverTrigger>
+              <PopoverContent
+                side='top'
+                aria-label={t('About these metrics')}
+                className='text-xs leading-relaxed'
+              >
+                {t(
+                  'Success rate excludes business rejections and includes the current partial hour.'
+                )}
+              </PopoverContent>
+            </Popover>
+          )}
           {!recorded && (
             <span className='before:me-1.5 before:content-["·"]'>
               {message}
@@ -77,18 +95,6 @@ export function ModelPerfBadge(props: {
         <>
           <dl className='stolas-model-metrics'>
             <div>
-              <dt>{t('Requests')}</dt>
-              <dd>
-                {metrics.request_count == null
-                  ? '—'
-                  : formatNumber(metrics.request_count, locale)}
-              </dd>
-            </div>
-            <div
-              title={t(
-                'Success rate excludes business rejections and includes the current partial hour.'
-              )}
-            >
               <dt>{t('Success rate')}</dt>
               <dd
                 className={
@@ -99,7 +105,7 @@ export function ModelPerfBadge(props: {
               </dd>
             </div>
             <div>
-              <dt>{t('Average latency')}</dt>
+              <dt>{t('Average completion time')}</dt>
               <dd>{formatLatency(metrics.avg_latency_ms)}</dd>
             </div>
           </dl>

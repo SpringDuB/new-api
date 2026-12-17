@@ -18,7 +18,21 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { api } from '@/lib/api'
 
-import type { PerformanceMetricsData, PerfSummaryAllData } from './types'
+import type {
+  CatalogMetricsData,
+  PerformanceMetricsData,
+  PerfSummaryAllData,
+} from './types'
+
+export async function getCatalogMetrics(
+  signal?: AbortSignal
+): Promise<CatalogMetricsData> {
+  const res = await api.get<CatalogMetricsData>('/api/perf-metrics/summary', {
+    params: { hours: 24, view: 'catalog' },
+    signal,
+  })
+  return res.data
+}
 
 export async function getPerfMetricsSummary(
   hours = 24,

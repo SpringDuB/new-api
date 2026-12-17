@@ -40,19 +40,30 @@ var lecAPIWire = regexp.MustCompile(`(?i)^[a-z0-9][a-z0-9_.-]{0,126}$`)
 var lecAPILegacyID = regexp.MustCompile(`(?i)^(?:st-gpt-image-2(?:\.6)?|st-image-2\.5|mg-magi-2|lec-.*(?:seedance|sd)-2-[05](?:-.*)?|sd(?:25?|25-flash|2-fast|2-mini)-[0-9]+p-per-video-[0-9.]+|(?:seedance|wan|magi)-[a-z0-9.-]+-per-(?:request|second|token))$`)
 
 type lecAPIMonitor struct {
-	saved     string   // Original option value, used to discard stale checks from another node.
-	ChannelID int      `json:"channel_id"`
-	Enabled   bool     `json:"enabled"`
-	Interval  int64    `json:"interval"`
-	NextCheck int64    `json:"next_check_at"`
-	Checked   int64    `json:"checked_at"`
-	Succeeded int64    `json:"succeeded_at"`
-	Changed   int64    `json:"changed_at"`
-	Added     []string `json:"added"`
-	Updated   []string `json:"updated"`
-	Removed   []string `json:"removed"`
-	Skipped   []string `json:"skipped"`
-	Problem   string   `json:"problem,omitempty"`
+	saved         string                // Original option value, used to discard stale checks from another node.
+	metrics       lecAPIMetricsSnapshot // Stored atomically with the monitor, never returned in monitor responses.
+	MetricsAt     int64                 `json:"metrics_at"`
+	MetricsModels int                   `json:"metrics_models"`
+	MetricsFailed bool                  `json:"metrics_failed"`
+	ChannelID     int                   `json:"channel_id"`
+	Enabled       bool                  `json:"enabled"`
+	Interval      int64                 `json:"interval"`
+	NextCheck     int64                 `json:"next_check_at"`
+	Checked       int64                 `json:"checked_at"`
+	Succeeded     int64                 `json:"succeeded_at"`
+	Changed       int64                 `json:"changed_at"`
+	Added         []string              `json:"added"`
+	Updated       []string              `json:"updated"`
+	Removed       []string              `json:"removed"`
+	Skipped       []string              `json:"skipped"`
+	Problem       string                `json:"problem,omitempty"`
+}
+
+// Keep the original top-level option fields for installations with an existing
+// schedule. The snapshot participates in its compare-and-swap, not plugin versions.
+type savedLecAPIMonitor struct {
+	lecAPIMonitor
+	Snapshot lecAPIMetricsSnapshot `json:"metrics_snapshot,omitempty"`
 }
 
 type lecAPICatalogRow struct {
@@ -76,10 +87,12 @@ func readLecAPIMonitor() (lecAPIMonitor, error) {
 		return state, err
 	}
 	if option.Value != "" {
-		state.saved = option.Value
-		if err := common.UnmarshalJsonStr(option.Value, &state); err != nil {
+		var record savedLecAPIMonitor
+		if err := common.UnmarshalJsonStr(option.Value, &record); err != nil {
 			return state, err
 		}
+		state = record.lecAPIMonitor
+		state.saved, state.metrics = option.Value, record.Snapshot
 	}
 	// Legacy options only store the last check. A deadline relative to the
 	// current read would be postponed indefinitely on each scheduler wakeup.
@@ -175,7 +188,7 @@ func UpdateLecAPIMonitor(c *gin.Context) {
 }
 
 func (state lecAPIMonitor) save() error {
-	data, err := common.Marshal(state)
+	data, err := common.Marshal(savedLecAPIMonitor{lecAPIMonitor: state, Snapshot: state.metrics})
 	if err != nil {
 		return err
 	}
@@ -247,9 +260,16 @@ func lecAPISource(id int) (*model.Channel, error) {
 	return channel, nil
 }
 
-// Use the same saved channel, credential and proxy for all three reads. A public
-// preview may be valid JSON containing just one item, and is never authoritative.
-func fetchLecAPICatalog(ctx context.Context, channel *model.Channel) ([][]map[string]any, error) {
+// All four reads share the selected channel, key, proxy and redirect policy.
+// Anonymous public requests can return just one preview model.
+type lecAPIClient struct {
+	base    *url.URL
+	client  http.Client
+	headers http.Header
+	key     string
+}
+
+func newLecAPIClient(channel *model.Channel) (*lecAPIClient, error) {
 	base := strings.TrimSpace(channel.GetBaseURL())
 	if base == "" {
 		base = "https://api.lecapi.net"
@@ -282,28 +302,39 @@ func fetchLecAPICatalog(ctx context.Context, channel *model.Channel) ([][]map[st
 		return nil, errors.New("channel")
 	}
 	client := http.Client{Transport: shared.Transport, Timeout: 12 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	return &lecAPIClient{base: u, client: client, headers: headers, key: key}, nil
+}
+
+func (api *lecAPIClient) get(ctx context.Context, path string, doc any) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, api.base.JoinPath(path).String(), nil)
+	if err != nil {
+		return errors.New("channel")
+	}
+	req.Header = api.headers.Clone()
+	req.Host = api.headers.Get("Host")
+	req.Header.Set("Accept", "application/json")
+	resp, err := api.client.Do(req)
+	if err != nil {
+		return errors.New("connection")
+	}
+	const limit = 4 << 20
+	body, readErr := io.ReadAll(io.LimitReader(resp.Body, limit+1))
+	resp.Body.Close()
+	if resp.StatusCode == 401 || resp.StatusCode == 403 {
+		return errors.New("credentials")
+	}
+	if resp.StatusCode != http.StatusOK || readErr != nil {
+		return errors.New("connection")
+	}
+	if len(body) > limit || (len(api.key) >= 8 && bytes.Contains(body, []byte(api.key))) || common.Unmarshal(body, doc) != nil {
+		return errors.New("incomplete")
+	}
+	return nil
+}
+
+func (api *lecAPIClient) catalog(ctx context.Context) ([][]map[string]any, error) {
 	var catalogs [][]map[string]any
 	for _, path := range []string{"v1/models", "api/media-models/catalog", "api/pricing"} {
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.JoinPath(path).String(), nil)
-		if err != nil {
-			return nil, errors.New("channel")
-		}
-		req.Header = headers.Clone()
-		req.Host = headers.Get("Host")
-		req.Header.Set("Accept", "application/json")
-		resp, err := client.Do(req)
-		if err != nil {
-			return nil, errors.New("connection")
-		}
-		const limit = 4 << 20
-		body, readErr := io.ReadAll(io.LimitReader(resp.Body, limit+1))
-		resp.Body.Close()
-		if resp.StatusCode == 401 || resp.StatusCode == 403 {
-			return nil, errors.New("credentials")
-		}
-		if resp.StatusCode != http.StatusOK || readErr != nil {
-			return nil, errors.New("connection")
-		}
 		var doc struct {
 			Success *bool            `json:"success"`
 			Preview bool             `json:"preview"`
@@ -311,7 +342,10 @@ func fetchLecAPICatalog(ctx context.Context, channel *model.Channel) ([][]map[st
 			Total   int              `json:"total"`
 			Data    []map[string]any `json:"data"`
 		}
-		if len(body) > limit || (len(key) >= 8 && bytes.Contains(body, []byte(key))) || common.Unmarshal(body, &doc) != nil || doc.Preview || doc.HasMore || doc.Total > len(doc.Data) || (doc.Success == nil && path != "v1/models") || doc.Success != nil && !*doc.Success || len(doc.Data) == 0 {
+		if err := api.get(ctx, path, &doc); err != nil {
+			return nil, err
+		}
+		if doc.Preview || doc.HasMore || doc.Total > len(doc.Data) || (doc.Success == nil && path != "v1/models") || doc.Success != nil && !*doc.Success || len(doc.Data) == 0 {
 			return nil, errors.New("incomplete")
 		}
 		seen := map[string]bool{}
@@ -321,7 +355,7 @@ func fetchLecAPICatalog(ctx context.Context, channel *model.Channel) ([][]map[st
 				field = "model_name"
 			}
 			wire, _ := row[field].(string)
-			if wire == "" || wire == key || seen[wire] || !validModelConfigValue(row, 0) {
+			if wire == "" || wire == api.key || seen[wire] || !validModelConfigValue(row, 0) {
 				return nil, errors.New("incomplete")
 			}
 			if path == "api/media-models/catalog" && (row["kind"] == "image" || row["kind"] == "video") {
@@ -349,7 +383,12 @@ func (state *lecAPIMonitor) check(parent context.Context) {
 		state.Problem = "channel"
 		return
 	}
-	catalogs, err := fetchLecAPICatalog(ctx, channel)
+	api, err := newLecAPIClient(channel)
+	if err != nil {
+		state.Problem = "channel"
+		return
+	}
+	catalogs, err := api.catalog(ctx)
 	if err != nil {
 		state.Problem = err.Error()
 		return
@@ -361,6 +400,9 @@ func (state *lecAPIMonitor) check(parent context.Context) {
 	}
 	state.Problem = ""
 	state.Succeeded = state.Checked
+	// An unchanged catalog still gets fresh metrics. A metrics outage must not
+	// roll back a successful publication or make the model sync look failed.
+	state.syncMetrics(ctx, api)
 }
 
 // Upgrade only known factory releases. A custom driver must never be silently

@@ -64,7 +64,12 @@ export function LecAPIMonitor() {
       if (action === 'disable') return
       if (!result.problem) {
         toast.success(t('Sync completed'))
-        await refreshOfferQueries(client, 'lecapi')
+        await Promise.all([
+          refreshOfferQueries(client, 'lecapi'),
+          client.invalidateQueries({
+            queryKey: ['perf-metrics-summary', 24, 'pricing'],
+          }),
+        ])
       }
     },
     onError: (error) => handleServerError(error),
@@ -177,6 +182,16 @@ export function LecAPIMonitor() {
             {problems[state.problem] ?? t('Sync failed')}
           </p>
         )}
+        {state.metrics_failed && !state.problem && (
+          <p
+            role='status'
+            className='text-sm text-amber-700 dark:text-amber-400'
+          >
+            {t(
+              'Models synced, but performance data could not be refreshed. Cards still use available data from the last 24 hours.'
+            )}
+          </p>
+        )}
         <div
           className='text-muted-foreground flex flex-wrap items-center gap-x-5 gap-y-2 border-t pt-3 text-xs tabular-nums'
           aria-live='polite'
@@ -190,6 +205,13 @@ export function LecAPIMonitor() {
           <span>
             {t('Last successful sync')} · {timestamp(state.succeeded_at)}
           </span>
+          {!!state.metrics_at && (
+            <span>
+              {t('Model performance')} · {timestamp(state.metrics_at)} ·{' '}
+              {t('Models')} {formatNumber(state.metrics_models ?? 0, locale)} /{' '}
+              {formatNumber(query.data.models.length, locale)}
+            </span>
+          )}
         </div>
         {changes.some((change) => change.items?.length) && (
           <details className='text-sm'>

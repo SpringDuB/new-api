@@ -38,6 +38,9 @@ test('LecAPI sync uses the saved channel, keeps the catalog on error and display
     channel_id: 0,
     checked_at: 0,
     succeeded_at: 0,
+    metrics_at: 0,
+    metrics_models: 0,
+    metrics_failed: false,
     changed_at: 0,
     problem: '',
     skipped: [],
@@ -76,6 +79,9 @@ test('LecAPI sync uses the saved channel, keeps the catalog on error and display
     } else {
       state.enabled = action !== 'disable'
       state.channel_id = 21
+      state.metrics_at = 1789387200
+      state.metrics_models = 1
+      state.metrics_failed = action === 'enable'
       state.problem = action === 'sync' ? 'incomplete' : ''
     }
     state.next_check_at = state.enabled ? 10000 + state.interval : 0
@@ -122,6 +128,12 @@ test('LecAPI sync uses the saved channel, keeps the catalog on error and display
     expect(screen.queryByRole('timer')).not.toBeInTheDocument()
     await user.click(toggle)
     await waitFor(() => expect(toggle).toBeChecked())
+    expect(
+      await screen.findByText(/Models synced, but performance data/)
+    ).toBeVisible()
+    expect(screen.getByText(/Model performance ·/)).toHaveTextContent(
+      'Models 1 / 1'
+    )
     expect(post).toHaveBeenCalledWith(
       '/api/plugin/task/lecapi/monitor',
       { channel_id: 21, action: 'enable' },

@@ -21,7 +21,8 @@ func GetPerfMetricsSummary(c *gin.Context) {
 	}
 
 	recentModels := c.QueryArray("recent_model")
-	if len(recentModels) > perfmetrics.MaxRecentModels {
+	catalog := c.Query("view") == "catalog"
+	if len(recentModels) > perfmetrics.MaxRecentModels || catalog && (hours != 24 || len(recentModels) != 0) {
 		common.ApiErrorStatus(c, http.StatusBadRequest, common.NewMessage("Invalid parameters"))
 		return
 	}
@@ -35,6 +36,14 @@ func GetPerfMetricsSummary(c *gin.Context) {
 		return
 	}
 
+	if catalog {
+		common.ApiSuccess(c, gin.H{
+			"window_start": result.WindowStart,
+			"window_end":   result.WindowEnd,
+			"models":       catalogMetrics(result, visibleLecAPIMetrics(c, result.WindowStart)),
+		})
+		return
+	}
 	c.JSON(http.StatusOK, gin.H{
 		"success": true,
 		"data":    result,

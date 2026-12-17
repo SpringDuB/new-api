@@ -20,6 +20,7 @@ import (
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/pkg/billingexpr"
 	"github.com/QuantumNous/new-api/pkg/jsplugin"
+	perfmetrics "github.com/QuantumNous/new-api/pkg/perf_metrics"
 	"github.com/QuantumNous/new-api/plugins"
 	"github.com/QuantumNous/new-api/setting"
 	"github.com/QuantumNous/new-api/setting/billing_setting"
@@ -2476,7 +2477,7 @@ func TestLecAPISyncPricing(t *testing.T) {
 
 func TestLecAPIMonitorRejectsRemoteHTTP(t *testing.T) {
 	channel := &model.Channel{BaseURL: common.GetPointer("http://example.com")}
-	_, err := fetchLecAPICatalog(t.Context(), channel)
+	_, err := newLecAPIClient(channel)
 	require.Error(t, err)
 }
 
@@ -2487,7 +2488,7 @@ func TestLecAPIMonitorDatabaseMatrix(t *testing.T) {
 				t.Skip("set " + dialect.env + " to run this database")
 			}
 			db := modelManagementDB(t, dialect.kind, os.Getenv(dialect.env))
-			require.NoError(t, db.AutoMigrate(&model.TaskPlugin{}, &model.Log{}))
+			require.NoError(t, db.AutoMigrate(&model.TaskPlugin{}, &model.Log{}, &model.PerfMetric{}))
 			cleanupTaskPluginControllerRuntime(t, "lecapi")
 			initial, err := activeTaskModelConfig(t.Context(), "lecapi")
 			require.NoError(t, err)
@@ -2503,10 +2504,36 @@ func TestLecAPIMonitorDatabaseMatrix(t *testing.T) {
 			override, err := common.Marshal(map[string]string{"lecapi::mg-seedance-2-5": customPrice})
 			require.NoError(t, err)
 			require.NoError(t, config.GlobalConfig.LoadFromDB(map[string]string{billing_setting.PluginBillingExprOption: string(override)}))
-			var phase, upstreamReads atomic.Int32
+			var phase, upstreamReads, metricReads, metricPhase atomic.Int32
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				upstreamReads.Add(1)
 				assert.Equal(t, "Bearer test-catalog-key", r.Header.Get("Authorization"))
+				if r.URL.Path == "/api/perf-metrics/public" {
+					metricReads.Add(1)
+					if metricPhase.Load() == 2 {
+						http.Error(w, "unavailable", http.StatusBadGateway)
+						return
+					}
+					rates, durations := make([]any, 24), make([]any, 24)
+					statuses := make([]string, 24)
+					rates[20], durations[20], statuses[20] = 0, 0, "unknown"
+					rates[21], durations[21], statuses[21] = 90, 6000, "healthy"
+					rates[23], durations[23], statuses[23] = 40, 9000, "unhealthy"
+					rows := []gin.H{
+						{"model_name": wire, "success_rate_available": true, "success_rate": 80 - 10*metricPhase.Load(), "avg_latency_ms": 7000, "recent_rates": rates, "recent_latencies_ms": durations, "recent_statuses": statuses},
+						{"model_name": "lec-not-on-this-site", "success_rate": 100},
+						{"model_name": "malformed", "success_rate": "invalid"},
+					}
+					if metricPhase.Load() == 0 {
+						rows = append(rows, gin.H{"model_name": existing, "success_rate": 0, "success_rate_available": true, "avg_latency_ms": 8000})
+					} else {
+						rows = append(rows, gin.H{"model_name": existing, "success_rate": 0, "success_rate_available": false, "recent_rates": make([]any, 24)})
+					}
+					data, err := common.Marshal(gin.H{"success": true, "data": gin.H{"models": rows}})
+					assert.NoError(t, err)
+					_, _ = w.Write(data)
+					return
+				}
 				step := phase.Load()
 				if step == 3 {
 					http.Error(w, "test-catalog-key", http.StatusUnauthorized)
@@ -2603,6 +2630,87 @@ func TestLecAPIMonitorDatabaseMatrix(t *testing.T) {
 			before := loaded.Meta.Version
 			assert.Equal(t, int64(604800), state.Interval)
 			assert.GreaterOrEqual(t, state.NextCheck, state.Checked+604800)
+			require.Equal(t, int32(1), metricReads.Load())
+			require.False(t, state.MetricsFailed)
+			assert.Equal(t, 2, state.MetricsModels)
+			assert.NotZero(t, state.MetricsAt)
+			// Other models may already have process-local traffic. Only check this channel's IDs.
+			const mg = "mg-seedance-2-5"
+			gallery := func() map[string]catalogMetric {
+				t.Helper()
+				var response struct {
+					Success bool
+					Data    struct{ Models []catalogMetric }
+				}
+				result := modelManagementRequest(t, GetPerfMetricsSummary, "GET", "/api/perf-metrics/summary?hours=24&view=catalog", nil, &response)
+				require.True(t, response.Success, result.Body.String())
+				assert.NotContains(t, result.Body.String(), "request_count")
+				assert.NotContains(t, result.Body.String(), wire)
+				assert.NotContains(t, result.Body.String(), "not-on-this-site")
+				cards := make(map[string]catalogMetric)
+				for _, card := range response.Data.Models {
+					require.NotContains(t, cards, card.ModelName)
+					cards[card.ModelName] = card
+				}
+				return cards
+			}
+			cards := gallery()
+			first := cards[public]
+			assert.Equal(t, common.GetPointer(80.0), first.Rate)
+			assert.Equal(t, int64(7000), first.Latency)
+			require.Len(t, first.Series, 2)
+			assert.Equal(t, "unhealthy", first.Series[1].Status)
+			assert.Equal(t, common.GetPointer(0.0), cards[mg].Rate)
+			// A manual refresh of just the metrics must retain missing models and not create a version.
+			metricPhase.Store(1)
+			modelManagementRequest(t, UpdateLecAPIMonitor, "POST", "/monitor", gin.H{"action": "sync", "channel_id": ch.Id}, &reply)
+			require.True(t, reply.Success, reply.Message)
+			require.Equal(t, 1, reply.Data.MetricsModels)
+			cards = gallery()
+			assert.Contains(t, cards, mg)
+			assert.Equal(t, common.GetPointer(70.0), cards[public].Rate)
+			// Upstream outage during a scheduled check: keep the last good per-model snapshot.
+			metricPhase.Store(2)
+			state, err = readLecAPIMonitor()
+			require.NoError(t, err)
+			state.NextCheck = 1
+			require.NoError(t, state.save())
+			pollLecAPIMonitor()
+			state, err = readLecAPIMonitor()
+			require.NoError(t, err)
+			require.Empty(t, state.Problem)
+			assert.True(t, state.MetricsFailed)
+			assert.Equal(t, int32(3), metricReads.Load())
+			require.NoError(t, model.UpsertPerfMetric(&model.PerfMetric{ModelName: public, Group: "default", BucketTs: first.Series[1].Ts, RequestCount: 4, SuccessCount: 3, TotalLatencyMs: 8000}))
+			cards = gallery()
+			assert.Contains(t, cards, mg)
+			mixed := cards[public]
+			assert.Equal(t, common.GetPointer(82.5), mixed.Rate)
+			assert.Equal(t, int64(4000), mixed.Latency)
+			require.Len(t, mixed.Series, 2)
+			assert.Equal(t, common.GetPointer(75.0), mixed.Series[1].Rate)
+			assert.Empty(t, mixed.Series[1].Status)
+			var operations struct{ Data perfmetrics.SummaryAllResult }
+			modelManagementRequest(t, GetPerfMetricsSummary, "GET", "/api/perf-metrics/summary?hours=24", nil, &operations)
+			idx := slices.IndexFunc(operations.Data.Models, func(m perfmetrics.ModelSummary) bool { return m.ModelName == public })
+			require.NotEqual(t, -1, idx)
+			assert.False(t, slices.ContainsFunc(operations.Data.Models, func(m perfmetrics.ModelSummary) bool { return m.ModelName == mg }))
+			assert.Equal(t, int64(4), operations.Data.Models[idx].RequestCount)
+			assert.Equal(t, 75.0, operations.Data.Models[idx].SuccessRate)
+			assert.Equal(t, int64(2000), operations.Data.Models[idx].AvgLatencyMs)
+			// Do not reuse a snapshot when the real source has changed or is offline.
+			require.NoError(t, db.Model(&ch).Update("model_mapping", `{"example-seedance-2-5":"lec-mg-qn-2-5"}`).Error)
+			cards = gallery()
+			assert.Contains(t, cards, mg)
+			assert.Equal(t, common.GetPointer(75.0), cards[public].Rate)
+			assert.False(t, cards[public].Supplemented)
+			require.NoError(t, db.Model(&ch).Updates(map[string]any{"status": common.ChannelStatusManuallyDisabled, "model_mapping": nil}).Error)
+			cards = gallery()
+			assert.NotContains(t, cards, mg)
+			assert.Equal(t, int64(2000), cards[public].Latency)
+			require.NoError(t, db.Model(&ch).Update("status", common.ChannelStatusEnabled).Error)
+			assert.Equal(t, int32(3), metricReads.Load(), "card requests must not poll LecAPI")
+			metricPhase.Store(0)
 			reads := upstreamReads.Load()
 			// Saving an interval starts a new countdown without contacting the provider,
 			// discarding history, changing the channel or publishing a configuration.
@@ -2654,6 +2762,7 @@ func TestLecAPIMonitorDatabaseMatrix(t *testing.T) {
 				case 2:
 					require.Empty(t, state.Problem)
 					assert.Contains(t, state.Removed, public)
+					assert.NotContains(t, state.metrics, public)
 					assert.NotContains(t, loaded.Meta.Models, public)
 					updated, err = model.GetChannelById(ch.Id, false)
 					require.NoError(t, err)
@@ -2673,6 +2782,7 @@ func TestLecAPIMonitorDatabaseMatrix(t *testing.T) {
 			assert.Contains(t, updated.GetModels(), "mg-seedance-2-5")
 			result := modelManagementRequest(t, GetLecAPIMonitor, "GET", "/monitor", nil, nil)
 			assert.NotContains(t, result.Body.String(), ch.Key)
+			assert.NotContains(t, result.Body.String(), "metrics_snapshot")
 			assert.Contains(t, result.Body.String(), "mg-seedance-2-5")
 			assert.Contains(t, result.Body.String(), `"override":true`)
 			actual, ok := billing_setting.ResolveTaskBillingExprForPlugin(loaded.Meta, "mg-seedance-2-5", "mg-seedance-2-5")
@@ -2700,5 +2810,37 @@ func TestLecAPIMonitorDatabaseMatrix(t *testing.T) {
 			assert.Zero(t, state.NextCheck)
 			assert.Equal(t, int64(30), state.Interval)
 		})
+	}
+}
+
+func TestCatalogHourlyFusion(t *testing.T) {
+	const hour = int64(3600 * 101)
+	local := perfmetrics.ModelSummary{ModelName: "example", RequestCount: 10, SuccessRate: 90, AvgLatencyMs: 1200, RecentSuccessSeries: []perfmetrics.SuccessRatePoint{
+		{Ts: hour - 3600, SuccessRate: 0, AvgLatencyMs: 3000}, {Ts: hour, SuccessRate: 100, AvgLatencyMs: 1000},
+	}}
+	remote := lecAPIMetric{Rate: common.GetPointer(99.1), Latency: 2000, Rates: make([]*float64, 24), Latencies: make([]int64, 24)}
+	remote.Rates[0], remote.Rates[23] = common.GetPointer(0.0), common.GetPointer(98.0)
+	remote.Latencies[0], remote.Latencies[23] = 8000, 6000
+	require.True(t, remote.normalize(hour-3600))
+	// A stale hour falls out of the window; the other overlaps a real local failure.
+	card := mergeCatalogMetric(hour-23*3600, local, remote)
+	assert.Equal(t, common.GetPointer(90.0), card.Rate)
+	assert.Equal(t, int64(1200), card.Latency)
+	assert.False(t, card.Supplemented)
+	require.Len(t, card.Series, 2)
+	assert.Equal(t, common.GetPointer(0.0), card.Series[0].Rate)
+	shifted := mergeCatalogMetric(hour-23*3600, perfmetrics.ModelSummary{}, remote)
+	require.Len(t, shifted.Series, 1)
+	assert.Equal(t, hour-3600, shifted.Series[0].Ts)
+	assert.Equal(t, common.GetPointer(98.0), shifted.Rate)
+	assert.Equal(t, int64(6000), shifted.Latency)
+	for _, input := range []lecAPIMetric{
+		{Rate: common.GetPointer(110.0)},
+		{Rates: []*float64{common.GetPointer(0.0)}},
+		{Latency: -1},
+		{Rate: common.GetPointer(0.0), Available: common.GetPointer(false)},
+		{Rates: make([]*float64, 24), Latencies: make([]int64, 24), Statuses: make([]string, 24)},
+	} {
+		assert.False(t, input.normalize(hour))
 	}
 }

@@ -229,7 +229,8 @@ describe('model library layout', () => {
       await screen.findByRole('article', { name: 'seedance-2-5-studio' })
     )
     expect(await card.findByText('0.00%')).toBeVisible()
-    expect(card.getByText('3')).toBeVisible()
+    expect(card.queryByText('Requests')).not.toBeInTheDocument()
+    expect(card.queryByText('3')).not.toBeInTheDocument()
     expect(card.getByText('28.23s')).toBeVisible()
     const history = card.getByRole('img', {
       name: '2 of 24 hours have recorded requests',
@@ -242,8 +243,69 @@ describe('model library layout', () => {
     expect(api.get).toHaveBeenCalledOnce()
     expect(api.get).toHaveBeenCalledWith(
       '/api/perf-metrics/summary',
-      expect.objectContaining({ params: { hours: 24 } })
+      expect.objectContaining({ params: { hours: 24, view: 'catalog' } })
     )
+    const user = userEvent.setup()
+    const info = card.getByRole('button', { name: 'About these metrics' })
+    info.focus()
+    await user.keyboard('{Enter}')
+    expect(
+      await screen.findByRole('dialog', { name: 'About these metrics' })
+    ).toHaveTextContent('Success rate excludes business rejections')
+    expect(info).toHaveAttribute('aria-expanded', 'true')
+    await user.keyboard('{Escape}')
+    await waitFor(() => expect(info).toHaveAttribute('aria-expanded', 'false'))
+  })
+
+  it('shows one combined series with status-only hours and no calculation popover', async () => {
+    const hour = 1_800_000_000
+    vi.mocked(api.get).mockResolvedValueOnce({
+      data: {
+        success: true,
+        data: {
+          window_end: hour + 60,
+          models: [
+            {
+              model_name: 'seedance-2-5-studio',
+              supplemented: true,
+              success_rate: 82.5,
+              avg_latency_ms: 4000,
+              recent_success_series: [
+                { ts: hour - 7200, status: 'degraded', success_rate: null },
+                {
+                  ts: hour - 3600,
+                  status: 'healthy',
+                  success_rate: 90,
+                  avg_latency_ms: 6000,
+                },
+                { ts: hour, success_rate: 75, avg_latency_ms: 2000 },
+              ],
+            },
+          ],
+        },
+      },
+    })
+    renderCatalog()
+    const card = within(
+      await screen.findByRole('article', { name: 'seedance-2-5-studio' })
+    )
+    expect(await card.findByText('82.50%')).toBeVisible()
+    expect(card.getByText('4.00s')).toBeVisible()
+    expect(card.getAllByText('Success rate')).toHaveLength(1)
+    expect(card.queryByText('Requests')).toBeNull()
+    const history = card.getByRole('img', {
+      name: '3 of 24 hours have recorded requests',
+    })
+    expect(history.children[21].getAttribute('title')).toMatch(/Warning$/)
+    expect(history.children[22].getAttribute('title')).toMatch(
+      /Healthy · 90.00% · 6.00s$/
+    )
+    expect(history.children[23].getAttribute('title')).toMatch(
+      /75.00% · 2.00s$/
+    )
+    expect(
+      card.queryByRole('button', { name: 'About these metrics' })
+    ).not.toBeInTheDocument()
   })
 
   it('distinguishes failed refreshes from empty traffic and retries from the toolbar', async () => {

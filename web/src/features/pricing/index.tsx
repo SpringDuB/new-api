@@ -27,7 +27,7 @@ import { PublicLayout } from '@/components/layout'
 import { LoadingState } from '@/components/loading-state'
 import { PageTransition } from '@/components/page-transition'
 import { Button } from '@/components/ui/button'
-import { getPerfMetricsSummary } from '@/features/performance-metrics/api'
+import { getCatalogMetrics } from '@/features/performance-metrics/api'
 import { toIntlLocale } from '@/i18n/languages'
 import { ROLE } from '@/lib/roles'
 import { requireServerSuccess } from '@/lib/server-error-message'
@@ -58,6 +58,7 @@ const ModelSquareManager = lazy(
 
 export function Pricing() {
   const { t, i18n } = useTranslation()
+  const viewer = useAuthStore((state) => state.auth.user?.id)
   const canManage = useAuthStore(
     (state) => (state.auth.user?.role ?? 0) >= ROLE.ADMIN
   )
@@ -107,10 +108,10 @@ export function Pricing() {
 
   const showActivity = viewMode === VIEW_MODES.CARD && filteredModels.length > 0
   const metrics = useQuery({
-    queryKey: ['perf-metrics-summary', 24, 'pricing'],
+    queryKey: ['perf-metrics-summary', 24, 'pricing', viewer],
     // A failed poll is shown on the cards and must not trigger the global 500 page.
-    queryFn: () =>
-      getPerfMetricsSummary(24)
+    queryFn: ({ signal }) =>
+      getCatalogMetrics(signal)
         .then((response) => requireServerSuccess(response).data)
         .catch(() => null),
     enabled: showActivity,

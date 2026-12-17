@@ -503,6 +503,7 @@ func recentSuccessSeries(buckets map[int64]counters) []SuccessRatePoint {
 		merged := hourly[hourTs]
 		merged.requestCount += value.requestCount
 		merged.successCount += value.successCount
+		merged.totalLatencyMs += value.totalLatencyMs
 		hourly[hourTs] = merged
 	}
 	timestamps := make([]int64, 0, len(hourly))
@@ -521,8 +522,9 @@ func recentSuccessSeries(buckets map[int64]counters) []SuccessRatePoint {
 	points := make([]SuccessRatePoint, 0, len(timestamps))
 	for _, hourTs := range timestamps {
 		points = append(points, SuccessRatePoint{
-			Ts:          hourTs,
-			SuccessRate: math.Round(successRate(hourly[hourTs])*100) / 100,
+			Ts:           hourTs,
+			AvgLatencyMs: avg(hourly[hourTs].totalLatencyMs, hourly[hourTs].requestCount),
+			SuccessRate:  math.Round(successRate(hourly[hourTs])*100) / 100,
 		})
 	}
 	return points
