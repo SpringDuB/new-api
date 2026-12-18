@@ -322,6 +322,15 @@ func RelayTaskSubmit(c *gin.Context, info *relaycommon.RelayInfo) (_ *TaskSubmit
 		}
 	}
 	info.PriceData = priceData
+	if _, limited := common.GetContextKey(c, constant.ContextKeyCanvasMaxMicros); limited {
+		var schema map[string]jsplugin.UsageFieldSchema
+		if pinnedPlugin.Plugin != nil {
+			schema, _ = pinnedPlugin.Plugin.Meta.UsageForModels(info.UpstreamModelName, modelName)
+		}
+		if apiErr := service.CheckCanvasMCPBudget(c, info.TieredBillingSnapshot, schema); apiErr != nil {
+			return nil, service.TaskErrorFromAPIError(apiErr)
+		}
+	}
 
 	// 5. 计费估算：让适配器根据用户请求提供 OtherRatios（时长、分辨率等）
 	//    必须在 ModelPriceHelperPerCall 之后调用（它会重建 PriceData）。

@@ -57,7 +57,7 @@ export function SkillExamples(props: { drama: boolean }) {
         </h3>
         <p className='text-muted-foreground mt-1 text-sm'>
           {t(
-            'Skills guide your agent through each workflow. Installation skips existing skill folders.'
+            'Skills help agents use native MCP tools. To upgrade, back up and move existing Stolas skill folders first. The installer skips them.'
           )}
         </p>
       </div>

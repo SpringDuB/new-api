@@ -4,6 +4,7 @@ import { lstat, open as openFile, realpath, unlink } from 'node:fs/promises'
 import { createServer, type Server } from 'node:http'
 import { isAbsolute, join } from 'node:path'
 import { pipeline } from 'node:stream/promises'
+
 import openBrowser from 'open'
 import { z } from 'zod'
 
@@ -193,7 +194,9 @@ export class Stolas {
     this.status()
     const grant = this.#grant
     if (!grant) throw new PublicError('Run stolas_login and approve access in your browser first.')
-    const headers = new Headers({ Authorization: `Bearer ${grant.accessToken}` })
+    const headers = new Headers({
+      Authorization: `Bearer ${grant.accessToken}`,
+    })
     if (body !== undefined && !(body instanceof FormData))
       headers.set('Content-Type', 'application/json')
     const response = await this.send(this.origin + '/api/local-mcp/' + path, {
@@ -208,7 +211,11 @@ export class Stolas {
   }
 
   private async unwrap(response: Response): Promise<unknown> {
-    const result = (await response.json()) as { code: number; msg?: string; data?: unknown }
+    const result = (await response.json()) as {
+      code: number
+      msg?: string
+      data?: unknown
+    }
     if (!response.ok || result.code !== 0) {
       if (response.status === 401) throw new PublicError('Session expired. Run stolas_login again.')
       throw new PublicError(
@@ -220,6 +227,43 @@ export class Stolas {
 
   async api(path: string, body?: unknown) {
     return this.unwrap(await this.request(path, body))
+  }
+
+  async exportCanvas(canvasId: string, format: 'canvas' | 'workflow', filename?: string) {
+    const doc = z
+      .object({
+        id: z.string(),
+        title: z.string(),
+        revision: z.number(),
+        nodes: z.array(z.record(z.string(), z.unknown())),
+        connections: z.array(z.unknown()),
+      })
+      .parse(await this.api(`canvases/${canvasId}`))
+    if (format === 'workflow') {
+      for (const n of doc.nodes) {
+        delete n.resourceId
+        delete n.status
+        delete n.taskId
+      }
+    }
+    const result = { format: `stolas-${format}`, version: 1, ...doc }
+    if (filename === undefined) return result
+    const root = this.options.output
+    if (
+      !root ||
+      !isAbsolute(root) ||
+      !/^[\p{L}\p{N}_ -]{1,120}\.json$/u.test(filename) ||
+      /^(con|prn|aux|nul|com\d|lpt\d)\s*\./i.test(filename)
+    )
+      throw new PublicError('Enable local media and supply a plain .json filename.')
+    const path = join(await realpath(root), filename)
+    const file = await openFile(path, 'wx', 0o600)
+    try {
+      await file.writeFile(JSON.stringify(result, null, 2))
+    } finally {
+      await file.close()
+    }
+    return { filename, revision: doc.revision, format: result.format }
   }
 
   async upload(filename: string) {

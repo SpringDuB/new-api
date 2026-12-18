@@ -6,9 +6,11 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/pkg/billingexpr"
 	"github.com/QuantumNous/new-api/pkg/jsplugin"
+	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"github.com/expr-lang/expr/ast"
@@ -16,6 +18,7 @@ import (
 )
 
 type canvasCatalogPrice struct {
+	MCPMaxMicros               int64                               `json:"mcp_max_micros,omitempty"`
 	Currency                   string                              `json:"currency"`
 	Rates                      []canvasPriceRate                   `json:"rates,omitempty"`
 	Varies                     bool                                `json:"varies,omitempty"`
@@ -42,8 +45,9 @@ type canvasPriceAmount struct {
 }
 
 type canvasPriceExpression struct {
-	node   ast.Node
-	schema map[string]jsplugin.UsageFieldSchema
+	expression string
+	node       ast.Node
+	schema     map[string]jsplugin.UsageFieldSchema
 }
 
 func canvasPriceSummary(item model.Pricing, groups modelListGroups, plugins map[string]bool, resolutions []string, video bool, tokenEstimate *jsplugin.VideoTokenEstimate) *canvasCatalogPrice {
@@ -80,6 +84,24 @@ func canvasPriceSummary(item model.Pricing, groups modelListGroups, plugins map[
 		tiers = canvasPriceTiers(expressions, nil)
 		if len(tiers) > 0 {
 			price.Estimate = canvasPriceEstimate(tiers, ratios, false)
+			// A bounded grant must cover every eligible variant and group. The
+			// gateway checks the actual route again just before dispatch.
+			for _, expr := range expressions {
+				snap := &billingexpr.BillingSnapshot{
+					ExprString:       expr.expression,
+					ExprHash:         billingexpr.ExprHashString(expr.expression),
+					ExprVersion:      billingexpr.ExprVersion(expr.expression),
+					QuotaPerUnit:     common.QuotaPerUnit,
+					GroupRatio:       slices.Max(ratios),
+					TaskUsageBilling: expr.schema != nil || len(item.BillingPluginVariants) > 0,
+				}
+				ceiling := service.CanvasMCPMaxMicros(snap, expr.schema)
+				if ceiling == 0 {
+					price.MCPMaxMicros = 0
+					break
+				}
+				price.MCPMaxMicros = max(price.MCPMaxMicros, ceiling)
+			}
 		}
 		if len(price.Estimate) == 0 && len(expressions) > 0 {
 			for _, resolution := range resolutions {
@@ -184,8 +206,8 @@ func canvasPriceEstimate(tiers []map[string]float64, ratios []float64, allowVide
 	return estimate
 }
 
-// Recognize linear price tiers without evaluating a billing expression in the
-// catalog path or disclosing request rules, route names, or usage internals.
+// Recognize display tiers without evaluating arbitrary billing expressions
+// or disclosing request rules, route names, or usage internals.
 func parseCanvasPriceExpression(expression string, schema map[string]jsplugin.UsageFieldSchema) canvasPriceExpression {
 	_, body := billingexpr.ParseExprVersion(expression)
 	if strings.TrimSpace(body) == "" || len(body) > 64*1024 {
@@ -195,7 +217,7 @@ func parseCanvasPriceExpression(expression string, schema map[string]jsplugin.Us
 	if err != nil {
 		return canvasPriceExpression{}
 	}
-	return canvasPriceExpression{node: tree.Node, schema: schema}
+	return canvasPriceExpression{expression: expression, node: tree.Node, schema: schema}
 }
 
 func canvasPriceTiers(expressions []canvasPriceExpression, knownUsage map[string]string) []map[string]float64 {

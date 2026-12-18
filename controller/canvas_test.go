@@ -20,6 +20,7 @@ import (
 	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/oauth"
+	"github.com/QuantumNous/new-api/pkg/billingexpr"
 	"github.com/QuantumNous/new-api/pkg/jsplugin"
 	builtinplugins "github.com/QuantumNous/new-api/plugins"
 	"github.com/QuantumNous/new-api/relaykit/dto"
@@ -155,6 +156,10 @@ func TestCanvasModelCatalogDatabaseMatrix(t *testing.T) {
 			require.NotContains(t, service.GetUserAutoGroup(user.Group), "private")
 			engine.POST("/v1/images/generations", middleware.TokenAuth(), middleware.Distribute(), func(c *gin.Context) {
 				assert.Empty(t, c.Request.Header.Get("X-Stolas-Client-Secret"))
+				if maximum, ok := common.GetContextKeyType[int64](c, constant.ContextKeyCanvasMaxMicros); ok {
+					c.JSON(http.StatusOK, gin.H{"max": maximum})
+					return
+				}
 				c.JSON(http.StatusOK, gin.H{"group": common.GetContextKeyString(c, constant.ContextKeyAutoGroup)})
 			})
 			generate := func(key, bridge string) *httptest.ResponseRecorder {
@@ -176,6 +181,12 @@ func TestCanvasModelCatalogDatabaseMatrix(t *testing.T) {
 			generated := generate(token.Key, secret)
 			require.Equal(t, http.StatusOK, generated.Code, generated.Body.String())
 			assert.JSONEq(t, `{"group":"private"}`, generated.Body.String())
+			limited := generate(token.Key, "mcp1:125000:"+secret)
+			require.Equal(t, http.StatusOK, limited.Code)
+			assert.JSONEq(t, `{"max":125000}`, limited.Body.String())
+			for _, invalid := range []string{"mcp1:125000:invalid", "mcp1:-1:" + secret, "mcp1:0:" + secret, "mcp1:1.5:" + secret, "mcp1:99999999999999999999:" + secret} {
+				assert.Equal(t, http.StatusUnauthorized, generate(token.Key, invalid).Code)
+			}
 			assert.True(t, slices.ContainsFunc(catalog(), privateModel))
 			require.NoError(t, setting.UpdateAutoGroupsByJsonString(`["default"]`))
 			assert.False(t, slices.ContainsFunc(catalog(), privateModel))
@@ -555,6 +566,29 @@ func TestCanvasModelCatalogPriceSummary(t *testing.T) {
 			assert.Equal(t, tc.varies, price.Varies)
 		})
 	}
+}
+
+func TestCanvasMCPBudgetGuardsActualRoute(t *testing.T) {
+	groups := modelListGroups{userGroup: "default", ownerGroups: []string{"default"}}
+	item := model.Pricing{EnableGroup: []string{"default"}, BillingExpr: `tier("base", fixed(0.125))`}
+	quote := canvasPriceSummary(item, groups, nil, nil, false, nil)
+	require.NotNil(t, quote)
+	require.Equal(t, int64(125_000), quote.MCPMaxMicros)
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	assert.Nil(t, service.CheckCanvasMCPBudget(c, nil, nil), "non-MCP requests remain unaffected")
+	common.SetContextKey(c, constant.ContextKeyCanvasMaxMicros, quote.MCPMaxMicros)
+	assert.NotNil(t, service.CheckCanvasMCPBudget(c, nil, nil))
+	snap := &billingexpr.BillingSnapshot{ExprString: item.BillingExpr, ExprHash: billingexpr.ExprHashString(item.BillingExpr), GroupRatio: 1, QuotaPerUnit: common.QuotaPerUnit}
+	assert.Nil(t, service.CheckCanvasMCPBudget(c, snap, nil))
+	snap.GroupRatio = 2
+	assert.NotNil(t, service.CheckCanvasMCPBudget(c, snap, nil), "a higher priced retry must be rejected")
+	item.BillingExpr += ` * image_count`
+	assert.Equal(t, int64(125_000*dto.MaxImageN), canvasPriceSummary(item, groups, nil, nil, false, nil).MCPMaxMicros)
+	item.BillingExpr = `tier("base", u("seconds") * 0.125)`
+	item.BillingUsageSchema = map[string]jsplugin.UsageFieldSchema{"seconds": {Unit: "second"}}
+	assert.Equal(t, int64(450_000_000), canvasPriceSummary(item, groups, nil, nil, false, nil).MCPMaxMicros)
+	item.BillingExpr = `tier("base", u("seconds") * 0.125) * (hour("UTC") == 9 ? 2 : 1)`
+	assert.Zero(t, canvasPriceSummary(item, groups, nil, nil, false, nil).MCPMaxMicros)
 }
 
 func TestCanvasModelCatalogCreditEstimateMetadata(t *testing.T) {

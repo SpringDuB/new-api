@@ -40,11 +40,11 @@ claude mcp add --transport stdio --scope user stolas -- node $entry --drama
 
 ## 从对话开始
 
-1. 说「连接 Stolas」。`stolas_login` 将打开浏览器。确认主站账号后授予本次权限。**付费提交默认 0 次**，只在需要生成时增加；共享选区和短剧权限均默认关闭。回到客户端用 `stolas_status` 检查本地连接，`account_info` 查询在线状态、余额和剩余次数。
-2. 说「列出可用图片模型及价格，先不要生成」。`list_models` 返回该账号在画布目录实际可用的文本、图片、视频和音频模型，并不是绕过权限的全站模型列表。确认后 `generate` 可独立提交任务，`get_task` 查询结果。若提交超时，先用原 `requestId` 查询，不要换 ID 重发。提交次数按请求尝试扣减，校验失败或重复请求也可能占用一次；同一 ID 和相同参数不会重复创建已保存的生成任务。
-3. 说「新建《雨夜》自由画布，排三个镜头文字节点，先给我链接」。`canvas_list/read/create/edit` 支持操作已保存的个人画布，无需一直开着网页。编辑按旧值校验，冲突后重新读取。媒体生成使用 `canvas_read` 的 `snapshotHash` 和参考节点，结果写回画布。文本可先独立生成，再写入文字节点。暂不支持团队画布和删除节点。
-4. 开启共享后，可说「读取我在授权浏览器中选中的节点，以此为参考做一张竖版海报」。`canvas_selection` 读取最近共享的选区，超过 45 秒没有更新即失效；先核对画布与选中节点。不会接管鼠标或读取其他标签页。
-5. 短剧模式下可说「把这篇小说建成 9:16 短剧草稿，不要开工」。`drama_create` 使用平台推荐设置，媒体默认为手动模式。`drama_list/read/canvas` 用于查找作品、进度及已有精修画布。用户明确同意后才可 `drama_start`；`drama_pause` 暂停后续调度。**一次开工可能触发多次模型扣费，提交次数不是金额上限。** 已经提交的任务不会因退出 MCP 自动取消。
+1. 说「用 Stolas MCP 连接，不要用浏览器代替工具」。`stolas_login` 将打开系统浏览器。付费金额上限按本次连接的主站积分填写：默认 0，留空或 0 禁止付费，-1 不限额，正数最多六位小数。回到客户端用 `stolas_status` 检查连接，`account_info` 返回钱包、`budget` 和 `remainingBudget`。
+2. 说「列出可用图片模型及价格，先不要生成」。正数限额要求主站和画布均升级，且 `list_models` 返回该模型的 `budgetReservation`。按任务费用上界（计量型按平台允许的最大用量）占用本次授权，不代表钱包实际扣款。入队后即使失败或实际费用较低也不自动返还有风险的额度。动态价格无法确认上界时拒绝提交。用户确认后调用 `generate`，用 `get_task` 查询结果。超时先按原 `requestId` 查询；相同请求重放不重复预占。
+3. 说「在《雨夜》里从素材库找一张车站图，绑定到空节点并排版，先不生图」。用 `canvas_list/read/create/edit` 处理个人画布，`asset_list` 查素材，`canvas_attach_resource` 直接复用资源。`canvas_update_node` 调参，`canvas_auto_layout` 排版，`canvas_group` 分组或解组。用当前 `revision` 和唯一 `requestId` 提交，冲突就重读。确认后可用 `canvas_delete_nodes`、`canvas_delete_connections` 删除。`canvas_history` 查快照、撤销或恢复。媒体生成另用最新 `snapshotHash`。
+4. `canvas_screenshot` 返回已保存画布的编号预览，`canvas_export` 返回画布或工作流 JSON，均无需网页。开启共享并在授权浏览器显示目标画布后，`canvas_selection` 读取最近选区（45 秒有效），`canvas_select_nodes` 和 `canvas_viewport` 向页面排队发送选区或视角指令（15 秒有效），不会接管鼠标。
+5. 短剧模式下可用 `drama_create` 创建草稿、`drama_list/read/canvas` 查找进度与精修画布。只有不限额且用户明确同意时才可 `drama_start`；有限额度请在精修画布逐镜生成。`drama_pause` 暂停后续调度。已提交的任务不会因退出 MCP 自动取消。
 
 例如：「在刚创建的短剧下新建《第一集分镜》精修画布，排入三个文字节点，先不生图。」`drama_canvas_create` 会创建真正关联该作品的画布；可继续用 `canvas_edit`、`generate` 在里面制作。若需要复用已有画布，先用 `drama_canvas` 查找。
 

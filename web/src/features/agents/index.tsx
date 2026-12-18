@@ -133,7 +133,7 @@ function AgentSetup(props: AgentSetupProps) {
       ? 'codex mcp remove stolas'
       : 'claude mcp remove --scope user stolas'
   const login = t(
-    'Connect to Stolas and list my image models and prices. Do not generate anything.'
+    'Use Stolas MCP, not browser clicks. Check stolas_status, connect if needed, and list my image models and prices. Do not generate anything.'
   )
 
   return (
@@ -258,7 +258,7 @@ function AgentSetup(props: AgentSetupProps) {
             </div>
             <p className='text-muted-foreground text-xs leading-relaxed'>
               {t(
-                'Approve access in your browser. Paid submissions start at zero. The limit counts attempts, not money.'
+                'Approve in your browser. The optional spending limit is in Stolas credits. Leave it blank or enter 0 to block spending, or -1 for no limit.'
               )}
             </p>
           </div>

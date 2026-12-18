@@ -1,6 +1,6 @@
 {
   "name": "@stolas/mcp",
-  "version": "0.1.0-preview.2",
+  "version": "0.1.0-preview.3",
   "type": "module",
   "description": "Local stdio MCP server for Stolas creation, Canvas and optional short dramas",
   "bin": {

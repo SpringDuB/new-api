@@ -1,13 +1,15 @@
-import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { createHash } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
+import { createHash } from 'node:crypto'
 import { link, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { test } from 'node:test'
+
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
+
 import { Stolas } from '../dist/client.js'
 import { createServer } from '../dist/tools.js'
 
@@ -95,12 +97,33 @@ test('local media is opt-in, creates dedicated folders and refuses redirected fo
 test('stdio client discovers base tools, with drama disabled and no unauthenticated operations', async (t) => {
   const client = new Client({ name: 'test', version: '1' })
   await client.connect(
-    new StdioClientTransport({ command: process.execPath, args: ['dist/cli.js'] }),
+    new StdioClientTransport({
+      command: process.execPath,
+      args: ['dist/cli.js'],
+    }),
   )
   t.after(() => client.close())
   const { tools } = await client.listTools()
   assert.ok(tools.some((tool) => tool.name === 'canvas_selection'))
-  assert.ok(!tools.some((tool) => /^(drama_|asset_)/.test(tool.name)))
+  assert.ok(!tools.some((tool) => /^(drama_|asset_(upload|download)$)/.test(tool.name)))
+  for (const name of [
+    'asset_list',
+    'canvas_attach_resource',
+    'canvas_delete_nodes',
+    'canvas_delete_connections',
+    'canvas_update_node',
+    'canvas_auto_layout',
+    'canvas_viewport',
+    'canvas_select_nodes',
+    'canvas_group',
+    'canvas_screenshot',
+    'canvas_history',
+    'canvas_export',
+  ])
+    assert.ok(
+      tools.some((tool) => tool.name === name),
+      `missing ${name}`,
+    )
   const result = await client.callTool({ name: 'canvas_list', arguments: {} })
   assert.equal(result.isError, true)
   assert.match(result.content[0].text, /stolas_login/)
@@ -143,9 +166,20 @@ test('native login binds state and PKCE; tools use only the delegated token and 
       }
       requests.push([path, opts.body && JSON.parse(opts.body)])
       if (path.endsWith('/file'))
-        return new Response('image data', { headers: { 'content-type': 'image/png' } })
+        return new Response('image data', {
+          headers: { 'content-type': 'image/png' },
+        })
       if (path.endsWith('/account')) return Response.json({ code: 401 }, { status: 401 })
       if (path.endsWith('/dramas')) return ok({ project: { id: 'drama-1' } })
+      if (path.endsWith('/screenshot')) return ok({ revision: 3, jpeg: '/9j/', legend: [] })
+      if (path.endsWith('/canvases/scene'))
+        return ok({
+          id: 'scene',
+          title: 'Scene',
+          revision: 3,
+          nodes: [{ id: 'pic', taskId: 'work', resourceId: 'file1', prompt: 'dawn' }],
+          connections: [],
+        })
       return ok({ id: 'task-1' })
     },
   )
@@ -191,6 +225,61 @@ test('native login binds state and PKCE; tools use only the delegated token and 
   assert.equal((await call('canvas_read', { canvasId: '../admin' })).isError, true)
   assert.equal((await call('drama_start', { projectId: 'demo' })).isError, true)
   assert.equal(requests.length, 1)
+  const sceneArgs = { canvasId: 'scene', revision: 3, requestId: 'action1' }
+  assert.equal(
+    (await call('canvas_delete_nodes', { ...sceneArgs, nodeIds: ['pic'] })).isError,
+    true,
+  )
+  assert.equal(
+    (
+      await call('canvas_history', {
+        canvasId: 'scene',
+        action: 'undo',
+        revision: 3,
+      })
+    ).isError,
+    true,
+  )
+  assert.equal(requests.length, 1)
+  assert.ok(
+    !(
+      await call('canvas_attach_resource', {
+        ...sceneArgs,
+        nodeId: 'pic',
+        resourceId: 'file1',
+      })
+    ).isError,
+  )
+  assert.deepEqual(requests.at(-1), [
+    '/api/local-mcp/canvases/scene/actions/attach',
+    { revision: 3, requestId: 'action1', nodeId: 'pic', resourceId: 'file1' },
+  ])
+  assert.ok(!(await call('canvas_select_nodes', { canvasId: 'scene', nodeIds: [] })).isError)
+  assert.deepEqual(requests.at(-1), [
+    '/api/local-mcp/canvases/scene/view',
+    { action: 'select', nodeIds: [] },
+  ])
+  const preview = await call('canvas_screenshot', { canvasId: 'scene' })
+  assert.ok(preview.content.some((part) => part.type === 'image' && part.mimeType === 'image/jpeg'))
+  const exportArgs = {
+    canvasId: 'scene',
+    format: 'workflow',
+    filename: 'scene.json',
+  }
+  assert.ok(!(await call('canvas_export', exportArgs)).isError)
+  assert.deepEqual(JSON.parse(await readFile(join(dir, 'scene.json'), 'utf8')).nodes, [
+    { id: 'pic', prompt: 'dawn' },
+  ])
+  assert.equal((await call('canvas_export', exportArgs)).isError, true)
+  assert.equal(
+    (
+      await call('canvas_export', {
+        ...exportArgs,
+        filename: '../outside.json',
+      })
+    ).isError,
+    true,
+  )
   assert.equal((await call('get_task')).isError, true)
   assert.ok(!(await call('get_task', { requestId: args.requestId })).isError)
   assert.equal(requests.at(-1)[0], '/api/local-mcp/requests/take-001/task')
@@ -208,19 +297,39 @@ test('native login binds state and PKCE; tools use only the delegated token and 
   assert.ok(!(await call('drama_canvas_create', { projectId: 'drama-1', ...scene })).isError)
   assert.deepEqual(requests.at(-1), ['/api/local-mcp/dramas/drama-1/canvas', scene])
   assert.equal(
-    (await call('asset_download', { resourceId: 'file1', filename: '../escape.png' })).isError,
+    (
+      await call('asset_download', {
+        resourceId: 'file1',
+        filename: '../escape.png',
+      })
+    ).isError,
     true,
   )
   assert.ok(
-    !(await call('asset_download', { resourceId: 'file1', filename: 'result.png' })).isError,
+    !(
+      await call('asset_download', {
+        resourceId: 'file1',
+        filename: 'result.png',
+      })
+    ).isError,
   )
   assert.equal(await readFile(join(dir, 'result.png'), 'utf8'), 'image data')
   assert.equal(
-    (await call('asset_download', { resourceId: 'file1', filename: 'result.png' })).isError,
+    (
+      await call('asset_download', {
+        resourceId: 'file1',
+        filename: 'result.png',
+      })
+    ).isError,
     true,
   )
   assert.equal(
-    (await call('asset_download', { resourceId: 'file1', filename: 'wrong.mp4' })).isError,
+    (
+      await call('asset_download', {
+        resourceId: 'file1',
+        filename: 'wrong.mp4',
+      })
+    ).isError,
     true,
   )
   assert.match((await call('asset_upload', { filename: 'result.png' })).content[0].text, /file2/)

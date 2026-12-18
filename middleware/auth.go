@@ -460,7 +460,21 @@ func authenticateCanvasCredential(c *gin.Context, token *model.Token) (bool, err
 	if err != nil {
 		return false, err
 	}
-	if (managed || prefixed) && (!managed || !common.IsStolasCanvasClient(c.GetHeader("X-Stolas-Client-Secret"))) {
+	bridge := c.GetHeader("X-Stolas-Client-Secret")
+	// The limited form is intentionally not a valid bridge credential on
+	// older gateways. Never silently downgrade it to unbounded billing.
+	if envelope, limited := strings.CutPrefix(bridge, "mcp1:"); limited && managed {
+		amount, secret, ok := strings.Cut(envelope, ":")
+		maximum, parseErr := strconv.ParseInt(amount, 10, 64)
+		path := c.Request.URL.Path
+		if !ok || parseErr != nil || maximum <= 0 || maximum >= 1_000_000_000_000_000 || c.Request.Method != http.MethodPost ||
+			(path != "/v1/images/generations" && path != "/v1/images/edits" && path != "/v1/videos") || !common.IsStolasCanvasClient(secret) {
+			return false, service.ErrAuthTokenInvalid
+		}
+		common.SetContextKey(c, constant.ContextKeyCanvasMaxMicros, maximum)
+		return true, nil
+	}
+	if (managed || prefixed) && (!managed || !common.IsStolasCanvasClient(bridge)) {
 		return false, service.ErrAuthTokenInvalid
 	}
 	return managed, nil
