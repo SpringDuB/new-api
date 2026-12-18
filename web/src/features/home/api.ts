@@ -34,6 +34,8 @@ export async function getHomePageContent(): Promise<HomePageContentResponse> {
   // 304. Server-side `no-cache` keeps admin edits immediate.
   const res = await api.get('/api/home_page_content', {
     headers: { 'Cache-Control': null },
+    // Let the homepage fall back to cached or default content on a stalled request.
+    timeout: 10000,
   })
   return res.data
 }

@@ -25,13 +25,34 @@ export function StoryArt() {
       <img
         src='/stolas/art/collection/home/mountains-1200.webp'
         srcSet='/stolas/art/collection/home/mountains-720.webp 720w, /stolas/art/collection/home/mountains-1200.webp 1200w'
-        sizes='(min-width: 1280px) 520px, (min-width: 1024px) 44vw, calc(100vw - 3rem)'
+        sizes='(min-width: 1600px) 1200px, (min-width: 640px) 75vw, 100vw'
         width={1200}
         height={675}
         alt={t('Watercolor mountains in mist')}
         fetchPriority='high'
-        className='h-auto w-full'
       />
+      {/* Align the celestial dial and the route with the peak of the painting. */}
+      <svg viewBox='0 0 1200 675' fill='none' aria-hidden='true'>
+        <g stroke='currentColor'>
+          <path d='M806 254a178 178 0 1 1 338 5' opacity='.35' />
+          <path
+            d='M825 246a156 156 0 1 1 293-4'
+            opacity='.6'
+            strokeWidth='5'
+            strokeDasharray='1 6'
+          />
+          <path d='M849 230a130 130 0 1 1 244-1M971 0V185' opacity='.6' />
+          <path d='M391 322Q640 32 971 185T1310 110' strokeDasharray='3 5' />
+          <path d='M520 344Q878 70 1236 95' opacity='.5' />
+        </g>
+        <g fill='currentColor'>
+          <path d='M971 28Q972 57 996 59Q972 60 971 90Q969 60 946 59Q969 57 971 28Z' />
+          <path d='M684 121Q685 137 699 138Q685 139 684 155Q683 139 669 138Q683 137 684 121Z' />
+          <circle cx='809' cy='136' r='4' />
+          <circle cx='1095' cy='97' r='4' />
+          <circle cx='575' cy='173' r='3' />
+        </g>
+      </svg>
     </figure>
   )
 }

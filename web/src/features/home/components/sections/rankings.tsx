@@ -52,7 +52,7 @@ export function HomeRankings() {
       <Separator />
       <div className='flex flex-col gap-4 pt-12 pb-8'>
         <p className='stolas-eyebrow'>{t('Rankings')}</p>
-        <h2 className='stolas-editorial text-3xl sm:text-4xl'>
+        <h2 className='text-3xl font-semibold tracking-tight sm:text-4xl'>
           {t('The models people use.')}
         </h2>
         <p className='text-muted-foreground max-w-2xl text-sm leading-7'>

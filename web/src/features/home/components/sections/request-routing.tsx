@@ -240,7 +240,10 @@ export function RequestRouting() {
       aria-labelledby={headingId}
       className='stolas-routing mb-14 sm:mb-20'
     >
-      <h2 id={headingId} className='stolas-editorial text-3xl sm:text-5xl'>
+      <h2
+        id={headingId}
+        className='text-3xl font-semibold tracking-tight sm:text-4xl'
+      >
         {t('The journey of a request')}
       </h2>
       <div ref={scene} className='stolas-routing-scene'>

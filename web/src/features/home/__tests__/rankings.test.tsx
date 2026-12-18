@@ -16,6 +16,9 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import {
   createMemoryHistory,
@@ -36,6 +39,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { RankingsSnapshot } from '@/features/rankings/types'
 import { api } from '@/lib/api'
+import { watchFirstPage } from '@/lib/dom-utils'
 import { useAuthStore } from '@/stores/auth-store'
 import { useSystemConfigStore } from '@/stores/system-config-store'
 
@@ -112,7 +116,7 @@ afterEach(() => {
   window.localStorage.clear()
 })
 
-async function renderHome(component = HomeRankings) {
+async function renderHome(component = HomeRankings, container?: HTMLElement) {
   const router = createRouter({
     routeTree: createRootRoute({ component }),
     history: createMemoryHistory({ initialEntries: ['/'] }),
@@ -121,7 +125,8 @@ async function renderHome(component = HomeRankings) {
   render(
     <QueryClientProvider client={client}>
       <RouterProvider router={router} />
-    </QueryClientProvider>
+    </QueryClientProvider>,
+    { container }
   )
 }
 
@@ -343,7 +348,64 @@ describe('home rankings access and data', () => {
   })
 })
 
-describe('default home rankings placement', () => {
+describe('home startup and rankings placement', () => {
+  it('keeps the boot splash through the content request, then releases the custom page', async () => {
+    const html = readFileSync(
+      resolve(import.meta.dirname, '../../../../index.html'),
+      'utf8'
+    )
+    const page = new DOMParser().parseFromString(html, 'text/html')
+    const root = page.querySelector<HTMLElement>('#root')
+    const splash = page.querySelector<HTMLElement>('#stolas-splash')
+    if (!root || !splash) throw new Error('Missing boot elements')
+    expect(root.innerHTML).toBe('')
+    document.body.append(root, splash)
+    watchFirstPage(root)
+    let finish!: () => void
+    const pending = new Promise<void>((resolve) => {
+      finish = resolve
+    })
+    vi.mocked(api.get).mockImplementationOnce(async () => {
+      await pending
+      return { data: { success: true, data: '# Custom publication' } }
+    })
+    await renderHome(Home, root)
+    await waitFor(() => expect(root.inert).toBe(true))
+    expect(splash).toHaveTextContent('Loading')
+    expect(splash).toBeVisible()
+
+    await act(async () => finish())
+    expect(
+      await screen.findByRole('heading', { name: 'Custom publication' })
+    ).toBeVisible()
+    expect(root.inert).toBe(false)
+    expect(splash).not.toBeInTheDocument()
+  })
+
+  it('does not stay on the loading screen if both the content request and cache fail', async () => {
+    vi.mocked(api.get).mockRejectedValueOnce(new Error('Offline'))
+    vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => {
+      throw new DOMException('Storage unavailable', 'SecurityError')
+    })
+    await renderHome(Home)
+    expect(
+      await screen.findByRole('heading', { name: 'Make your first API call' })
+    ).toBeVisible()
+    expect(
+      await screen.findByRole('region', { name: 'Rankings' })
+    ).toBeVisible()
+  })
+
+  it('keeps the cached custom homepage available during an outage', async () => {
+    localStorage.setItem('home_page_content', '# Saved publication')
+    vi.mocked(api.get).mockRejectedValueOnce(new Error('Offline'))
+    await renderHome(Home)
+    expect(
+      await screen.findByRole('heading', { name: 'Saved publication' })
+    ).toBeVisible()
+    expect(screen.queryByRole('region', { name: 'Rankings' })).toBeNull()
+  })
+
   it('loads the hero artwork first and defers the inspiration gallery after rankings', async () => {
     await renderHome(Home)
     const rankings = await screen.findByRole('region', { name: 'Rankings' })
@@ -351,6 +413,9 @@ describe('default home rankings placement', () => {
     const gallery = screen.getByRole('region', { name: 'Inspiration gallery' })
     const footer = screen.getByRole('contentinfo')
 
+    expect(
+      within(gallery).getByRole('link', { name: 'Open Infinite Canvas' })
+    ).toHaveAttribute('href', 'https://canvas.stolas.cc/api/auth/stolas/start')
     expect(
       hero.compareDocumentPosition(rankings) & Node.DOCUMENT_POSITION_FOLLOWING
     ).not.toBe(0)

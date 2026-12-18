@@ -22,7 +22,7 @@ import { StrictMode } from 'react'
 import ReactDOM from 'react-dom/client'
 
 import { installBuildMetadata } from '@/lib/build-metadata'
-import { applyFaviconToDom } from '@/lib/dom-utils'
+import { applyFaviconToDom, watchFirstPage } from '@/lib/dom-utils'
 import '@/lib/dayjs'
 import { initializeFrontendCache } from '@/lib/frontend-cache'
 import { createAppQueryClient } from '@/lib/query-client'
@@ -77,6 +77,8 @@ if (!rootElement) {
     if (typeof window === 'undefined' || typeof document === 'undefined') return
     const apply = (name: string) => {
       document.title = name
+      const splashName = document.querySelector('#stolas-splash strong')
+      if (splashName) splashName.textContent = name
       const metaTitle = document.querySelector(
         'meta[name="title"]'
       ) as HTMLMetaElement | null
@@ -106,6 +108,7 @@ if (!rootElement) {
   }
 })()
 if (!rootElement.innerHTML) {
+  watchFirstPage(rootElement)
   const root = ReactDOM.createRoot(rootElement)
   root.render(
     <StrictMode>

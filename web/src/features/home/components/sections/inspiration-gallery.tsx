@@ -18,6 +18,8 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { useTranslation } from 'react-i18next'
 
+import { CanvasEntry } from '@/components/canvas-entry'
+
 export function InspirationGallery() {
   const { t } = useTranslation()
   const artworkPairs = [
@@ -40,12 +42,15 @@ export function InspirationGallery() {
       className='stolas-inspiration'
       aria-labelledby='stolas-inspiration-title'
     >
-      <h2
-        id='stolas-inspiration-title'
-        className='stolas-editorial text-3xl sm:text-4xl'
-      >
-        {t('Inspiration gallery')}
-      </h2>
+      <div className='flex flex-wrap items-center justify-between gap-5'>
+        <h2
+          id='stolas-inspiration-title'
+          className='text-3xl font-semibold tracking-tight sm:text-4xl'
+        >
+          {t('Inspiration gallery')}
+        </h2>
+        <CanvasEntry variant='outline' className='h-10 px-4' />
+      </div>
       <div className='stolas-inspiration-grid'>
         {artworkPairs.map((pair) => (
           <div key={pair[0].name} className='stolas-inspiration-pair'>

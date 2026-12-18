@@ -41,11 +41,14 @@ afterEach(() => {
   client?.clear()
 })
 
-async function renderHero(isAuthenticated: boolean) {
+async function renderHero(
+  isAuthenticated: boolean,
+  status: Record<string, unknown> = {}
+) {
   client = new QueryClient({
     defaultOptions: { queries: { retry: false, staleTime: Infinity } },
   })
-  client.setQueryData(['status'], {})
+  client.setQueryData(['status'], status)
   const router = createRouter({
     routeTree: createRootRoute({
       component: () => <Hero isAuthenticated={isAuthenticated} />,
@@ -60,46 +63,106 @@ async function renderHero(isAuthenticated: boolean) {
   )
 }
 
-describe('home canvas recommendation', () => {
+describe('home API quick start', () => {
   it.each([false, true])(
-    'offers creators and developers working entry points when authenticated=%s',
+    'leads to the key page when authenticated=%s',
     async (isAuthenticated) => {
       await renderHero(isAuthenticated)
 
-      const action = await screen.findByRole('button', {
-        name: 'Build with the API',
+      const action = await screen.findByRole('link', {
+        name: 'Get an API key',
       })
       const heading = screen.getByRole('heading', {
-        name: 'What would you like to make?',
+        name: 'Make your first API call',
       })
       const requestRouting = screen.getByRole('region', {
         name: 'The journey of a request',
       })
       expect(
-        action.compareDocumentPosition(requestRouting) &
+        action.compareDocumentPosition(heading) &
           Node.DOCUMENT_POSITION_FOLLOWING
       ).not.toBe(0)
       expect(
-        requestRouting.compareDocumentPosition(heading) &
+        heading.compareDocumentPosition(requestRouting) &
           Node.DOCUMENT_POSITION_FOLLOWING
       ).not.toBe(0)
       expect(action).toHaveAttribute(
         'href',
         isAuthenticated ? '/keys' : '/sign-up?redirect=%2Fkeys'
       )
-      const links = screen.getAllByRole('link', {
-        name: 'Open Infinite Canvas',
-      })
-      expect(links).toHaveLength(2)
-      for (const link of links) {
-        expect(link).toHaveAttribute(
-          'href',
-          'https://canvas.stolas.cc/api/auth/stolas/start'
-        )
-      }
+      expect(
+        screen.getByRole('link', { name: 'Models and pricing' })
+      ).toHaveAttribute('href', '/pricing')
     }
   )
 
+  it('copies the configured SDK URL and the exact command for each selected API', async () => {
+    const user = userEvent.setup()
+    const origin = 'https://gateway.test/proxy'
+    await renderHero(false, { server_address: `${origin}/v1/` })
+    await user.click(
+      await screen.findByRole('button', { name: 'Copy base URL' })
+    )
+    expect(await navigator.clipboard.readText()).toBe(`${origin}/v1`)
+
+    await user.click(
+      screen.getByRole('button', { name: 'Copy model list command' })
+    )
+    const listModels = await navigator.clipboard.readText()
+    expect(listModels).toContain(`${origin}/v1/models`)
+    expect(listModels).toContain('Authorization: Bearer $API_KEY')
+
+    for (const [tab, path, auth, doc] of [
+      [
+        'OpenAI',
+        '/v1/chat/completions',
+        'Authorization: Bearer',
+        'openai-chat',
+      ],
+      ['Claude', '/v1/messages', 'x-api-key:', 'anthropic-messages'],
+      ['Gemini', '/v1beta/models/', 'x-goog-api-key:', 'gemini-generate'],
+      [
+        'Seedance',
+        '/api/v3/contents/generations/tasks',
+        'Authorization: Bearer',
+        'ark-video-create',
+      ],
+    ]) {
+      await user.click(screen.getByRole('tab', { name: tab }))
+      const command = screen.getByRole('tabpanel').textContent
+      expect(command).toContain(`${origin}${path}`)
+      expect(command).toContain(`${auth} $API_KEY`)
+      expect(
+        screen.getByRole('link', { name: 'Developer documentation' })
+      ).toHaveAttribute('href', `/docs?endpoint=${doc}`)
+      await user.click(screen.getByRole('button', { name: 'Copy request' }))
+      expect(await navigator.clipboard.readText()).toBe(command)
+    }
+  })
+
+  it('respects disabled pricing and documentation modules', async () => {
+    await renderHero(false, {
+      HeaderNavModules: { pricing: false, docs: false },
+    })
+    expect(await screen.findByRole('tab', { name: 'OpenAI' })).toBeVisible()
+    expect(
+      screen.queryByRole('link', { name: 'Developer documentation' })
+    ).toBeNull()
+    expect(
+      screen.queryByRole('link', { name: 'Models and pricing' })
+    ).toBeNull()
+  })
+
+  it('uses the configured documentation site in place of local examples', async () => {
+    const docs = 'https://guide.example.com/api'
+    await renderHero(false, { docs_link: docs })
+    expect(
+      await screen.findByRole('link', { name: 'Developer documentation' })
+    ).toHaveAttribute('href', docs)
+  })
+})
+
+describe('home canvas recommendation', () => {
   it('keeps the canvas action keyboard accessible', async () => {
     const user = userEvent.setup()
     client = new QueryClient({

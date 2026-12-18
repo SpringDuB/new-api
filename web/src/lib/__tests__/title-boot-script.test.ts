@@ -29,14 +29,12 @@ const html = readFileSync(
   'utf8'
 )
 
-function readTitleBeforeAppStarts(): string {
+function readPageBeforeAppStarts(): Document {
   const page = new DOMParser().parseFromString(html, 'text/html')
-  for (const script of page.head.querySelectorAll(
-    'script:not([src]):not([type])'
-  )) {
+  for (const script of page.querySelectorAll('script:not([src]):not([type])')) {
     new Function('document', script.textContent ?? '')(page)
   }
-  return page.title
+  return page
 }
 
 beforeEach(() => {
@@ -59,7 +57,11 @@ describe('initial tab title before the app bundle runs', () => {
       JSON.stringify({ system_name: cachedName })
     )
 
-    expect(readTitleBeforeAppStarts()).toBe(expectedTitle)
+    const page = readPageBeforeAppStarts()
+    expect(page.title).toBe(expectedTitle)
+    expect(page.querySelector('[role="status"] strong')?.textContent).toBe(
+      expectedTitle
+    )
   })
 
   test.each([
@@ -74,7 +76,7 @@ describe('initial tab title before the app bundle runs', () => {
         window.localStorage.setItem(STATUS_STORAGE_KEY, cachedStatus)
       }
 
-      expect(readTitleBeforeAppStarts()).toBe(DEFAULT_SYSTEM_NAME)
+      expect(readPageBeforeAppStarts().title).toBe(DEFAULT_SYSTEM_NAME)
     }
   )
 
@@ -83,6 +85,6 @@ describe('initial tab title before the app bundle runs', () => {
       throw new DOMException('Storage unavailable', 'SecurityError')
     })
 
-    expect(readTitleBeforeAppStarts()).toBe(DEFAULT_SYSTEM_NAME)
+    expect(readPageBeforeAppStarts().title).toBe(DEFAULT_SYSTEM_NAME)
   })
 })

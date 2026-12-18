@@ -16,6 +16,45 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { t } from 'i18next'
+
+/** Keep the pre-React splash until the first page (including error pages) commits. */
+export function watchFirstPage(root: HTMLElement): void {
+  const splash = document.querySelector<HTMLElement>('#stolas-splash')
+  if (!splash) return
+
+  const label = splash.querySelector('.splash-caption span')
+  if (label) label.textContent = t('Loading')
+
+  const observer = new MutationObserver(() => {
+    if (!root.firstElementChild) return
+    // The home route mounts its header before it knows which content to show.
+    if (root.querySelector('[data-startup-pending]')) {
+      root.inert = true
+      return
+    }
+
+    observer.disconnect()
+    root.inert = false
+    splash.inert = true
+    if (
+      !splash.animate ||
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    ) {
+      splash.remove()
+      return
+    }
+    const fade = splash.animate(
+      { opacity: [1, 0] },
+      { duration: 180, easing: 'ease-out', fill: 'forwards' }
+    )
+    const dismiss = () => splash.remove()
+    fade.addEventListener('finish', dismiss)
+    fade.addEventListener('cancel', dismiss)
+  })
+  observer.observe(root, { childList: true, subtree: true })
+}
+
 export function applyFaviconToDom(url: string) {
   if (typeof document === 'undefined' || !url) return
   try {

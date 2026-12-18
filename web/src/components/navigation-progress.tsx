@@ -25,6 +25,8 @@ export function NavigationProgress() {
   const state = useRouterState()
 
   useEffect(() => {
+    // The full-screen splash already covers the initial route transition.
+    if (document.querySelector('#stolas-splash')) return
     if (state.status === 'pending') {
       ref.current?.continuousStart()
     } else {
@@ -33,11 +35,6 @@ export function NavigationProgress() {
   }, [state.status])
 
   return (
-    <LoadingBar
-      color='var(--muted-foreground)'
-      ref={ref}
-      shadow={true}
-      height={2}
-    />
+    <LoadingBar color='var(--muted-foreground)' ref={ref} shadow height={2} />
   )
 }

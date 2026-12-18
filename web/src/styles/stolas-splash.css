@@ -1,0 +1,170 @@
+/*
+Copyright (C) 2023-2026 QuantumNous
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU Affero General Public License as
+published by the Free Software Foundation, either version 3 of the
+License, or (at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+GNU Affero General Public License for more details.
+
+You should have received a copy of the GNU Affero General Public License
+along with this program. If not, see <https://www.gnu.org/licenses/>.
+
+For commercial licensing, please contact support@quantumnous.com
+*/
+#stolas-splash {
+  --ink: #16283a;
+  --ink-light: #435b6c;
+  --gold: #b57724;
+  --trace: #ffce7e;
+  --paper: #f7f5ef;
+  --light: #fffdf6;
+  --caption: #6a6154;
+  position: fixed;
+  inset: 0;
+  z-index: 100;
+  pointer-events: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  color: var(--ink);
+  background: radial-gradient(
+    ellipse at center,
+    var(--light),
+    var(--paper) 72%
+  );
+  text-align: center;
+}
+
+.dark #stolas-splash {
+  --ink: #ffe5b6;
+  --ink-light: #f5ac51;
+  --gold: #efb462;
+  --trace: #fffdf3;
+  --paper: #0c1118;
+  --light: #192633;
+  --caption: #c1c4c6;
+}
+
+#stolas-splash svg {
+  width: min(15.5rem, 65vw, 65vh);
+  height: auto;
+  color: var(--gold);
+}
+
+#stolas-splash strong {
+  max-width: 90vw;
+  margin-top: 0.5rem;
+  overflow: hidden;
+  font: 600 2rem/1.2 var(--font-serif);
+  letter-spacing: -0.035em;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.splash-caption {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  height: 1.25rem;
+  margin-top: 0.65rem;
+  font-size: 0.8125rem;
+  letter-spacing: 0.075em;
+  color: var(--caption);
+}
+
+.splash-caption span:not(:empty) {
+  margin-inline-end: 0.25rem;
+}
+
+.splash-caption i {
+  width: 0.22rem;
+  height: 0.22rem;
+  border-radius: 50%;
+  background: var(--gold);
+}
+
+.splash-pulse {
+  stroke: var(--trace);
+  stroke-width: 2;
+  stroke-dasharray: 24 126;
+  stroke-dashoffset: 24;
+}
+
+.splash-orbit,
+.splash-spark {
+  /* The SVG's viewBox is centered around (0, 0). */
+  transform-origin: 0 0;
+  filter: drop-shadow(0 0 4px var(--gold));
+}
+
+.dark .splash-spark {
+  fill: var(--trace);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .splash-orbit {
+    animation: stolas-orbit 3.2s linear infinite;
+  }
+
+  .splash-pulse {
+    animation: stolas-signal 1.6s ease-in-out infinite;
+  }
+
+  .splash-spark {
+    animation: stolas-spark 1.6s ease-in-out infinite;
+  }
+
+  .splash-caption i {
+    animation: stolas-dot 1.6s ease-in-out infinite;
+  }
+
+  .splash-caption i:nth-of-type(2) {
+    animation-delay: 0.15s;
+  }
+
+  .splash-caption i:nth-of-type(3) {
+    animation-delay: 0.3s;
+  }
+}
+
+@keyframes stolas-orbit {
+  to {
+    transform: rotate(1turn);
+  }
+}
+
+@keyframes stolas-signal {
+  65%,
+  100% {
+    stroke-dashoffset: -101;
+  }
+}
+
+@keyframes stolas-spark {
+  0%,
+  40%,
+  100% {
+    transform: scale(0.55);
+  }
+  62% {
+    transform: scale(1.15);
+  }
+}
+
+@keyframes stolas-dot {
+  0%,
+  65%,
+  100% {
+    opacity: 0.35;
+  }
+  32% {
+    opacity: 1;
+    transform: translateY(-2px);
+  }
+}
