@@ -32,7 +32,14 @@ description: Operate Stolas Canvas directly via native MCP instead of browser cl
 - 历史：先 `canvas_history(action=list)`。用户确认后，传当前 `revision` 和 `confirmed: true` 执行 `undo`，或 `restore` 指定 `snapshotId`。恢复后重读，超时不盲目再撤销。
 - 只有用户想改变屏幕视角或选区时才需打开并共享目标画布。用 `canvas_viewport` 聚焦、适配、缩放或平移，`canvas_select_nodes` 选中或传空数组取消。排队不代表已生效；用 `canvas_selection` 核对选区。
 
-## 在画布中生成
+## 执行已有节点，优先于重新拼装 generate
+
+1. 先 `canvas_get_node_config` 查看每个目标的 `generationSpec`、输入连线、状态和 `taskId`。按需用 `canvas_set_node_config` 和当前 `revision` 局部修改 `prompt`、模型对、`options` 等，未传字段不变。改后重读，未选模型不擅自代选。配置本身不扣费。
+2. 结合 `list_models`、`account_info` 报告节点、模型、用量和价格，正数授权核对各项 `budgetReservation` 总和。获得明确付费同意后，使用最新 `snapshotHash`、唯一 `requestId` 和 `confirmed: true`。单个空闲媒体节点用 `canvas_run_node`，不重建节点或重填模型。任务结果会回写原节点。
+3. 用户说「运行选中节点」用 `canvas_selection`，原样传入 `canvasId` 和 `nodeIds` 调用 `canvas_run_selection`。无共享或选区变化则停。已指定范围的工作流用 `canvas_run_workflow`，只列获批、需生成的 1–20 个图片、视频或音频节点，不含文字或已有参考素材。按依赖逐项等待结果；选区外不自动生成。不能按节点逐个重复提交。
+4. 批次一律按原 `requestId` 用 `get_task` 跟踪 `order`、`steps` 和 `notSubmitted`，`taskId` 只查单个任务。`stopped`/`failed` 时核对 `stopReason`、剩余额度和节点，不自动恢复或重复已成功的节点。只有确认当前绑定的任务确实失败、用户重新同意付费时，才用 `canvas_retry_node` 传 `failedTaskId` 和新请求 ID。超时不是失败，先查原请求。
+
+## 新建生成结果
 
 按 `stolas-creation` 从 `list_models` 实时挑选支持所需参考的模型，给出设置、价格单位和次数。检查 `remainingBudget`，正数限额要求可用的 `budgetReservation`；用户明确同意费用后才 `generate`。传唯一 `requestId`、同一条目的 `channelId`、`channelModelKey`、`mode`、`prompt`、目标 `canvasId` 和最新 `snapshotHash`。引用同一画布的媒体用 `referenceNodeIds`，不混用独立 `resourceIds`。默认不传 `nodeId` 以新增结果，仅在用户明确指定目标时写入已有节点。文本独立生成后再按旧值写入。
 

@@ -38,6 +38,12 @@ claude mcp add --transport stdio --scope user stolas -- node $entry --drama
 
 从源码安装时执行 `node dist/cli.js install-skills --client codex` 或 `node dist/cli.js install-skills --client claude --drama`。分别写入当前用户的 `~/.agents/skills` 和 `~/.claude/skills`。安装遇到同名目录会跳过，升级时先备份并移走需要更新的目录。停用时只需将对应的 `stolas-*` 目录移出该位置并重启智能体。移除 MCP 或关闭短剧选项不会删除已有 Skill。
 
+## 配置与执行已保存的节点
+
+`canvas_get_node_config` 读取图片、视频、音频节点公开的生成合同、引用和当前任务。`canvas_set_node_config` 使用 `revision` 和 `requestId` 局部更新模型、提示词和 `options`，不提交任务。先核对每项费用并取得确认，再传最新 `snapshotHash`、唯一 `requestId`、`confirmed: true`：`canvas_run_node` 原位执行空闲节点；`canvas_run_selection` 还需实时授权和 `canvas_selection` 返回的完全一致的选区；`canvas_run_workflow` 按指定 `nodeIds` 的依赖拓扑顺序逐步执行。每批 1–20 个目标，范围外的参考素材必须已就绪，不隐式追加生成。`canvas_retry_node` 需绑定的 `failedTaskId`、再次确认和新的请求 ID。
+
+`get_task` 传原 `requestId` 查批次的 `order`、`steps`、`notSubmitted`，传 `taskId` 查单项。批次逐项按原有授权限额检查，前面已提交的任务不会因后续失败而撤销。失败、内容变化、授权失效、预算不足或调度服务重启时不再提交后续步骤；请先核实已执行的部分，切勿盲目重跑。
+
 ## 从对话开始
 
 1. 说「用 Stolas MCP 连接，不要用浏览器代替工具」。`stolas_login` 将打开系统浏览器。付费金额上限按本次连接的主站积分填写：默认 0，留空或 0 禁止付费，-1 不限额，正数最多六位小数。回到客户端用 `stolas_status` 检查连接，`account_info` 返回钱包、`budget` 和 `remainingBudget`。

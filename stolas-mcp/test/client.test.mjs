@@ -112,6 +112,12 @@ test('stdio client discovers base tools, with drama disabled and no unauthentica
     'canvas_delete_nodes',
     'canvas_delete_connections',
     'canvas_update_node',
+    'canvas_get_node_config',
+    'canvas_set_node_config',
+    'canvas_run_node',
+    'canvas_run_selection',
+    'canvas_run_workflow',
+    'canvas_retry_node',
     'canvas_auto_layout',
     'canvas_viewport',
     'canvas_select_nodes',
@@ -261,6 +267,44 @@ test('native login binds state and PKCE; tools use only the delegated token and 
   ])
   const preview = await call('canvas_screenshot', { canvasId: 'scene' })
   assert.ok(preview.content.some((part) => part.type === 'image' && part.mimeType === 'image/jpeg'))
+  const nodeArgs = { canvasId: 'scene', nodeId: 'pic' }
+  assert.ok(!(await call('canvas_get_node_config', nodeArgs)).isError)
+  assert.deepEqual(requests.at(-1), ['/api/local-mcp/canvases/scene/nodes/pic/config', undefined])
+  const config = {
+    ...sceneArgs,
+    nodeId: 'film',
+    options: { durationSeconds: 8, generateAudio: false },
+  }
+  assert.ok(!(await call('canvas_set_node_config', config)).isError)
+  assert.deepEqual(requests.at(-1), [
+    '/api/local-mcp/canvases/scene/actions/set-config',
+    {
+      nodeId: 'film',
+      requestId: 'action1',
+      revision: 3,
+      options: config.options,
+    },
+  ])
+  for (const options of [{ durationSeconds: 3601 }, { count: 129 }, { apiKey: 'not-allowed' }])
+    assert.equal((await call('canvas_set_node_config', { ...config, options })).isError, true)
+  for (const [name, route, nodes] of [
+    ['canvas_run_node', 'node', { nodeId: 'pic' }],
+    ['canvas_run_selection', 'selection', { nodeIds: ['pic', 'film'] }],
+    ['canvas_run_workflow', 'workflow', { nodeIds: ['film', 'pic'] }],
+    ['canvas_retry_node', 'retry', { nodeId: 'film', failedTaskId: 'failed-1' }],
+  ]) {
+    const body = { ...nodes, requestId: name, snapshotHash: 'a'.repeat(64) }
+    const args = { ...body, canvasId: 'scene' }
+    const before = requests.length
+    assert.equal((await call(name, args)).isError, true)
+    assert.equal((await call(name, { ...args, confirmed: true, prompt: 'changed' })).isError, true)
+    assert.equal(requests.length, before)
+    assert.ok(!(await call(name, { ...args, confirmed: true })).isError)
+    assert.deepEqual(requests.at(-1), [
+      `/api/local-mcp/canvases/scene/run/${route}`,
+      { ...body, confirmed: true },
+    ])
+  }
   const exportArgs = {
     canvasId: 'scene',
     format: 'workflow',

@@ -23,4 +23,6 @@ description: Use Stolas MCP to compare available models and prices, generate sta
 
 ## 交付和恢复
 
+已有画布媒体节点优先按 `stolas-canvas` 用 `canvas_get_node_config` 读取、`canvas_set_node_config` 修改，明确确认费用后用 `canvas_run_node`、`canvas_run_selection` 或 `canvas_run_workflow`，不要用 `generate` 重建。按原 `requestId` 查询整个批次。`canvas_retry_node` 是新的付费尝试，仅在绑定任务失败且用户再次确认后使用。
+
 用 `get_task` 传 `taskId`，超时未拿到任务号则只传原 `requestId`。不要同时传两者。遇到网络异常、结果未知或查询不到时保留原 ID，先核对状态，**不要换 ID 再付费**。未完成就报告阶段和任务号，避免循环刷接口。成功后交付实际文本或资源 ID；用户要求且 `asset_download` 已启用才保存为输出目录内的新文件名。若用户要结束授权，调用 `stolas_logout`；说明不会取消已提交任务。
