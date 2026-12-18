@@ -1,0 +1,29 @@
+{
+  "name": "@stolas/mcp",
+  "version": "0.1.0-preview.1",
+  "type": "module",
+  "description": "Local stdio MCP server for Stolas creation, Canvas and optional short dramas",
+  "bin": {
+    "stolas-mcp": "dist/cli.js"
+  },
+  "files": [
+    "dist"
+  ],
+  "engines": {
+    "node": ">=22.19.0"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "bun run build && node --test test/*.test.mjs",
+    "prepack": "bun run build"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.3",
+    "open": "11.0.4",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^22.19.0",
+    "typescript": "~5.9.3"
+  }
+}

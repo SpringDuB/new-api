@@ -1,0 +1,165 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
+import { link, mkdtemp, readFile, rm } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { Client } from '@modelcontextprotocol/sdk/client/index.js'
+import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js'
+import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
+import { Stolas } from '../dist/client.js'
+import { createServer } from '../dist/tools.js'
+
+const origin = 'https://canvas.example.com'
+const ok = (data) => Response.json({ code: 0, data })
+const token = 'c'.repeat(64)
+
+test('stdio client discovers base tools, with drama disabled and no unauthenticated operations', async (t) => {
+  const client = new Client({ name: 'test', version: '1' })
+  await client.connect(
+    new StdioClientTransport({ command: process.execPath, args: ['dist/cli.js'] }),
+  )
+  t.after(() => client.close())
+  const { tools } = await client.listTools()
+  assert.ok(tools.some((tool) => tool.name === 'canvas_selection'))
+  assert.ok(!tools.some((tool) => /^(drama_|asset_)/.test(tool.name)))
+  const result = await client.callTool({ name: 'canvas_list', arguments: {} })
+  assert.equal(result.isError, true)
+  assert.match(result.content[0].text, /stolas_login/)
+})
+
+test('native login binds state and PKCE; tools use only the delegated token and never return it', async (t) => {
+  let target
+  const requests = []
+  const dir = await mkdtemp(join(tmpdir(), 'stolas-test-'))
+  t.after(() => rm(dir, { recursive: true }))
+  const api = new Stolas(
+    { origin, drama: true, input: dir, output: dir },
+    async (url) => {
+      target = new URL(url)
+    },
+    async (url, opts) => {
+      const path = new URL(url).pathname
+      assert.equal(new URL(url).origin, origin)
+      assert.equal(opts.redirect, 'error')
+      if (path.endsWith('/token') && opts.method === 'POST') {
+        const body = JSON.parse(opts.body)
+        const next = new URL(target.searchParams.get('next'), origin)
+        assert.equal(body.port, Number(next.searchParams.get('port')))
+        assert.equal(
+          createHash('sha256').update(body.verifier).digest('base64url'),
+          next.searchParams.get('challenge'),
+        )
+        const expiresAt = new Date(Date.now() + 8 * 3600000 + 60000)
+          .toISOString()
+          .replace('Z', '+08:00')
+        return ok({ accessToken: token, expiresAt })
+      }
+      assert.equal(opts.headers.get('Authorization'), `Bearer ${token}`)
+      if (path.endsWith('/resources')) {
+        assert.equal(opts.body.get('kind'), 'image')
+        const file = opts.body.get('file')
+        assert.equal(file.name, 'result.png')
+        assert.equal(await file.text(), 'image data')
+        return ok({ resourceId: 'file2' })
+      }
+      requests.push([path, opts.body && JSON.parse(opts.body)])
+      if (path.endsWith('/file'))
+        return new Response('image data', { headers: { 'content-type': 'image/png' } })
+      if (path.endsWith('/account')) return Response.json({ code: 401 }, { status: 401 })
+      if (path.endsWith('/dramas')) return ok({ project: { id: 'drama-1' } })
+      return ok({ id: 'task-1' })
+    },
+  )
+  const server = createServer(api)
+  const client = new Client({ name: 'test', version: '1' })
+  const [a, b] = InMemoryTransport.createLinkedPair()
+  await Promise.all([server.connect(a), client.connect(b)])
+  t.after(async () => {
+    await api.logout()
+    await client.close()
+    await server.close()
+  })
+  const call = async (name, args = {}) => {
+    const response = await client.callTool({ name, arguments: args })
+    assert.ok(!JSON.stringify(response).includes(token))
+    return response
+  }
+  assert.ok((await client.listTools()).tools.some((tool) => tool.name === 'drama_create'))
+  await call('stolas_login')
+  assert.equal(target.pathname, '/api/auth/stolas/start')
+  const next = new URL(target.searchParams.get('next'), origin)
+  assert.equal(next.searchParams.get('drama'), '1')
+  const callback = new URL(`http://127.0.0.1:${next.searchParams.get('port')}/callback`)
+  callback.searchParams.set('code', 'a'.repeat(64))
+  callback.searchParams.set('state', 'bad')
+  assert.equal((await fetch(callback)).status, 400)
+  callback.searchParams.set('state', next.searchParams.get('state'))
+  assert.equal((await fetch(callback)).status, 200)
+  const args = {
+    requestId: 'take-001',
+    canvasId: 'scene',
+    snapshotHash: 'd'.repeat(64),
+    mode: 'video',
+    channelId: 'main',
+    channelModelKey: 'test',
+    prompt: 'wind',
+    videoGenerateAudio: false,
+    referenceNodeIds: ['hero'],
+  }
+  assert.ok(!(await call('generate', args)).isError)
+  assert.deepEqual(requests.at(-1), ['/api/local-mcp/generate', args])
+  assert.equal((await call('generate', { ...args, durationSeconds: 0 })).isError, true)
+  assert.equal((await call('canvas_read', { canvasId: '../admin' })).isError, true)
+  assert.equal((await call('drama_start', { projectId: 'demo' })).isError, true)
+  assert.equal(requests.length, 1)
+  assert.equal((await call('get_task')).isError, true)
+  assert.ok(!(await call('get_task', { requestId: args.requestId })).isError)
+  assert.equal(requests.at(-1)[0], '/api/local-mcp/requests/take-001/task')
+  assert.ok(
+    !(
+      await call('drama_create', {
+        name: 'Demo',
+        sourceFormat: 'script',
+        chapters: [{ title: 'Pilot', text: 'A story' }],
+      })
+    ).isError,
+  )
+  assert.equal(requests.at(-1)[0], '/api/local-mcp/dramas')
+  const scene = { requestId: 'shot-01', title: 'Train arrival' }
+  assert.ok(!(await call('drama_canvas_create', { projectId: 'drama-1', ...scene })).isError)
+  assert.deepEqual(requests.at(-1), ['/api/local-mcp/dramas/drama-1/canvas', scene])
+  assert.equal(
+    (await call('asset_download', { resourceId: 'file1', filename: '../escape.png' })).isError,
+    true,
+  )
+  assert.ok(
+    !(await call('asset_download', { resourceId: 'file1', filename: 'result.png' })).isError,
+  )
+  assert.equal(await readFile(join(dir, 'result.png'), 'utf8'), 'image data')
+  assert.equal(
+    (await call('asset_download', { resourceId: 'file1', filename: 'result.png' })).isError,
+    true,
+  )
+  assert.equal(
+    (await call('asset_download', { resourceId: 'file1', filename: 'wrong.mp4' })).isError,
+    true,
+  )
+  assert.match((await call('asset_upload', { filename: 'result.png' })).content[0].text, /file2/)
+  await link(join(dir, 'result.png'), join(dir, 'alias.png'))
+  assert.equal((await call('asset_upload', { filename: 'alias.png' })).isError, true)
+  assert.equal((await call('asset_upload', { filename: '../private.png' })).isError, true)
+  assert.equal((await call('account_info')).isError, true)
+  assert.match((await call('canvas_list')).content[0].text, /stolas_login/)
+})
+
+test('no arbitrary API hosts, credentials or plaintext origins in client configuration', () => {
+  for (const url of [
+    'http://canvas.example.com',
+    'https://user:pw@example.com',
+    'https://example.com/path',
+    'https://example.com?token=secret',
+  ]) {
+    assert.throws(() => new Stolas({ origin: url }))
+  }
+})
