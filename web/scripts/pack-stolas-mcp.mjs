@@ -23,18 +23,18 @@ import path from 'node:path'
 
 import metadata from '../../stolas-mcp/package.json' with { type: 'json' }
 
-// Ship the same CLI and skills as the standalone package, without a registry
-// release or a second dependency install in the frontend build container.
+// Keep the self-hosted archive available alongside the npm installation path.
 const source = path.resolve(import.meta.dirname, '../../stolas-mcp')
 const output = path.resolve(import.meta.dirname, '../public/stolas/mcp')
 const staging = await mkdtemp(path.join(tmpdir(), 'stolas-mcp-'))
 try {
-  const entry = path.join(staging, metadata.bin['stolas-mcp'])
+  const entry = path.join(staging, metadata.bin[metadata.name])
   await mkdir(path.dirname(entry))
   await copyFile(
     path.join(source, 'package.json'),
     path.join(staging, 'package.json')
   )
+  await copyFile(path.join(source, 'LICENSE'), path.join(staging, 'LICENSE'))
   for (const skill of ['stolas-creation', 'stolas-canvas', 'stolas-drama']) {
     const folder = path.join('skills', skill)
     await mkdir(path.join(staging, folder, 'agents'), { recursive: true })

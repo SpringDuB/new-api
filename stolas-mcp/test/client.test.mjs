@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { link, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises'
+import { link, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -17,7 +17,7 @@ const origin = 'https://canvas.example.com'
 const ok = (data) => Response.json({ code: 0, data })
 const token = 'c'.repeat(64)
 
-test('install-skills installs the chosen client and opt-in drama without replacing local skills', async (t) => {
+test('install-skills backs up whole directories outside discovery and refreshes only selected skills', async (t) => {
   const home = await mkdtemp(join(tmpdir(), 'stolas-user-'))
   t.after(() => rm(home, { recursive: true }))
   const install = (...args) =>
@@ -37,18 +37,121 @@ test('install-skills installs the chosen client and opt-in drama without replaci
     await readFile(join(codex, 'stolas-creation', 'agents', 'openai.yaml'), 'utf8'),
     /\$stolas-creation/,
   )
-  install('--client', 'codex', '--drama')
-  assert.match(await readFile(join(codex, 'stolas-drama', 'SKILL.md'), 'utf8'), /drama_start/)
+  const backups = join(home, '.agents', 'stolas-skill-backups')
+  assert.deepEqual(await readdir(join(home, '.agents')), ['skills'])
   await writeFile(skill, 'local edits')
+  await writeFile(join(codex, 'stolas-canvas', 'agents', 'notes.txt'), 'custom file')
+  const log = install('--client', 'codex', '--drama').toString()
+  const first = await readdir(backups)
+  assert.equal(first.length, 1)
+  const saved = join(backups, first[0])
+  assert.ok(log.includes(saved))
+  assert.deepEqual((await readdir(saved)).sort(), ['stolas-canvas', 'stolas-creation'])
+  assert.equal(await readFile(join(saved, 'stolas-canvas', 'SKILL.md'), 'utf8'), 'local edits')
+  assert.equal(
+    await readFile(join(saved, 'stolas-canvas', 'agents', 'notes.txt'), 'utf8'),
+    'custom file',
+  )
+  assert.deepEqual(await readdir(join(codex, 'stolas-canvas', 'agents')), ['openai.yaml'])
+  assert.match(await readFile(skill, 'utf8'), /canvas_run_workflow/)
+  const drama = join(codex, 'stolas-drama', 'SKILL.md')
+  assert.match(await readFile(drama, 'utf8'), /drama_start/)
+  await writeFile(drama, 'leave this alone')
+  await writeFile(skill, 'second revision')
   install('--client', 'codex')
-  assert.equal(await readFile(skill, 'utf8'), 'local edits')
+  const next = (await readdir(backups)).filter((name) => name !== first[0])
+  assert.equal(next.length, 1)
+  assert.equal(
+    await readFile(join(backups, next[0], 'stolas-canvas', 'SKILL.md'), 'utf8'),
+    'second revision',
+  )
+  assert.equal(await readFile(join(saved, 'stolas-canvas', 'SKILL.md'), 'utf8'), 'local edits')
+  assert.equal(await readFile(drama, 'utf8'), 'leave this alone')
   install('--client', 'claude', '--drama')
   assert.deepEqual((await readdir(claude)).sort(), [
     'stolas-canvas',
     'stolas-creation',
     'stolas-drama',
   ])
-  assert.match(await readFile(join(claude, 'stolas-drama', 'SKILL.md'), 'utf8'), /drama_start/)
+  const claudeDrama = join(claude, 'stolas-drama', 'SKILL.md')
+  await writeFile(claudeDrama, 'custom drama')
+  install('--client', 'claude', '--drama')
+  assert.match(await readFile(claudeDrama, 'utf8'), /drama_start/)
+  const claudeBackups = join(home, '.claude', 'stolas-skill-backups')
+  const [backup] = await readdir(claudeBackups)
+  assert.equal(
+    await readFile(join(claudeBackups, backup, 'stolas-drama', 'SKILL.md'), 'utf8'),
+    'custom drama',
+  )
+  assert.deepEqual(await readdir(join(claude, 'stolas-drama')), ['SKILL.md'])
+})
+
+test('install-skills refuses redirected targets and backups before replacing any existing skill', async (t) => {
+  const home = await mkdtemp(join(tmpdir(), 'stolas-invalid-'))
+  t.after(() => rm(home, { recursive: true }))
+  const settings = join(home, '.agents')
+  const root = join(settings, 'skills')
+  const creation = join(root, 'stolas-creation')
+  const canvas = join(root, 'stolas-canvas')
+  const other = join(home, 'other')
+  await mkdir(creation, { recursive: true })
+  await mkdir(other)
+  await writeFile(join(creation, 'SKILL.md'), 'preserve me')
+  const install = () =>
+    execFileSync(process.execPath, ['dist/cli.js', 'install-skills', '--client', 'codex'], {
+      env: { ...process.env, HOME: home, USERPROFILE: home },
+      stdio: 'pipe',
+    })
+  await symlink(other, canvas, 'junction')
+  assert.throws(install, /ordinary directory/)
+  await rm(canvas)
+  await symlink(other, join(settings, 'stolas-skill-backups'), 'junction')
+  assert.throws(install, /ordinary directory/)
+  assert.deepEqual(await readdir(other), [])
+  assert.equal(await readFile(join(creation, 'SKILL.md'), 'utf8'), 'preserve me')
+  assert.deepEqual(await readdir(root), ['stolas-creation'])
+})
+
+test('install-skills rolls back the full selection when replacing the second skill fails', async (t) => {
+  const home = await mkdtemp(join(tmpdir(), 'stolas-rollback-'))
+  t.after(() => rm(home, { recursive: true }))
+  const env = { ...process.env, HOME: home, USERPROFILE: home }
+  const skills = join(home, '.claude', 'skills')
+  for (const name of ['stolas-creation', 'stolas-canvas']) {
+    await mkdir(join(skills, name), { recursive: true })
+    await writeFile(join(skills, name, 'SKILL.md'), `original ${name}`)
+  }
+  // Simulate a filesystem error after the old Canvas directory has been moved.
+  const failSwap = `
+    import fs from 'node:fs/promises'
+    import { syncBuiltinESMExports } from 'node:module'
+    import { basename, dirname } from 'node:path'
+    const rename = fs.rename
+    let failed = false
+    fs.rename = async (from, to) => {
+      if (!failed && basename(to) === 'stolas-canvas' && basename(dirname(to)) === 'skills') {
+        failed = true
+        throw new Error('test swap failure')
+      }
+      return rename(from, to)
+    }
+    syncBuiltinESMExports()
+    const { installSkills } = await import('./dist/setup.js')
+    await installSkills('claude', false)
+  `
+  assert.throws(
+    () =>
+      execFileSync(process.execPath, ['--input-type=module', '-e', failSwap], {
+        env,
+        stdio: 'pipe',
+      }),
+    /test swap failure/,
+  )
+  for (const name of ['stolas-creation', 'stolas-canvas']) {
+    assert.equal(await readFile(join(skills, name, 'SKILL.md'), 'utf8'), `original ${name}`)
+  }
+  execFileSync(process.execPath, ['dist/cli.js', 'install-skills', '--client', 'claude'], { env })
+  assert.match(await readFile(join(skills, 'stolas-canvas', 'SKILL.md'), 'utf8'), /canvas_read/)
 })
 
 test('local media is opt-in, creates dedicated folders and refuses redirected folders', async (t) => {
@@ -103,6 +206,8 @@ test('stdio client discovers base tools, with drama disabled and no unauthentica
     }),
   )
   t.after(() => client.close())
+  assert.equal(client.getServerVersion().title, 'Stolas Studio MCP')
+  assert.equal(client.getServerVersion().name, 'stolas')
   const { tools } = await client.listTools()
   assert.ok(tools.some((tool) => tool.name === 'canvas_selection'))
   assert.ok(!tools.some((tool) => /^(drama_|asset_(upload|download)$)/.test(tool.name)))

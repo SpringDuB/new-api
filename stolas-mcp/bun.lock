@@ -3,7 +3,7 @@
   "configVersion": 1,
   "workspaces": {
     "": {
-      "name": "@stolas/mcp",
+      "name": "stolas-studio-mcp",
       "dependencies": {
         "@modelcontextprotocol/sdk": "1.32.3",
         "open": "11.0.4",

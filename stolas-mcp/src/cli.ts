@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { parseArgs } from 'node:util'
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
+import metadata from '../package.json' with { type: 'json' }
 import { Stolas } from './client.js'
 import { installSkills, mediaFolders } from './setup.js'
 import { createServer } from './tools.js'
@@ -15,17 +16,22 @@ const { values, positionals } = parseArgs({
     'input-dir': { type: 'string' },
     'output-dir': { type: 'string' },
     help: { type: 'boolean' },
+    version: { type: 'boolean' },
   },
 })
-if (values.help) {
+if (values.version) {
+  console.log(metadata.version)
+} else if (values.help) {
   console.log(
-    'stolas-mcp [--drama] [--local-media | --input-dir <absolute folder> --output-dir <absolute folder>] [--origin <HTTPS Canvas origin>]\n' +
-      'stolas-mcp install-skills --client codex|claude [--drama]',
+    `Stolas Studio MCP ${metadata.version}\n` +
+      'stolas-studio-mcp [--drama] [--local-media | --input-dir <absolute folder> --output-dir <absolute folder>] [--origin <HTTPS Canvas origin>]\n' +
+      'stolas-studio-mcp install-skills --client codex|claude [--drama]\n' +
+      'Existing skills are backed up outside the skills directory before updating.',
   )
 } else if (positionals.length === 1 && positionals[0] === 'install-skills') {
   await installSkills(values.client, values.drama)
 } else if (positionals.length || values.client !== undefined) {
-  throw new Error('Unknown command. Run stolas-mcp --help.')
+  throw new Error('Unknown command. Run stolas-studio-mcp --help.')
 } else {
   if (
     values['local-media'] &&

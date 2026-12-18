@@ -11,6 +11,7 @@ docs
 /web/dist
 /stolas-mcp/*
 !/stolas-mcp/package.json
+!/stolas-mcp/LICENSE
 !/stolas-mcp/src
 !/stolas-mcp/skills
 !/stolas-mcp/skills/*/SKILL.md

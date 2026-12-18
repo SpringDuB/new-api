@@ -125,11 +125,11 @@ export class Stolas {
         const grant = tokenSchema.parse(await this.unwrap(response))
         if (this.#pending !== listener) throw new PublicError('Authorization expired.')
         this.#grant = grant
-        res.end('Stolas MCP 已连接。可以关闭此页，回到智能体继续创作。')
+        res.end('Stolas Studio MCP 已连接。可以关闭此页，回到智能体继续创作。')
       } catch {
         if (this.#pending === listener)
           this.#error = 'Authorization failed or cancelled. Run stolas_login again.'
-        res.writeHead(400).end('Stolas MCP 未授权，请返回智能体重试。')
+        res.writeHead(400).end('Stolas Studio MCP 未授权，请返回智能体重试。')
       } finally {
         if (this.#pending === listener) this.#pending = undefined
         listener.close()

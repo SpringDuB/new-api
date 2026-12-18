@@ -1,21 +1,30 @@
-# Stolas MCP（本地预览版）
+# Stolas Studio MCP
 
 这是在用户电脑上运行的 **stdio MCP Server**，不是主站的模型渠道插件。智能体通过它操作个人画布和创作任务；推理、权限校验、扣费、素材存储和短剧调度仍在服务端。不要在 MCP 配置里填写主站密码、API Key 或浏览器 Cookie。
 
-## 试用前提
+## 从 npm 安装
 
-- 先部署配套的 `orange-canvas` 前后端，配置已有的 Stolas 登录桥接与 HTTPS 公网地址。需要从主站同步图片和视频目录时，开启 `CANVAS_STOLAS_MODEL_CATALOG_SYNC=true`。目前授权保存在一个 Canvas API 进程的内存中，不适合直接部署为无粘性的多副本服务。
-- 本机安装 Node.js 22.19+。从源码构建时在此目录执行 `bun install --frozen-lockfile`、`bun run test`。运行不需要 Bun。本包尚未发布到 npm；不要安装同名陌生包。
+需要 Node.js 22.19+ 和本机的 Codex 或 Claude Code 命令行，运行时不需要 Bun。npm 包名为 `stolas-studio-mcp`，客户端内的服务器名仍为 `stolas`。请先打开主站「连接智能体」核对安装来源。只有主站已确认对应 npm 版本时才使用下面的命令；若页面提供 `.tgz`，请直接复制页面上的命令，不要另找同名包。
 
-## 安装到智能体
+```sh
+# Codex
+codex mcp add stolas -- npx --yes --registry=https://registry.npmjs.org/ stolas-studio-mcp@0.1.0
+npx --yes --registry=https://registry.npmjs.org/ stolas-studio-mcp@0.1.0 install-skills --client codex
+
+# Claude Code
+claude mcp add --transport stdio --scope user stolas -- npx --yes --registry=https://registry.npmjs.org/ stolas-studio-mcp@0.1.0
+npx --yes --registry=https://registry.npmjs.org/ stolas-studio-mcp@0.1.0 install-skills --client claude
+```
+
+Windows 注册命令中的 `-- npx` 改为 `-- cmd /d /c npx`。安装 Skills 的命令不变。短剧制作需要给注册和安装两条命令都追加 `--drama`。已有旧注册时先运行 `codex mcp remove stolas` 或 `claude mcp remove --scope user stolas`，再重新注册，这不会删除已有 Skills。
 
 推荐从主站登录后进入「无限画布 → 连接智能体」（`/agents`）。选择 Codex 或 Claude Code，核对 Windows 选项，按需开启短剧或本地素材。先复制注册命令到本机终端执行，再按需运行 Skills 安装命令。重启客户端，发送页面上的登录示例，按提示回到系统浏览器授权。不要从陌生站点复制可执行命令。
 
-主站 `web/` 的 `bun run dev` 和 `bun run build` 会自动生成 `/stolas/mcp/stolas-mcp-<版本>.tgz`，由主站静态资源提供，不需要发布到 npm。部署时须允许未登录的客户端通过 HTTPS 获取该路径（不能重定向到登录页）；首次使用 `npx` 需要联网下载依赖。升级客户端版本时保留已分发的旧包地址，或让用户按页面提示移除旧注册再重新注册；不要用不同内容覆盖已发布版本。页面开关只改变新命令，不修改现有客户端。
+主站在构建时核对 npm 官方仓库的包名、版本和 SHA-512 完整性。验证通过后直接从 npm 安装，否则使用同次构建的 `/stolas/mcp/stolas-mcp-<版本>.tgz`。维护者应使用 `npm pack --json` 生成待发布文件并将 `integrity` 固定在 `web/rsbuild.config.ts`，发布同一份 `.tgz` 后重新构建主站。自部署用户可将 `--origin https://canvas.example.com` 追加到注册命令，指向已配置主站登录桥接的可信画布服务。不要用新内容覆盖已发布的旧包地址。页面开关只改变新命令，不修改现有客户端。
 
 ### 从源码运行
 
-下列命令在本目录的 PowerShell 中执行；选择所用的客户端即可。保留构建目录和依赖。macOS / Linux 可把 `$entry` 换为 `"$PWD/dist/cli.js"`。
+从源码构建时在此目录执行 `bun install --frozen-lockfile`、`bun run test`。下列命令在本目录的 PowerShell 中执行；选择所用的客户端即可。保留构建目录和依赖。macOS / Linux 可把 `$entry` 换为 `"$PWD/dist/cli.js"`。
 
 ```powershell
 $entry = (Resolve-Path .\dist\cli.js).Path
@@ -36,7 +45,11 @@ claude mcp add --transport stdio --scope user stolas -- node $entry --drama
 
 `stolas-creation` 负责选模型、确认费用和查任务；`stolas-canvas` 负责个人画布、分镜和参考节点；`stolas-drama` 负责短剧草稿、关联精修画布和制作审批，只有指定 `--drama` 才安装。Skills 是工作流指引，不是授权；即便安装了短剧 Skill，未开启对应 MCP 工具和浏览器权限也不能操作短剧。
 
-从源码安装时执行 `node dist/cli.js install-skills --client codex` 或 `node dist/cli.js install-skills --client claude --drama`。分别写入当前用户的 `~/.agents/skills` 和 `~/.claude/skills`。安装遇到同名目录会跳过，升级时先备份并移走需要更新的目录。停用时只需将对应的 `stolas-*` 目录移出该位置并重启智能体。移除 MCP 或关闭短剧选项不会删除已有 Skill。
+从源码安装时执行 `node dist/cli.js install-skills --client codex` 或 `node dist/cli.js install-skills --client claude --drama`。分别写入当前用户的 `~/.agents/skills` 和 `~/.claude/skills`。
+
+再次运行同一条安装命令即可更新。安装器先准备新版，再将同名旧目录（包括自定义文件）整体移入 `~/.agents/stolas-skill-backups/<时间戳>-<随机串>/` 或 `~/.claude/stolas-skill-backups/<时间戳>-<随机串>/`，并在终端输出路径。每次升级单独保留，不把备份放进 Skills 扫描目录。不会改动其他 Skill，也不会在未指定 `--drama` 时更新或删除已有短剧 Skill。遇到符号链接、目录联接或同名普通文件会停止，避免写入其他位置。
+
+如需恢复，退出智能体，先移走对应的新目录，将备份中的同名目录放回 `skills` 后重启。移除 MCP 或关闭短剧选项不会删除已有 Skill。备份可能含私人修改，请自行妥善保管。
 
 ## 配置与执行已保存的节点
 
@@ -46,7 +59,7 @@ claude mcp add --transport stdio --scope user stolas -- node $entry --drama
 
 ## 从对话开始
 
-1. 说「用 Stolas MCP 连接，不要用浏览器代替工具」。`stolas_login` 将打开系统浏览器。付费金额上限按本次连接的主站积分填写：默认 0，留空或 0 禁止付费，-1 不限额，正数最多六位小数。回到客户端用 `stolas_status` 检查连接，`account_info` 返回钱包、`budget` 和 `remainingBudget`。
+1. 说「用 Stolas Studio MCP 连接，不要用浏览器代替工具」。`stolas_login` 将打开系统浏览器。付费金额上限按本次连接的主站积分填写：默认 0，留空或 0 禁止付费，-1 不限额，正数最多六位小数。回到客户端用 `stolas_status` 检查连接，`account_info` 返回钱包、`budget` 和 `remainingBudget`。
 2. 说「列出可用图片模型及价格，先不要生成」。正数限额要求主站和画布均升级，且 `list_models` 返回该模型的 `budgetReservation`。按任务费用上界（计量型按平台允许的最大用量）占用本次授权，不代表钱包实际扣款。入队后即使失败或实际费用较低也不自动返还有风险的额度。动态价格无法确认上界时拒绝提交。用户确认后调用 `generate`，用 `get_task` 查询结果。超时先按原 `requestId` 查询；相同请求重放不重复预占。
 3. 说「在《雨夜》里从素材库找一张车站图，绑定到空节点并排版，先不生图」。用 `canvas_list/read/create/edit` 处理个人画布，`asset_list` 查素材，`canvas_attach_resource` 直接复用资源。`canvas_update_node` 调参，`canvas_auto_layout` 排版，`canvas_group` 分组或解组。用当前 `revision` 和唯一 `requestId` 提交，冲突就重读。确认后可用 `canvas_delete_nodes`、`canvas_delete_connections` 删除。`canvas_history` 查快照、撤销或恢复。媒体生成另用最新 `snapshotHash`。
 4. `canvas_screenshot` 返回已保存画布的编号预览，`canvas_export` 返回画布或工作流 JSON，均无需网页。开启共享并在授权浏览器显示目标画布后，`canvas_selection` 读取最近选区（45 秒有效），`canvas_select_nodes` 和 `canvas_viewport` 向页面排队发送选区或视角指令（15 秒有效），不会接管鼠标。

@@ -19,9 +19,12 @@ For commercial licensing, please contact support@quantumnous.com
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { expect, test } from 'vitest'
+import { afterEach, expect, test, vi } from 'vitest'
 
+import { version } from '../../../../../stolas-mcp/package.json'
 import { ConnectAgents } from '../index'
+
+afterEach(() => vi.unstubAllEnvs())
 
 function renderPage(enabled: boolean, origin: string) {
   const client = new QueryClient()
@@ -36,7 +39,8 @@ function renderPage(enabled: boolean, origin: string) {
   )
 }
 
-test('copies site-hosted commands for the selected client without silently enabling optional capabilities', async () => {
+test('copies commands from the verified npm release and explains skill backups', async () => {
+  vi.stubEnv('STOLAS_MCP_NPM_VERSION', version)
   const user = userEvent.setup()
   renderPage(true, 'https://studio.example.com:8443/')
   const copy = async (name: string) => {
@@ -46,22 +50,26 @@ test('copies site-hosted commands for the selected client without silently enabl
   expect(
     screen.getByRole('link', { name: 'Manage authorizations' })
   ).toHaveAttribute('href', 'https://studio.example.com:8443/mcp/connect')
-  const initial = await copy('Copy MCP command')
-  expect(initial).toMatch(
-    /^codex mcp add stolas -- npx --yes http:\/\/localhost(:\d+)?\/stolas\/mcp\/stolas-mcp-[\w.-]+\.tgz --origin https:\/\/studio.example.com:8443$/
+  const runner = `npx --yes --registry=https://registry.npmjs.org/ stolas-studio-mcp@${version}`
+  expect(await copy('Copy MCP command')).toBe(
+    `codex mcp add stolas -- ${runner} --origin https://studio.example.com:8443`
   )
+  expect(screen.getByText('Register Stolas Studio MCP')).toBeInTheDocument()
+  expect(
+    screen.getByText(/backs up existing Stolas skills/i)
+  ).toBeInTheDocument()
   expect(screen.queryByText('stolas-drama')).not.toBeInTheDocument()
   const skills = await copy('Copy skills command')
-  expect(skills).toMatch(/^npx --yes \S+\.tgz install-skills --client codex$/)
+  expect(skills).toBe(`${runner} install-skills --client codex`)
   await user.click(screen.getByRole('button', { name: 'Claude Code' }))
   await user.click(screen.getByRole('switch', { name: 'Short drama mode' }))
   await user.click(screen.getByRole('switch', { name: 'Local media' }))
   await user.click(screen.getByRole('checkbox', { name: 'Windows' }))
-  expect(await copy('Copy MCP command')).toMatch(
-    /^claude mcp add --transport stdio --scope user stolas -- cmd \/d \/c npx --yes \S+\.tgz --origin https:\/\/studio.example.com:8443 --drama --local-media$/
+  expect(await copy('Copy MCP command')).toBe(
+    `claude mcp add --transport stdio --scope user stolas -- cmd /d /c ${runner} --origin https://studio.example.com:8443 --drama --local-media`
   )
-  expect(await copy('Copy skills command')).toMatch(
-    /\.tgz install-skills --client claude --drama$/
+  expect(await copy('Copy skills command')).toBe(
+    `${runner} install-skills --client claude --drama`
   )
   expect(screen.getByText('stolas-drama')).toBeInTheDocument()
   expect(await copy('Copy prompt · stolas-drama')).toMatch(
@@ -74,6 +82,21 @@ test('copies site-hosted commands for the selected client without silently enabl
   await user.click(screen.getByRole('switch', { name: 'Short drama mode' }))
   expect(screen.queryByText('stolas-drama')).not.toBeInTheDocument()
   expect(await copy('Copy skills command')).toMatch(/--client claude$/)
+})
+
+test('keeps both commands on the site until the npm release is verified', async () => {
+  vi.stubEnv('STOLAS_MCP_NPM_VERSION', '')
+  const user = userEvent.setup()
+  renderPage(true, 'https://studio.example.com/')
+  const archive = `${window.location.origin}/stolas/mcp/stolas-mcp-${version}.tgz`
+  await user.click(screen.getByRole('button', { name: 'Copy MCP command' }))
+  expect(await navigator.clipboard.readText()).toBe(
+    `codex mcp add stolas -- npx --yes ${archive} --origin https://studio.example.com`
+  )
+  await user.click(screen.getByRole('button', { name: 'Copy skills command' }))
+  expect(await navigator.clipboard.readText()).toBe(
+    `npx --yes ${archive} install-skills --client codex`
+  )
 })
 
 test.each([

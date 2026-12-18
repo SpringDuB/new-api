@@ -40,7 +40,10 @@ import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { configuredCanvasOrigin } from '@/features/canvas-connect/connection'
 import { useStatus } from '@/hooks/use-status'
 
-import { version } from '../../../../stolas-mcp/package.json'
+import {
+  name as packageName,
+  version,
+} from '../../../../stolas-mcp/package.json'
 import { SkillExamples } from './skill-examples'
 
 // Both origins are pasted into a shell command. A syntactically valid URL
@@ -120,7 +123,10 @@ function AgentSetup(props: AgentSetupProps) {
   )
   const [drama, setDrama] = useState(false)
   const [media, setMedia] = useState(false)
-  const runner = `npx --yes ${props.site}/stolas/mcp/stolas-mcp-${version}.tgz`
+  const runner =
+    import.meta.env.STOLAS_MCP_NPM_VERSION === version
+      ? `npx --yes --registry=https://registry.npmjs.org/ ${packageName}@${version}`
+      : `npx --yes ${props.site}/stolas/mcp/stolas-mcp-${version}.tgz`
   const registration =
     client === 'codex'
       ? 'codex mcp add stolas'
@@ -133,7 +139,7 @@ function AgentSetup(props: AgentSetupProps) {
       ? 'codex mcp remove stolas'
       : 'claude mcp remove --scope user stolas'
   const login = t(
-    'Use Stolas MCP, not browser clicks. Check stolas_status, connect if needed, and list my image models and prices. Do not generate anything.'
+    'Use Stolas Studio MCP, not browser clicks. Check stolas_status, connect if needed, and list my image models and prices. Do not generate anything.'
   )
 
   return (
@@ -239,7 +245,7 @@ function AgentSetup(props: AgentSetupProps) {
           contentClassName='space-y-4'
         >
           <Command
-            title={t('Register Stolas MCP')}
+            title={t('Register Stolas Studio MCP')}
             value={connect}
             label={t('Copy MCP command')}
           />

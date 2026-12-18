@@ -1,13 +1,38 @@
 {
-  "name": "@stolas/mcp",
-  "version": "0.1.0-preview.4",
+  "name": "stolas-studio-mcp",
+  "version": "0.1.0",
   "type": "module",
-  "description": "Local stdio MCP server for Stolas creation, Canvas and optional short dramas",
+  "description": "Stolas Studio MCP: generate images, video and audio, run visual canvas workflows and produce short dramas with local AI agents.",
+  "license": "AGPL-3.0-or-later",
+  "homepage": "https://stolas.cc/agents",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/SpringDuB/new-api.git",
+    "directory": "stolas-mcp"
+  },
+  "keywords": [
+    "stolas",
+    "mcp",
+    "mcp-server",
+    "canvas",
+    "image-generation",
+    "video-generation",
+    "codex",
+    "claude-code"
+  ],
+  "publishConfig": {
+    "registry": "https://registry.npmjs.org/",
+    "access": "public"
+  },
   "bin": {
+    "stolas-studio-mcp": "dist/cli.js",
     "stolas-mcp": "dist/cli.js"
   },
   "files": [
-    "dist",
+    "dist/cli.js",
+    "dist/client.js",
+    "dist/setup.js",
+    "dist/tools.js",
     "skills/*/SKILL.md",
     "skills/*/agents/openai.yaml"
   ],
@@ -17,7 +42,7 @@
   "scripts": {
     "build": "tsc -p tsconfig.json",
     "test": "bun run build && node --test test/*.test.mjs",
-    "prepack": "bun run build"
+    "prepack": "tsc -p tsconfig.json"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.32.3",
