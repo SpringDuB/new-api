@@ -1,0 +1,4 @@
+interface:
+  display_name: "Stolas · 自由画布"
+  short_description: "在 Stolas 个人画布上编排分镜、连接参考素材并生成画面"
+  default_prompt: "用 $stolas-canvas 新建雨夜分镜画布，先排三个文字镜头，不要生图。"

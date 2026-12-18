@@ -2,12 +2,16 @@
 import { parseArgs } from 'node:util'
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import { Stolas } from './client.js'
+import { installSkills, mediaFolders } from './setup.js'
 import { createServer } from './tools.js'
 
-const { values } = parseArgs({
+const { values, positionals } = parseArgs({
+  allowPositionals: true,
   options: {
     origin: { type: 'string', default: 'https://canvas.stolas.cc' },
     drama: { type: 'boolean', default: false },
+    client: { type: 'string' },
+    'local-media': { type: 'boolean' },
     'input-dir': { type: 'string' },
     'output-dir': { type: 'string' },
     help: { type: 'boolean' },
@@ -15,14 +19,27 @@ const { values } = parseArgs({
 })
 if (values.help) {
   console.log(
-    'stolas-mcp [--drama] [--input-dir <absolute folder>] [--output-dir <absolute folder>] [--origin <HTTPS Canvas origin>]',
+    'stolas-mcp [--drama] [--local-media | --input-dir <absolute folder> --output-dir <absolute folder>] [--origin <HTTPS Canvas origin>]\n' +
+      'stolas-mcp install-skills --client codex|claude [--drama]',
   )
+} else if (positionals.length === 1 && positionals[0] === 'install-skills') {
+  await installSkills(values.client, values.drama)
+} else if (positionals.length || values.client !== undefined) {
+  throw new Error('Unknown command. Run stolas-mcp --help.')
 } else {
+  if (
+    values['local-media'] &&
+    (values['input-dir'] !== undefined || values['output-dir'] !== undefined)
+  ) {
+    throw new Error('Use --local-media or custom directories, not both.')
+  }
+  const folders = values['local-media']
+    ? await mediaFolders()
+    : { input: values['input-dir'], output: values['output-dir'] }
   const api = new Stolas({
     origin: values.origin,
     drama: values.drama,
-    input: values['input-dir'],
-    output: values['output-dir'],
+    ...folders,
   })
   const server = createServer(api)
   const stop = async () => {

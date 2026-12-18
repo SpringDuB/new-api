@@ -1,7 +1,8 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { link, mkdtemp, readFile, rm } from 'node:fs/promises'
+import { execFileSync } from 'node:child_process'
+import { link, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
@@ -13,6 +14,83 @@ import { createServer } from '../dist/tools.js'
 const origin = 'https://canvas.example.com'
 const ok = (data) => Response.json({ code: 0, data })
 const token = 'c'.repeat(64)
+
+test('install-skills installs the chosen client and opt-in drama without replacing local skills', async (t) => {
+  const home = await mkdtemp(join(tmpdir(), 'stolas-user-'))
+  t.after(() => rm(home, { recursive: true }))
+  const install = (...args) =>
+    execFileSync(process.execPath, ['dist/cli.js', 'install-skills', ...args], {
+      env: { ...process.env, HOME: home, USERPROFILE: home },
+      stdio: 'pipe',
+    })
+  assert.throws(() => install('--client', '../other'))
+  assert.deepEqual(await readdir(home), [])
+  const codex = join(home, '.agents', 'skills')
+  const claude = join(home, '.claude', 'skills')
+  install('--client', 'codex')
+  assert.deepEqual((await readdir(codex)).sort(), ['stolas-canvas', 'stolas-creation'])
+  const skill = join(codex, 'stolas-canvas', 'SKILL.md')
+  assert.match(await readFile(skill, 'utf8'), /canvas_read/)
+  assert.match(
+    await readFile(join(codex, 'stolas-creation', 'agents', 'openai.yaml'), 'utf8'),
+    /\$stolas-creation/,
+  )
+  install('--client', 'codex', '--drama')
+  assert.match(await readFile(join(codex, 'stolas-drama', 'SKILL.md'), 'utf8'), /drama_start/)
+  await writeFile(skill, 'local edits')
+  install('--client', 'codex')
+  assert.equal(await readFile(skill, 'utf8'), 'local edits')
+  install('--client', 'claude', '--drama')
+  assert.deepEqual((await readdir(claude)).sort(), [
+    'stolas-canvas',
+    'stolas-creation',
+    'stolas-drama',
+  ])
+  assert.match(await readFile(join(claude, 'stolas-drama', 'SKILL.md'), 'utf8'), /drama_start/)
+})
+
+test('local media is opt-in, creates dedicated folders and refuses redirected folders', async (t) => {
+  const home = await mkdtemp(join(tmpdir(), 'stolas-media-'))
+  t.after(() => rm(home, { recursive: true }))
+  const env = { HOME: home, USERPROFILE: home }
+  const client = new Client({ name: 'test', version: '1' })
+  await client.connect(
+    new StdioClientTransport({
+      command: process.execPath,
+      args: ['dist/cli.js', '--local-media', '--drama'],
+      env,
+    }),
+  )
+  t.after(() => client.close())
+  const { tools } = await client.listTools()
+  for (const name of ['asset_upload', 'asset_download', 'drama_create'])
+    assert.ok(tools.some((tool) => tool.name === name))
+  assert.deepEqual((await readdir(join(home, 'Stolas'))).sort(), ['Input', 'Output'])
+  assert.throws(() =>
+    execFileSync(process.execPath, ['dist/cli.js', '--local-media', '--input-dir', home], {
+      env: { ...process.env, ...env },
+      stdio: 'pipe',
+    }),
+  )
+  const redirected = await mkdtemp(join(tmpdir(), 'stolas-link-'))
+  t.after(() => rm(redirected, { recursive: true }))
+  await symlink(home, join(redirected, 'Stolas'), 'junction')
+  assert.throws(() =>
+    execFileSync(process.execPath, ['dist/cli.js', '--local-media'], {
+      env: { ...process.env, HOME: redirected, USERPROFILE: redirected },
+      stdio: 'pipe',
+    }),
+  )
+  assert.deepEqual(await readdir(home), ['Stolas'])
+  await symlink(join(home, 'Stolas'), join(home, '.agents'), 'junction')
+  assert.throws(() =>
+    execFileSync(process.execPath, ['dist/cli.js', 'install-skills', '--client', 'codex'], {
+      env: { ...process.env, ...env },
+      stdio: 'pipe',
+    }),
+  )
+  assert.deepEqual((await readdir(join(home, 'Stolas'))).sort(), ['Input', 'Output'])
+})
 
 test('stdio client discovers base tools, with drama disabled and no unauthenticated operations', async (t) => {
   const client = new Client({ name: 'test', version: '1' })

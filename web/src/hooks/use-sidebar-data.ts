@@ -18,6 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import {
   Activity,
+  Bot,
   Box,
   ClipboardList,
   CreditCard,
@@ -43,7 +44,10 @@ import {
 import { useTranslation } from 'react-i18next'
 
 import type { SidebarBadges, SidebarData } from '@/components/layout/types'
-import { getCanvasStartURL } from '@/features/canvas-connect/connection'
+import {
+  configuredCanvasOrigin,
+  getCanvasStartURL,
+} from '@/features/canvas-connect/connection'
 import { useStatus } from '@/hooks/use-status'
 import { INFINITE_CANVAS_URL } from '@/lib/constants'
 import { ROLE } from '@/lib/roles'
@@ -122,6 +126,16 @@ export function useSidebarData(badges: SidebarBadges = {}): SidebarData {
                   external: true,
                 },
               ]),
+          ...(configuredCanvasOrigin(status)
+            ? [
+                {
+                  title: t('Connect agents'),
+                  url: '/agents',
+                  icon: Bot,
+                  configUrls: [INFINITE_CANVAS_URL],
+                },
+              ]
+            : []),
         ],
       },
       {

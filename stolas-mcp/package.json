@@ -1,13 +1,15 @@
 {
   "name": "@stolas/mcp",
-  "version": "0.1.0-preview.1",
+  "version": "0.1.0-preview.2",
   "type": "module",
   "description": "Local stdio MCP server for Stolas creation, Canvas and optional short dramas",
   "bin": {
     "stolas-mcp": "dist/cli.js"
   },
   "files": [
-    "dist"
+    "dist",
+    "skills/*/SKILL.md",
+    "skills/*/agents/openai.yaml"
   ],
   "engines": {
     "node": ">=22.19.0"

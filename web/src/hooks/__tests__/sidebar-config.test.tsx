@@ -72,6 +72,8 @@ function sidebarFor(admin?: object, user?: object, canConfigure = true) {
   })
   client.setQueryData(['status'], {
     SidebarModulesAdmin: admin ? JSON.stringify(admin) : '',
+    canvas_enabled: true,
+    canvas_url: 'https://canvas.stolas.cc',
   })
   useAuthStore.getState().auth.setUser({
     id: 1,
@@ -105,8 +107,10 @@ describe('online use sidebar', () => {
     expect(group?.items.map((item) => item.title)).toEqual([
       'Chat',
       'Infinite Canvas',
+      'Connect agents',
     ])
-    expect(group?.items.at(-1)).toMatchObject({
+    expect(group?.items.at(-1)).toMatchObject({ url: '/agents' })
+    expect(group?.items.at(-2)).toMatchObject({
       url: 'https://canvas.stolas.cc/api/auth/stolas/start',
       external: true,
     })
@@ -127,7 +131,9 @@ describe('online use sidebar', () => {
       expect(
         result.current
           .flatMap((group) => group.items)
-          .some((item) => item.title === 'Infinite Canvas')
+          .some((item) =>
+            ['Infinite Canvas', 'Connect agents'].includes(item.title)
+          )
       ).toBe(false)
     }
   )

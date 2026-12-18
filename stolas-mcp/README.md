@@ -9,6 +9,12 @@
 
 ## 安装到智能体
 
+推荐从主站登录后进入「无限画布 → 连接智能体」（`/agents`）。选择 Codex 或 Claude Code，核对 Windows 选项，按需开启短剧或本地素材。先复制注册命令到本机终端执行，再按需运行 Skills 安装命令。重启客户端，发送页面上的登录示例，按提示回到系统浏览器授权。不要从陌生站点复制可执行命令。
+
+主站 `web/` 的 `bun run dev` 和 `bun run build` 会自动生成 `/stolas/mcp/stolas-mcp-<版本>.tgz`，由主站静态资源提供，不需要发布到 npm。部署时须允许未登录的客户端通过 HTTPS 获取该路径（不能重定向到登录页）；首次使用 `npx` 需要联网下载依赖。升级客户端版本时保留已分发的旧包地址，或让用户按页面提示移除旧注册再重新注册；不要用不同内容覆盖已发布版本。页面开关只改变新命令，不修改现有客户端。
+
+### 从源码运行
+
 下列命令在本目录的 PowerShell 中执行；选择所用的客户端即可。保留构建目录和依赖。macOS / Linux 可把 `$entry` 换为 `"$PWD/dist/cli.js"`。
 
 ```powershell
@@ -23,7 +29,14 @@ claude mcp add --transport stdio --scope user stolas -- node $entry --drama
 | --- | --- |
 | `--origin https://canvas.example.com` | 改用指定的可信 Canvas HTTPS 根域，默认 `https://canvas.stolas.cc`。不要填主站地址。 |
 | `--drama` | 注册短剧工具；去掉并重启 MCP 即关闭。还需平台启用短剧并由用户在浏览器单独授权。 |
+| `--local-media` | 在用户主目录下创建 `Stolas/Input` 和 `Stolas/Output`，只从前者上传，向后者下载。不可与自定义目录同时使用。 |
 | `--input-dir <绝对目录>` / `--output-dir <绝对目录>` | 分别开启上传、下载。仅使用事先创建的专用素材目录，不要指向用户主目录。仅处理目录第一层的图片、视频和音频文件，下载不覆盖现有文件。 |
+
+## 官方 Skills
+
+`stolas-creation` 负责选模型、确认费用和查任务；`stolas-canvas` 负责个人画布、分镜和参考节点；`stolas-drama` 负责短剧草稿、关联精修画布和制作审批，只有指定 `--drama` 才安装。Skills 是工作流指引，不是授权；即便安装了短剧 Skill，未开启对应 MCP 工具和浏览器权限也不能操作短剧。
+
+从源码安装时执行 `node dist/cli.js install-skills --client codex` 或 `node dist/cli.js install-skills --client claude --drama`。分别写入当前用户的 `~/.agents/skills` 和 `~/.claude/skills`。安装遇到同名目录会跳过，升级时先备份并移走需要更新的目录。停用时只需将对应的 `stolas-*` 目录移出该位置并重启智能体。移除 MCP 或关闭短剧选项不会删除已有 Skill。
 
 ## 从对话开始
 
@@ -37,4 +50,4 @@ claude mcp add --transport stdio --scope user stolas -- node $entry --drama
 
 ## 退出与撤销
 
-`stolas_logout` 撤销当前授权，或在 Canvas 的 `/mcp/connect` 页面撤销当前账号所有本地授权。每个 MCP 进程单独连接，凭据只存在内存中，最长一小时。重启、授权过期、退出原画布会话或主站身份失效后需重新连接。登录使用系统浏览器和临时 `127.0.0.1` 端口，请勿转发回调链接。只批准自己刚刚发起的请求。
+`stolas_logout` 撤销当前授权。也可从「连接智能体 → 管理授权」进入 Canvas 的 `/mcp/connect`，用 `account_info` 返回的 `connectionId` 核对并撤销单条授权，或撤销当前账号所有本地授权。清单只表示尚未过期的授权，不代表设备在线。查看和单独撤销需要最近 10 分钟内的主站登录。每个 MCP 进程单独连接，凭据只存在内存中，最长一小时。重启、授权过期、退出原画布会话或主站身份失效后需重新连接。登录使用系统浏览器和临时 `127.0.0.1` 端口，请勿转发回调链接。只批准自己刚刚发起的请求。

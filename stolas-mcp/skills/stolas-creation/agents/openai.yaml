@@ -1,0 +1,4 @@
+interface:
+  display_name: "Stolas · 模型创作"
+  short_description: "选择 Stolas 可用模型，确认费用后生成图片、视频或音频"
+  default_prompt: "用 $stolas-creation 为雨夜街景挑选两个图片模型，先比较价格，不要生成。"

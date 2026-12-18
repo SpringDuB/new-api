@@ -51,7 +51,9 @@ type CanvasDestination =
   | { kind: 'canvas'; href: string }
   | { kind: 'sign-in'; redirect: string }
 
-function configuredCanvasOrigin(status: CanvasStatus | null): string | null {
+export function configuredCanvasOrigin(
+  status: CanvasStatus | null
+): string | null {
   if (
     status?.canvas_enabled !== true ||
     typeof status.canvas_url !== 'string'
