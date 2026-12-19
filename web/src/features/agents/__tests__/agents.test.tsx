@@ -458,8 +458,8 @@ function renderPage(enabled: boolean, origin: string) {
   )
 }
 
-test('copies commands from the verified npm release and explains skill backups', async () => {
-  vi.stubEnv('STOLAS_MCP_NPM_VERSION', version)
+test('registers both clients and installs skills with the official npm latest tag', async () => {
+  vi.stubEnv('STOLAS_MCP_NPM_TAG', 'latest')
   const user = userEvent.setup()
   renderPage(true, 'https://studio.example.com:8443/')
   const copy = async (name: string) => {
@@ -469,7 +469,8 @@ test('copies commands from the verified npm release and explains skill backups',
   expect(
     screen.getByRole('tab', { name: 'Manage authorizations' })
   ).toHaveAttribute('aria-selected', 'false')
-  const runner = `npx --yes --registry=https://registry.npmjs.org/ stolas-studio-mcp@${version}`
+  const runner =
+    'npx --yes --registry=https://registry.npmjs.org/ stolas-studio-mcp@latest'
   expect(await copy('Copy MCP command')).toBe(
     `codex mcp add stolas -- ${runner} --origin https://studio.example.com:8443`
   )
@@ -503,20 +504,25 @@ test('copies commands from the verified npm release and explains skill backups',
   expect(await copy('Copy skills command')).toMatch(/--client claude$/)
 })
 
-test('keeps both commands on the site until the npm release is verified', async () => {
-  vi.stubEnv('STOLAS_MCP_NPM_VERSION', '')
-  const user = userEvent.setup()
-  renderPage(true, 'https://studio.example.com/')
-  const archive = `${window.location.origin}/stolas/mcp/stolas-mcp-${version}.tgz`
-  await user.click(screen.getByRole('button', { name: 'Copy MCP command' }))
-  expect(await navigator.clipboard.readText()).toBe(
-    `codex mcp add stolas -- npx --yes ${archive} --origin https://studio.example.com`
-  )
-  await user.click(screen.getByRole('button', { name: 'Copy skills command' }))
-  expect(await navigator.clipboard.readText()).toBe(
-    `npx --yes ${archive} install-skills --client codex`
-  )
-})
+test.each(['', 'next'])(
+  'keeps both commands on the site without a verified latest tag (%s)',
+  async (tag) => {
+    vi.stubEnv('STOLAS_MCP_NPM_TAG', tag)
+    const user = userEvent.setup()
+    renderPage(true, 'https://studio.example.com/')
+    const archive = `${window.location.origin}/stolas/mcp/stolas-mcp-${version}.tgz`
+    await user.click(screen.getByRole('button', { name: 'Copy MCP command' }))
+    expect(await navigator.clipboard.readText()).toBe(
+      `codex mcp add stolas -- npx --yes ${archive} --origin https://studio.example.com`
+    )
+    await user.click(
+      screen.getByRole('button', { name: 'Copy skills command' })
+    )
+    expect(await navigator.clipboard.readText()).toBe(
+      `npx --yes ${archive} install-skills --client codex`
+    )
+  }
+)
 
 test.each([
   [false, 'https://studio.example'],

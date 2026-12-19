@@ -141,8 +141,8 @@ function AgentSetup(props: AgentSetupProps) {
   const [drama, setDrama] = useState(false)
   const [media, setMedia] = useState(false)
   const runner =
-    import.meta.env.STOLAS_MCP_NPM_VERSION === version
-      ? `npx --yes --registry=https://registry.npmjs.org/ ${packageName}@${version}`
+    import.meta.env.STOLAS_MCP_NPM_TAG === 'latest'
+      ? `npx --yes --registry=https://registry.npmjs.org/ ${packageName}@latest`
       : `npx --yes ${props.site}/stolas/mcp/stolas-mcp-${version}.tgz`
   const registration =
     client === 'codex'

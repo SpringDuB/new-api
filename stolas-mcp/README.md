@@ -8,19 +8,21 @@
 
 ```sh
 # Codex
-codex mcp add stolas -- npx --yes --registry=https://registry.npmjs.org/ stolas-studio-mcp@0.4.0
-npx --yes --registry=https://registry.npmjs.org/ stolas-studio-mcp@0.4.0 install-skills --client codex
+codex mcp add stolas -- npx --yes --registry=https://registry.npmjs.org/ stolas-studio-mcp@latest
+npx --yes --registry=https://registry.npmjs.org/ stolas-studio-mcp@latest install-skills --client codex
 
 # Claude Code
-claude mcp add --transport stdio --scope user stolas -- npx --yes --registry=https://registry.npmjs.org/ stolas-studio-mcp@0.4.0
-npx --yes --registry=https://registry.npmjs.org/ stolas-studio-mcp@0.4.0 install-skills --client claude
+claude mcp add --transport stdio --scope user stolas -- npx --yes --registry=https://registry.npmjs.org/ stolas-studio-mcp@latest
+npx --yes --registry=https://registry.npmjs.org/ stolas-studio-mcp@latest install-skills --client claude
 ```
 
 Windows 注册命令中的 `-- npx` 改为 `-- cmd /d /c npx`。安装 Skills 的命令不变。短剧制作需要给注册和安装两条命令都追加 `--drama`。已有旧注册时先运行 `codex mcp remove stolas` 或 `claude mcp remove --scope user stolas`，再重新注册，这不会删除已有 Skills。
 
 推荐从主站登录后进入「无限画布 → 连接智能体」（`/agents`）。选择 Codex 或 Claude Code，核对 Windows 选项，按需开启短剧或本地素材。先复制注册命令到本机终端执行，再按需运行 Skills 安装命令。重启客户端，发送页面上的登录示例，按提示回到系统浏览器授权。不要从陌生站点复制可执行命令。
 
-主站在构建时核对 npm 官方仓库的包名、版本和 SHA-512 完整性。验证通过后直接从 npm 安装，否则使用同次构建的 `/stolas/mcp/stolas-mcp-<版本>.tgz`。维护者应使用 `npm pack --json` 生成待发布文件并将 `integrity` 固定在 `web/rsbuild.config.ts`，发布同一份 `.tgz` 后重新构建主站。自部署用户可将 `--origin https://canvas.example.com` 追加到注册命令，指向已配置主站登录桥接的可信画布服务。不要用新内容覆盖已发布的旧包地址。页面开关只改变新命令，不修改现有客户端。
+`@latest` 让 npx 在启动时按 npm 的 `latest` 标签选择版本。已有固定版本或 `.tgz` 的注册需要重新配置一次，之后发布新版无需再改命令。已运行的进程需要重启；要更新本地 Skills，请重新执行安装命令，安装器会先备份旧文件。
+
+主站构建时会核对 npm 官方包名、已知发行包的 SHA-512、`latest` 的发布者和下载地址。验证失败时改用同次构建的 `/stolas/mcp/stolas-mcp-<版本>.tgz`。这项检查不锁定未来版本。维护者发布新版本时更新 npm 的 `latest` 标签即可，无需为切换版本重新构建主站。自部署用户可将 `--origin https://canvas.example.com` 追加到注册命令，指向已配置主站登录桥接的可信画布服务。不要用新内容覆盖已发布的旧包地址。页面开关只改变新命令，不修改现有客户端。
 
 ### 从源码运行
 

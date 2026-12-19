@@ -16,24 +16,46 @@ import studio from '../stolas-mcp/package.json'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 
-// Never offer `npx --yes` for an unclaimed name or a lookalike release. Pin
-// the integrity from npm pack --json, not the separately bundled site archive.
-async function verifiedStudioVersion() {
-  const integrity =
+// Keep one known release as the publisher reference, independent of the
+// bundled version. Only a literal tag, never registry input, reaches the shell.
+async function verifiedStudioTag(): Promise<'latest' | ''> {
+  const registry = `https://registry.npmjs.org/${studio.name}`
+  const referenceIntegrity =
     'sha512-cyWGqs/xbQ8C4IHCbgvI6YDT3wIWi5UzdlNkhiR8ZhrmuhcCOU1XdZLTouO7fTvkFaqWK5sJWeva+Z1z6AilHw=='
   try {
-    const response = await fetch(
-      `https://registry.npmjs.org/${studio.name}/${studio.version}`,
-      { redirect: 'error', signal: AbortSignal.timeout(3000) }
-    )
+    const response = await fetch(registry, {
+      redirect: 'error',
+      signal: AbortSignal.timeout(3000),
+    })
     if (response.ok) {
+      const metadata = z
+        .object({
+          name: z.literal(studio.name),
+          'dist-tags': z.object({
+            latest: z.string().regex(/^\d+\.\d+\.\d+$/),
+          }),
+          versions: z.record(z.string(), z.unknown()),
+        })
+        .parse(await response.json())
+      const latest = metadata['dist-tags'].latest
       const release = z.object({
         name: z.literal(studio.name),
-        version: z.literal(studio.version),
-        dist: z.object({ integrity: z.literal(integrity) }),
+        version: z.string(),
+        _npmUser: z.object({ name: z.string().min(1) }),
+        dist: z.object({
+          integrity: z.string().regex(/^sha512-[A-Za-z0-9+/]{86}==$/),
+          tarball: z.string(),
+        }),
       })
-      if (release.safeParse(await response.json()).success) {
-        return studio.version
+      const reference = release.parse(metadata.versions['0.4.0'])
+      const current = release.parse(metadata.versions[latest])
+      if (
+        reference.dist.integrity === referenceIntegrity &&
+        current._npmUser.name === reference._npmUser.name &&
+        current.version === latest &&
+        current.dist.tarball === `${registry}/-/${studio.name}-${latest}.tgz`
+      ) {
+        return 'latest'
       }
     }
   } catch {
@@ -91,8 +113,8 @@ export default defineConfig(async ({ envMode }) => {
     },
     source: {
       define: {
-        'import.meta.env.STOLAS_MCP_NPM_VERSION': JSON.stringify(
-          await verifiedStudioVersion()
+        'import.meta.env.STOLAS_MCP_NPM_TAG': JSON.stringify(
+          await verifiedStudioTag()
         ),
       },
       entry: {
