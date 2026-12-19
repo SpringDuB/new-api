@@ -27,6 +27,7 @@ func SetApiRouter(router *gin.Engine) {
 		apiRouter.POST("/setup", anonymousRequestBodyLimit, controller.PostSetup)
 		apiRouter.GET("/status", controller.GetStatus)
 		apiRouter.POST("/canvas/authorize", middleware.DisableCache(), middleware.UserAuth(), middleware.UserCriticalRateLimit("canvas-authorization"), anonymousRequestBodyLimit, controller.CanvasAuthorize)
+		apiRouter.POST("/canvas/agents", middleware.DisableCache(), middleware.UserAuth(), middleware.CanvasAgentPortalRateLimit(), anonymousRequestBodyLimit, controller.CanvasAgents)
 		apiRouter.POST("/canvas/credential", middleware.DisableCache(), middleware.UserAuth(), middleware.UserCriticalRateLimit("canvas-credential"), controller.CanvasCredential)
 		apiRouter.DELETE("/canvas/credential", middleware.DisableCache(), middleware.UserAuth(), middleware.UserCriticalRateLimit("canvas-credential"), controller.CanvasCredential)
 		apiRouter.POST("/canvas/exchange", middleware.DisableCache(), anonymousRequestBodyLimit, controller.CanvasExchange)

@@ -22,6 +22,7 @@ const (
 	ContextKeyTokenCrossGroupRetry   ContextKey = "token_cross_group_retry"
 	ContextKeyTokenAutoGroups        ContextKey = "token_auto_groups"
 	ContextKeyCanvasCredential       ContextKey = "canvas_credential"
+	ContextKeyCanvasMaxMicros        ContextKey = "canvas_max_micros"
 
 	/* channel related keys */
 	ContextKeyChannelId                ContextKey = "channel_id"

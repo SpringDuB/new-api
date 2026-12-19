@@ -1,0 +1,4 @@
+interface:
+  display_name: "Stolas · 短剧制作"
+  short_description: "将剧本整理成 Stolas 短剧草稿，关联精修画布并跟进制作"
+  default_prompt: "用 $stolas-drama 将我的剧本建成竖屏短剧草稿，等我审阅后再开工。"

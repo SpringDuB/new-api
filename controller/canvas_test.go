@@ -20,6 +20,7 @@ import (
 	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/oauth"
+	"github.com/QuantumNous/new-api/pkg/billingexpr"
 	"github.com/QuantumNous/new-api/pkg/jsplugin"
 	builtinplugins "github.com/QuantumNous/new-api/plugins"
 	"github.com/QuantumNous/new-api/relaykit/dto"
@@ -33,6 +34,82 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 )
+
+func TestCanvasAgentsSessionAndPrivateBridge(t *testing.T) {
+	secret := strings.Repeat("s", 40)
+	ticket := strings.Repeat("b", 64)
+	calls := 0
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		calls++
+		assert.Equal(t, "/api/local-mcp/portal", req.URL.Path)
+		assert.Equal(t, "Bearer "+secret, req.Header.Get("Authorization"))
+		assert.Empty(t, req.Header.Get("Cookie"))
+		var cmd agentCommand
+		assert.NoError(t, common.DecodeJson(req.Body, &cmd))
+		assert.Equal(t, 42, cmd.Subject)
+		switch cmd.Action {
+		case "revokeAll":
+			http.Redirect(w, req, "/elsewhere", http.StatusTemporaryRedirect)
+			return
+		case "allow":
+			assert.Equal(t, "0.000001", string(cmd.Budget))
+			assert.Equal(t, strings.Repeat("a", 32), cmd.Flow)
+			_, _ = w.Write([]byte(`{"code":0,"data":{"status":"decided","ticket":"` + ticket + `","canvas":"https://not-the-configured-canvas.example","accessToken":"private"}}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"code":0,"data":{"status":"listed","ticket":"private","grants":[{"id":"abcd1234abcd1234","accessToken":"private","remainingBudget":0.000001}]}}`))
+	}))
+	defer server.Close()
+	previous := agentPortalClient
+	t.Cleanup(func() { agentPortalClient = previous })
+	client := *previous
+	client.Transport = server.Client().Transport
+	agentPortalClient = &client
+	t.Setenv("STOLAS_CANVAS_URL", server.URL)
+	t.Setenv("STOLAS_CANVAS_CLIENT_SECRET", secret)
+	call := func(body string, session, header bool, site string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(w)
+		c.Request = httptest.NewRequest("POST", "/api/canvas/agents", strings.NewReader(body))
+		c.Request.Header.Set("Content-Type", "application/json")
+		c.Request.Header.Set("Cookie", "dashboard=private")
+		c.Request.Header.Set("Sec-Fetch-Site", site)
+		if header {
+			c.Request.Header.Set("X-Stolas-Portal", "1")
+		}
+		c.Set("id", 42)
+		if session {
+			c.Set("session_id", "dashboard")
+			c.Set("session_version", int64(1))
+			c.Set("auth_version", int64(1))
+		}
+		CanvasAgents(c)
+		return w
+	}
+	const list = `{"action":"list","subject":42}`
+	assert.Equal(t, 401, call(list, false, true, "same-origin").Code)
+	assert.Equal(t, 400, call(list, true, false, "same-origin").Code)
+	assert.Equal(t, 400, call(list, true, true, "same-site").Code)
+	assert.Equal(t, 400, call(list, true, true, "cross-site").Code)
+	for _, invalid := range []string{`{"action":"list","subject":43}`, `{"action":"revoke","subject":42}`, `{"action":"allow","subject":42,"flow":"invalid"}`, `{"action":"revokeAll","subject":42,"connection":"bad"}`} {
+		assert.Equal(t, 400, call(invalid, true, true, "same-origin").Code)
+	}
+	assert.Zero(t, calls)
+	for _, body := range []string{`{"action":"allow","subject":42,"flow":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","duration":"30d","budget":0}`, `{"action":"budget","subject":42,"connection":"aaaaaaaaaaaaaaaa","budget":2,"budgetVersion":0}`} {
+		assert.Equal(t, http.StatusForbidden, call(body, true, true, "same-origin").Code)
+	}
+	assert.Zero(t, calls, "persistent access and limit changes require reauthentication")
+	result := call(list, true, true, "same-origin")
+	require.Equal(t, 200, result.Code)
+	assert.Contains(t, result.Body.String(), `"remainingBudget":0.000001`)
+	assert.NotContains(t, result.Body.String(), "private")
+	assert.Contains(t, result.Header().Get("Cache-Control"), "no-store")
+	decision := call(`{"action":"allow","flow":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","subject":42,"budget":0.000001}`, true, true, "same-origin")
+	require.Equal(t, http.StatusOK, decision.Code)
+	assert.JSONEq(t, `{"success":true,"message":"","data":{"status":"decided","ticket":"`+ticket+`","canvas":"`+server.URL+`"}}`, decision.Body.String())
+	assert.Equal(t, 503, call(`{"action":"revokeAll","subject":42}`, true, true, "").Code)
+	assert.Equal(t, 3, calls, "don't follow redirects with a bridge credential")
+}
 
 func canvasDatabase(t *testing.T, kind, dsn string) *gorm.DB {
 	t.Helper()
@@ -155,6 +232,10 @@ func TestCanvasModelCatalogDatabaseMatrix(t *testing.T) {
 			require.NotContains(t, service.GetUserAutoGroup(user.Group), "private")
 			engine.POST("/v1/images/generations", middleware.TokenAuth(), middleware.Distribute(), func(c *gin.Context) {
 				assert.Empty(t, c.Request.Header.Get("X-Stolas-Client-Secret"))
+				if maximum, ok := common.GetContextKeyType[int64](c, constant.ContextKeyCanvasMaxMicros); ok {
+					c.JSON(http.StatusOK, gin.H{"max": maximum})
+					return
+				}
 				c.JSON(http.StatusOK, gin.H{"group": common.GetContextKeyString(c, constant.ContextKeyAutoGroup)})
 			})
 			generate := func(key, bridge string) *httptest.ResponseRecorder {
@@ -176,6 +257,12 @@ func TestCanvasModelCatalogDatabaseMatrix(t *testing.T) {
 			generated := generate(token.Key, secret)
 			require.Equal(t, http.StatusOK, generated.Code, generated.Body.String())
 			assert.JSONEq(t, `{"group":"private"}`, generated.Body.String())
+			limited := generate(token.Key, "mcp1:125000:"+secret)
+			require.Equal(t, http.StatusOK, limited.Code)
+			assert.JSONEq(t, `{"max":125000}`, limited.Body.String())
+			for _, invalid := range []string{"mcp1:125000:invalid", "mcp1:-1:" + secret, "mcp1:0:" + secret, "mcp1:1.5:" + secret, "mcp1:99999999999999999999:" + secret} {
+				assert.Equal(t, http.StatusUnauthorized, generate(token.Key, invalid).Code)
+			}
 			assert.True(t, slices.ContainsFunc(catalog(), privateModel))
 			require.NoError(t, setting.UpdateAutoGroupsByJsonString(`["default"]`))
 			assert.False(t, slices.ContainsFunc(catalog(), privateModel))
@@ -555,6 +642,29 @@ func TestCanvasModelCatalogPriceSummary(t *testing.T) {
 			assert.Equal(t, tc.varies, price.Varies)
 		})
 	}
+}
+
+func TestCanvasMCPBudgetGuardsActualRoute(t *testing.T) {
+	groups := modelListGroups{userGroup: "default", ownerGroups: []string{"default"}}
+	item := model.Pricing{EnableGroup: []string{"default"}, BillingExpr: `tier("base", fixed(0.125))`}
+	quote := canvasPriceSummary(item, groups, nil, nil, false, nil)
+	require.NotNil(t, quote)
+	require.Equal(t, int64(125_000), quote.MCPMaxMicros)
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	assert.Nil(t, service.CheckCanvasMCPBudget(c, nil, nil), "non-MCP requests remain unaffected")
+	common.SetContextKey(c, constant.ContextKeyCanvasMaxMicros, quote.MCPMaxMicros)
+	assert.NotNil(t, service.CheckCanvasMCPBudget(c, nil, nil))
+	snap := &billingexpr.BillingSnapshot{ExprString: item.BillingExpr, ExprHash: billingexpr.ExprHashString(item.BillingExpr), GroupRatio: 1, QuotaPerUnit: common.QuotaPerUnit}
+	assert.Nil(t, service.CheckCanvasMCPBudget(c, snap, nil))
+	snap.GroupRatio = 2
+	assert.NotNil(t, service.CheckCanvasMCPBudget(c, snap, nil), "a higher priced retry must be rejected")
+	item.BillingExpr += ` * image_count`
+	assert.Equal(t, int64(125_000*dto.MaxImageN), canvasPriceSummary(item, groups, nil, nil, false, nil).MCPMaxMicros)
+	item.BillingExpr = `tier("base", u("seconds") * 0.125)`
+	item.BillingUsageSchema = map[string]jsplugin.UsageFieldSchema{"seconds": {Unit: "second"}}
+	assert.Equal(t, int64(450_000_000), canvasPriceSummary(item, groups, nil, nil, false, nil).MCPMaxMicros)
+	item.BillingExpr = `tier("base", u("seconds") * 0.125) * (hour("UTC") == 9 ? 2 : 1)`
+	assert.Zero(t, canvasPriceSummary(item, groups, nil, nil, false, nil).MCPMaxMicros)
 }
 
 func TestCanvasModelCatalogCreditEstimateMetadata(t *testing.T) {
@@ -1214,6 +1324,19 @@ func TestCanvasCredentialManagement(t *testing.T) {
 				return verified.ProofToken
 			}
 			assert.Equal(t, http.StatusForbidden, manage(http.MethodPost, "").Code)
+			agentOp := service.VerificationOperation{Scope: service.VerificationScopeCanvasAgent, Context: common.RawMessage(`{"target":"aaaaaaaaaaaaaaaa","duration":"budget","budget":"12.5","version":2,"live":false,"drama":false}`)}
+			binding, err := service.BindVerificationOperation(agentOp)
+			require.NoError(t, err)
+			verified, err := service.CompleteSecurityVerification(identity, binding, service.VerificationMethodPassword)
+			require.NoError(t, err)
+			changed := agentOp
+			changed.Context = common.RawMessage(strings.Replace(string(agentOp.Context), "12.5", "-1", 1))
+			_, err = service.ConsumeOperationProof(verified.ProofToken, identity, changed)
+			require.Error(t, err)
+			_, err = service.ConsumeOperationProof(verified.ProofToken, identity, agentOp)
+			require.NoError(t, err)
+			_, err = service.ConsumeOperationProof(verified.ProofToken, identity, agentOp)
+			require.Error(t, err, "a proof is single-use")
 			recoverProof := proof(service.VerificationScopeCanvasRecover)
 			assert.Equal(t, http.StatusForbidden, manage(http.MethodDelete, recoverProof).Code)
 			recovered := manage(http.MethodPost, recoverProof)

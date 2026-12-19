@@ -213,6 +213,9 @@ func PrepareTieredBillingForSelectedGroup(c *gin.Context, relayInfo *relaycommon
 			types.ErrOptionWithSkipRetry(),
 		)
 	}
+	if apiErr := CheckCanvasMCPBudget(c, snap, nil); apiErr != nil {
+		return apiErr
+	}
 	if snap == nil {
 		return nil
 	}

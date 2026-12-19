@@ -9,6 +9,13 @@ docs
 .gocache
 /web/node_modules
 /web/dist
+/stolas-mcp/*
+!/stolas-mcp/package.json
+!/stolas-mcp/LICENSE
+!/stolas-mcp/src
+!/stolas-mcp/skills
+!/stolas-mcp/skills/*/SKILL.md
+/web/public/stolas/mcp
 !THIRD-PARTY-LICENSES.md
 
 # Keep deployment secrets and runtime data out of the build context.

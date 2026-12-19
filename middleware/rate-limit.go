@@ -289,6 +289,12 @@ func CanvasModelCatalogRateLimit() gin.HandlerFunc {
 	return userRateLimitFactory(max(1, common.GetEnvOrDefault("STOLAS_MODEL_CATALOG_RATE_LIMIT", 90)), 60, "CANVAS:catalog")
 }
 
+// Includes read-only exchange checks and list refreshes. Don't count them
+// against the shared, long-lived critical operation limit during revocation.
+func CanvasAgentPortalRateLimit() gin.HandlerFunc {
+	return userRateLimitFactory(60, 60, "CANVAS:agents")
+}
+
 func CriticalRateLimit() func(c *gin.Context) {
 	if common.CriticalRateLimitEnable {
 		return rateLimitFactory(common.CriticalRateLimitNum, common.CriticalRateLimitDuration, "CT")

@@ -1,14 +1,51 @@
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 
-import { defineConfig, loadEnv } from '@rsbuild/core'
+import {
+  defineConfig,
+  loadEnv,
+  logger,
+  type RsbuildConfig,
+} from '@rsbuild/core'
 import { pluginReact } from '@rsbuild/plugin-react'
 import { pluginTailwindcss } from '@rsbuild/plugin-tailwindcss'
 import { tanstackRouter } from '@tanstack/router-plugin/rspack'
+import { z } from 'zod'
+
+import studio from '../stolas-mcp/package.json'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
 
-export default defineConfig(({ envMode }) => {
+// Never offer `npx --yes` for an unclaimed name or a lookalike release. Pin
+// the integrity from npm pack --json, not the separately bundled site archive.
+async function verifiedStudioVersion() {
+  const integrity =
+    'sha512-5uKjgwhipImFfunvuv1PKHCYYQXm88uDD7jDyr9q+LkQH6fsHSPGBOJgSDcZJbjLH5mqJZRzRyGNTLBBFy3ceA=='
+  try {
+    const response = await fetch(
+      `https://registry.npmjs.org/${studio.name}/${studio.version}`,
+      { redirect: 'error', signal: AbortSignal.timeout(3000) }
+    )
+    if (response.ok) {
+      const release = z.object({
+        name: z.literal(studio.name),
+        version: z.literal(studio.version),
+        dist: z.object({ integrity: z.literal(integrity) }),
+      })
+      if (release.safeParse(await response.json()).success) {
+        return studio.version
+      }
+    }
+  } catch {
+    // Offline builds still ship a working copy of the bundled server.
+  }
+  logger.warn(
+    'Stolas Studio MCP: npm release not verified; using site archive.'
+  )
+  return ''
+}
+
+export default defineConfig(async ({ envMode }) => {
   const env = loadEnv({ mode: envMode, prefixes: ['VITE_'] })
   const serverUrl =
     process.env.VITE_REACT_APP_SERVER_URL ||
@@ -53,6 +90,11 @@ export default defineConfig(({ envMode }) => {
       },
     },
     source: {
+      define: {
+        'import.meta.env.STOLAS_MCP_NPM_VERSION': JSON.stringify(
+          await verifiedStudioVersion()
+        ),
+      },
       entry: {
         index: './src/main.tsx',
       },
@@ -99,5 +141,5 @@ export default defineConfig(({ envMode }) => {
         ],
       },
     },
-  }
+  } satisfies RsbuildConfig
 })

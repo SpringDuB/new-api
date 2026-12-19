@@ -1,0 +1,60 @@
+{
+  "name": "stolas-studio-mcp",
+  "version": "0.2.0",
+  "type": "module",
+  "description": "Stolas Studio MCP: generate images, video and audio, run visual canvas workflows and produce short dramas with local AI agents.",
+  "license": "AGPL-3.0-or-later",
+  "homepage": "https://stolas.cc/agents",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/SpringDuB/new-api.git",
+    "directory": "stolas-mcp"
+  },
+  "keywords": [
+    "stolas",
+    "mcp",
+    "mcp-server",
+    "canvas",
+    "image-generation",
+    "video-generation",
+    "codex",
+    "claude-code"
+  ],
+  "publishConfig": {
+    "registry": "https://registry.npmjs.org/",
+    "access": "public"
+  },
+  "bin": {
+    "stolas-studio-mcp": "dist/cli.js",
+    "stolas-mcp": "dist/cli.js"
+  },
+  "files": [
+    "dist/cli.js",
+    "dist/client.js",
+    "dist/device.js",
+    "dist/setup.js",
+    "dist/tools.js",
+    "skills/*/SKILL.md",
+    "skills/*/agents/openai.yaml"
+  ],
+  "engines": {
+    "node": ">=22.19.0"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "bun run build && node --test test/*.test.mjs",
+    "prepack": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "1.32.3",
+    "@napi-rs/keyring": "2.1.3",
+    "open": "11.0.4",
+    "proper-lockfile": "4.1.2",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^22.19.0",
+    "@types/proper-lockfile": "4.1.4",
+    "typescript": "~5.9.3"
+  }
+}
