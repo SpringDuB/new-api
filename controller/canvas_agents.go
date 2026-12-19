@@ -109,7 +109,8 @@ func CanvasAgents(c *gin.Context) {
 			writeCanvasError(c, service.ErrCanvasAuthorization)
 			return
 		}
-		if middleware.RequireSecurityProof(c, service.VerificationOperation{Scope: service.VerificationScopeCanvasAgent, Context: context}) == nil {
+		operation := service.VerificationOperation{Scope: service.VerificationScopeCanvasAgent, Context: context}
+		if middleware.RequireSecurityProof(c, operation) == nil {
 			return
 		}
 	}
@@ -142,12 +143,14 @@ func CanvasAgents(c *gin.Context) {
 	var reply struct {
 		Code *int `json:"code"`
 		Data struct {
-			Status    string       `json:"status"`
-			Renewable bool         `json:"renewable,omitempty"`
-			Drama     bool         `json:"drama,omitempty"`
-			Ticket    string       `json:"ticket,omitempty"`
-			Canvas    string       `json:"canvas,omitempty"`
-			Grants    []agentGrant `json:"grants,omitempty"`
+			Status      string       `json:"status"`
+			Renewable   bool         `json:"renewable,omitempty"`
+			Drama       bool         `json:"drama,omitempty"`
+			Ticket      string       `json:"ticket,omitempty"`
+			Canvas      string       `json:"canvas,omitempty"`
+			Grants      []agentGrant `json:"grants,omitempty"`
+			Grant       *agentGrant  `json:"grant,omitempty"`
+			RecentLogin bool         `json:"recentLogin,omitempty"`
 		} `json:"data"`
 	}
 	if common.DecodeJson(io.LimitReader(response.Body, 2<<20), &reply) != nil || reply.Code == nil || *reply.Code != 0 || reply.Data.Status == "" {
@@ -155,6 +158,10 @@ func CanvasAgents(c *gin.Context) {
 		return
 	}
 	reply.Data.Canvas = ""
+	reply.Data.RecentLogin = command.Action == "preview" && reply.Data.Status == "pending" && service.RecentAgentLogin(c, identity) != ""
+	if command.Action != "result" || reply.Data.Status != "connected" {
+		reply.Data.Grant = nil
+	}
 	if command.Action != "allow" && command.Action != "deny" {
 		reply.Data.Ticket = ""
 	} else {

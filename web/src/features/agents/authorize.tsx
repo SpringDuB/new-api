@@ -18,7 +18,7 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { useQuery } from '@tanstack/react-query'
 import { CircleCheck, CircleX, Clock3, Unplug } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
+import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { LoadingState } from '@/components/loading-state'
@@ -28,14 +28,21 @@ import { Card } from '@/components/ui/card'
 import { SecureVerificationDialog } from '@/features/auth/secure-verification'
 import { configuredCanvasOrigin } from '@/features/canvas-connect/connection'
 import { useAccountSecurity } from '@/features/security/hooks/use-account-security'
+import { AuthOperationError } from '@/lib/secure-verification'
 import { useAuthStore } from '@/stores/auth-store'
 
 import { ConsentForm } from './consent-form'
-import { portal, type Decision } from './portal'
+import {
+  portal,
+  useAuthorizationTerms,
+  type Decision,
+  type Grant,
+} from './portal'
 
 export function AuthorizeAgent() {
   const user = useAuthStore((s) => s.auth.user)
   const match = /^#(result:)?([a-f0-9]{32})$/.exec(window.location.hash)
+  const invalid = window.location.hash === '#failed' ? 'failed' : 'expired'
   return (
     <main className='bg-muted/35 grid min-h-svh place-items-center px-4 py-8 sm:py-12'>
       <div className='w-full max-w-lg space-y-6'>
@@ -51,7 +58,7 @@ export function AuthorizeAgent() {
               username={user.username}
             />
           ) : (
-            <Outcome status='expired' />
+            <Outcome status={invalid} />
           )}
         </Card>
       </div>
@@ -66,17 +73,9 @@ function Request(props: {
   name: string
   username: string
 }) {
-  const [busy, setBusy] = useState(false)
+  const [stage, setStage] = useState<'idle' | 'connecting' | 'failed'>('idle')
   const { t } = useTranslation()
   const security = useAccountSecurity()
-  const [outcome, setOutcome] = useState<'failed' | 'connected' | 'cancelled'>()
-  const handoff = useRef<AbortController | null>(null)
-  useEffect(
-    () => () => {
-      handoff.current?.abort()
-    },
-    []
-  )
   const request = useQuery({
     queryKey: ['agent-request', props.subject, props.flow, props.result],
     retry: false,
@@ -90,22 +89,12 @@ function Request(props: {
         signal
       ),
   })
-  async function decide(decision: Decision, proof?: string) {
-    if (busy || handoff.current) return
-    setBusy(true)
-    // Native clients receive a top-level loopback navigation, not an AJAX
-    // request to a private address. Keep the result page on the dashboard.
-    // Detach the opener before the window ever leaves our origin.
-    const controller = new AbortController()
-    handoff.current = controller
-    const { signal } = controller
-    let child: Window | null = null
+  async function decide(
+    decision: Decision,
+    signal: AbortSignal,
+    proof?: string
+  ) {
     try {
-      child = window.open('about:blank', '_blank', 'popup,width=460,height=360')
-      if (child) {
-        child.opener = null
-        child.document.title = 'Stolas Studio MCP'
-      }
       const reply = await portal(
         props.subject,
         { ...decision, flow: props.flow },
@@ -121,64 +110,42 @@ function Request(props: {
       if (!origin || useAuthStore.getState().auth.user?.id !== props.subject) {
         throw new Error('Session changed')
       }
-      const destination = `${origin}/mcp/connect#${props.flow}:${reply.ticket}`
-      if (!child || child.closed) {
-        // Popup blockers: preserve the original v0.1.0 top-level handshake.
-        window.location.replace(destination)
-        return
+      // Keep the browser-bound ticket in the fragment. Only the native
+      // listener returns here, after the exchange and local credential save.
+      setStage('connecting')
+      window.location.replace(
+        `${origin}/mcp/connect#${props.flow}:${reply.ticket}`
+      )
+    } catch (error) {
+      if (signal.aborted) return
+      // The login can age out while the consent form is open. Only an
+      // explicit pre-decision challenge can trigger interactive verification.
+      if (
+        !proof &&
+        AuthOperationError.from(error).code === 'SECURITY_PROOF_REQUIRED'
+      ) {
+        return 'verify'
       }
-      child.location.replace(destination)
-      // Once detached, the native callback owns its window. Do not try to
-      // close or inspect a different origin after exchange.
-      child = null
-      for (const delay of [1200, 2000, 4000, 8000, 12000]) {
-        await new Promise((resolve) => window.setTimeout(resolve, delay))
-        if (
-          signal.aborted ||
-          useAuthStore.getState().auth.user?.id !== props.subject
-        ) {
-          return
-        }
-        const result = await portal(
-          props.subject,
-          { action: 'result', flow: props.flow },
-          signal
-        )
-        if (signal.aborted) return
-        if (result.status === 'waiting') continue
-        if (result.status === 'connected' || result.status === 'cancelled') {
-          window.history.replaceState(
-            window.history.state,
-            '',
-            `#result:${props.flow}`
-          )
-          setOutcome(result.status)
-          return
-        }
-        break
-      }
-      setOutcome('failed')
-    } catch {
-      if (!signal.aborted) setOutcome('failed')
-    } finally {
-      child?.close()
-      handoff.current = null
+      setStage('failed')
     }
   }
-  if (outcome) return <Outcome status={outcome} />
-  if (busy) return <LoadingState />
+  if (stage === 'failed') return <Outcome status='failed' />
+  if (stage === 'connecting' || (props.result && request.isPending)) {
+    return <LoadingState message={t('Connecting your agent...')} />
+  }
   if (request.isPending) return <LoadingState />
   if (request.isError) return <Outcome status='expired' />
   if (props.result) {
-    if (
-      request.data.status === 'connected' ||
-      request.data.status === 'cancelled'
-    ) {
-      return <Outcome status={request.data.status} />
+    if (request.data.status === 'connected') {
+      return <Outcome status='connected' grant={request.data.grant} />
+    }
+    if (request.data.status === 'cancelled') {
+      return <Outcome status='cancelled' />
     }
     return <Outcome status='failed' />
   }
   if (request.data.status !== 'pending') return <Outcome status='expired' />
+  const recentLogin = request.data.recentLogin
   return (
     <>
       <ConsentForm
@@ -186,16 +153,19 @@ function Request(props: {
         username={props.username}
         canOfferDrama={request.data.drama}
         renewable={request.data.renewable}
-        busy={busy || security.pending}
+        busy={security.pending}
         onDecision={(decision) => {
-          if (
-            decision.action === 'deny' ||
-            (decision.duration === '1h' && !decision.paidGeneration)
-          ) {
-            void decide(decision)
-            return
-          }
           void security.run(async (signal) => {
+            if (
+              decision.action === 'deny' ||
+              (decision.duration === '1h' && !decision.paidGeneration)
+            ) {
+              await decide(decision, signal)
+              return {}
+            }
+            if (recentLogin && (await decide(decision, signal)) !== 'verify') {
+              return {}
+            }
             const proof = await security.verify(
               {
                 scope: 'canvas.agent.authorize',
@@ -210,7 +180,7 @@ function Request(props: {
               },
               signal
             )
-            await decide(decision, proof)
+            await decide(decision, signal, proof)
             return {}
           })
         }}
@@ -222,8 +192,10 @@ function Request(props: {
 
 function Outcome(props: {
   status: 'connected' | 'cancelled' | 'failed' | 'expired'
+  grant?: Grant
 }) {
   const { t } = useTranslation()
+  const terms = useAuthorizationTerms()
   const states = {
     connected: {
       icon: CircleCheck,
@@ -262,6 +234,39 @@ function Outcome(props: {
       />
       <h1 className='text-xl font-semibold'>{title}</h1>
       <p className='text-muted-foreground text-sm leading-6'>{detail}</p>
+      {props.grant && (
+        <dl className='bg-muted/50 divide-y rounded-xl px-4 text-start text-sm'>
+          <div className='flex items-center justify-between gap-3 py-3'>
+            <dt className='text-muted-foreground'>
+              {t('Authorization duration')}
+            </dt>
+            <dd className='font-medium'>
+              {
+                terms.find((term) => term.value === props.grant?.duration)
+                  ?.label
+              }
+            </dd>
+          </div>
+          {[
+            {
+              label: t('Paid generation'),
+              enabled: props.grant.paidGeneration,
+            },
+            { label: t('Live selection and view'), enabled: props.grant.live },
+            { label: t('Short drama mode'), enabled: props.grant.drama },
+          ].map((item) => (
+            <div
+              key={item.label}
+              className='flex items-center justify-between gap-3 py-3'
+            >
+              <dt className='text-muted-foreground'>{item.label}</dt>
+              <dd className='font-medium'>
+                {item.enabled ? t('Enabled') : t('Disabled')}
+              </dd>
+            </div>
+          ))}
+        </dl>
+      )}
       <Button className='mt-2' render={<a href='/agents?tab=authorizations' />}>
         {t('Manage authorizations')}
       </Button>

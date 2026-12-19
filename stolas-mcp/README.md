@@ -8,12 +8,12 @@
 
 ```sh
 # Codex
-codex mcp add stolas -- npx --yes --registry=https://registry.npmjs.org/ stolas-studio-mcp@0.3.0
-npx --yes --registry=https://registry.npmjs.org/ stolas-studio-mcp@0.3.0 install-skills --client codex
+codex mcp add stolas -- npx --yes --registry=https://registry.npmjs.org/ stolas-studio-mcp@0.4.0
+npx --yes --registry=https://registry.npmjs.org/ stolas-studio-mcp@0.4.0 install-skills --client codex
 
 # Claude Code
-claude mcp add --transport stdio --scope user stolas -- npx --yes --registry=https://registry.npmjs.org/ stolas-studio-mcp@0.3.0
-npx --yes --registry=https://registry.npmjs.org/ stolas-studio-mcp@0.3.0 install-skills --client claude
+claude mcp add --transport stdio --scope user stolas -- npx --yes --registry=https://registry.npmjs.org/ stolas-studio-mcp@0.4.0
+npx --yes --registry=https://registry.npmjs.org/ stolas-studio-mcp@0.4.0 install-skills --client claude
 ```
 
 Windows 注册命令中的 `-- npx` 改为 `-- cmd /d /c npx`。安装 Skills 的命令不变。短剧制作需要给注册和安装两条命令都追加 `--drama`。已有旧注册时先运行 `codex mcp remove stolas` 或 `claude mcp remove --scope user stolas`，再重新注册，这不会删除已有 Skills。
@@ -58,6 +58,8 @@ claude mcp add --transport stdio --scope user stolas -- node $entry --drama
 `get_task` 传原 `requestId` 查批次的 `order`、`steps`、`notSubmitted`，传 `taskId` 查单项。批次逐项检查设备授权和钱包计费条件，前面已提交的任务不会因后续失败而撤销。失败、内容变化、授权失效、余额不足或调度服务重启时不再提交后续步骤；请先核实已执行的部分，切勿盲目重跑。
 
 ## 从对话开始
+
+0.4.0 配合新版主站和画布后，授权全程使用同一个浏览器标签页。插件换码并保存设备凭据后自动返回主站核对连接结果。旧版插件仍可授权，完成后会停留在本地提示页。在主站完成符合要求的登录后，24 小时内使用同一浏览器且登录环境未变，可直接确认权限，无需再次输入密码。自动续期不会延长这 24 小时。单次授权申请仍在 5 分钟后过期，付费授权仍需单独勾选并确认。
 
 1. 说「用 Stolas Studio MCP 连接，不要用浏览器代替工具」。`stolas_login` 将打开系统浏览器。在 Stolas 主站授权页核对账号，按需允许付费生成、共享选区和短剧制作。付费生成默认关闭，开启并确认后，模型费用直接从主站余额扣除。回到客户端用 `stolas_status` 检查连接，`account_info` 返回主站钱包、连接编号和 `paidGeneration` 等权限。
 2. 说「列出可用图片模型及价格，先不要生成」。用 `list_models` 核对模型和价格。开启付费生成后，仍需用户确认本次费用和范围才能调用 `generate`。用 `get_task` 查询结果；超时先按原 `requestId` 查询，不要换新编号重复提交。

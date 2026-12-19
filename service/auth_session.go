@@ -1,6 +1,7 @@
 package service
 
 import (
+	"crypto/hmac"
 	"errors"
 	"fmt"
 	"net/http"
@@ -14,6 +15,54 @@ import (
 )
 
 const RefreshCookieName = "new_api_refresh"
+
+const agentLoginCookie = "__Host-stolas-agent-login"
+const agentLoginLifetime = 24 * time.Hour
+
+// Only an interactive login can attest the actual factor. In particular, a
+// password + MFA session's LoginMethod alone does not identify the second factor.
+// This cookie has no session authority and is never renewed on token refresh.
+func WriteAgentLoginCookie(c *gin.Context, session LoginSessionView) {
+	if _, _, enabled := common.StolasCanvasConfiguration(); !enabled {
+		return
+	}
+	method := c.GetString("login_verification_method")
+	if method == "" && session.LoginMethod == VerificationMethodPassword {
+		method = VerificationMethodPassword
+	}
+	switch method {
+	case VerificationMethodPassword, VerificationMethodTwoFA, VerificationMethodPasskey:
+	default:
+		return
+	}
+	mac := common.GenerateHMACWithKey(authSigningKey("agent-login"), session.SID+":"+method)
+	http.SetCookie(c.Writer, &http.Cookie{
+		Name: agentLoginCookie, Value: method + "." + mac, Path: "/", MaxAge: int(agentLoginLifetime / time.Second),
+		HttpOnly: true, Secure: true, SameSite: http.SameSiteStrictMode,
+	})
+}
+
+// A session refresh updates LastActiveAt, never CreatedAt. Changes to account
+// security advance the session version and require a new interactive check.
+func RecentAgentLogin(c *gin.Context, identity AuthIdentity) string {
+	cookie, err := c.Request.Cookie(agentLoginCookie)
+	if err != nil || identity.SessionVersion != 1 || c.GetHeader("Sec-Fetch-Site") != "same-origin" {
+		return ""
+	}
+	method, mac, ok := strings.Cut(cookie.Value, ".")
+	expected := common.GenerateHMACWithKey(authSigningKey("agent-login"), identity.SessionID+":"+method)
+	if !ok || !hmac.Equal([]byte(mac), []byte(expected)) {
+		return ""
+	}
+	session, _, err := ValidateLoginSession(identity)
+	if err != nil || session.IP == "" || session.IP != c.ClientIP() || session.UserAgent == "" || session.UserAgent != c.Request.UserAgent() {
+		return ""
+	}
+	if age := time.Since(time.Unix(session.CreatedAt, 0)); age < 0 || age >= agentLoginLifetime {
+		return ""
+	}
+	return method
+}
 
 // SessionHintCookieName is the script-readable companion to RefreshCookieName.
 // See writeSessionHintCookie for why it exists and what it is not.
@@ -344,6 +393,9 @@ func WriteRefreshCookie(c *gin.Context, rawToken string) {
 }
 
 func ClearRefreshCookie(c *gin.Context) {
+	if _, err := c.Request.Cookie(agentLoginCookie); err == nil {
+		http.SetCookie(c.Writer, &http.Cookie{Name: agentLoginCookie, Path: "/", MaxAge: -1, Secure: true, HttpOnly: true, SameSite: http.SameSiteStrictMode})
+	}
 	http.SetCookie(c.Writer, &http.Cookie{
 		Name:     RefreshCookieName,
 		Value:    "",

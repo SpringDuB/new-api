@@ -1651,6 +1651,7 @@
     "Connect your application to the models you need. Manage API keys, inspect usage and track spending in the Console.": "Kết nối ứng dụng với các mô hình cần thiết. Quản lý khóa API, mức sử dụng và chi phí trong bảng điều khiển.",
     "Connect your tools and applications. Each key uses your shared Stolas balance.": "Kết nối công cụ và ứng dụng. Mọi khóa đều dùng chung số dư Stolas.",
     "Connected to io.net service normally.": "Đã kết nối bình thường tới dịch vụ io.net.",
+    "Connecting your agent...": "Đang kết nối trợ lý…",
     "Connection & Models": "Kết nối và mô hình",
     "Connection closed": "Kết nối đã đóng",
     "Connection error": "Lỗi kết nối",

@@ -1651,6 +1651,7 @@
     "Connect your application to the models you need. Manage API keys, inspect usage and track spending in the Console.": "Подключите приложение к нужным моделям. Управляйте ключами API, использованием и расходами в консоли.",
     "Connect your tools and applications. Each key uses your shared Stolas balance.": "Подключайте инструменты и приложения. Все ключи используют общий баланс Stolas.",
     "Connected to io.net service normally.": "Соединение с сервисом io.net установлено.",
+    "Connecting your agent...": "Подключаем вашего агента…",
     "Connection & Models": "Подключение и модели",
     "Connection closed": "Соединение закрыто",
     "Connection error": "Ошибка соединения",

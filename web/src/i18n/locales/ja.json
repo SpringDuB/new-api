@@ -1651,6 +1651,7 @@
     "Connect your application to the models you need. Manage API keys, inspect usage and track spending in the Console.": "必要なモデルをアプリに接続。コンソールで API キー、使用量、支出を管理できます。",
     "Connect your tools and applications. Each key uses your shared Stolas balance.": "ツールやアプリを接続。すべてのキーで Stolas の残高を共有します。",
     "Connected to io.net service normally.": "io.net サービスに正常に接続しました。",
+    "Connecting your agent...": "エージェントに接続しています…",
     "Connection & Models": "接続とモデル",
     "Connection closed": "接続が閉じられました",
     "Connection error": "接続エラー",

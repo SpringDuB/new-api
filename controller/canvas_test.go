@@ -29,6 +29,7 @@ import (
 	"github.com/QuantumNous/new-api/setting/operation_setting"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"github.com/gin-gonic/gin"
+	"github.com/pquerna/otp/totp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
@@ -128,6 +129,132 @@ func TestCanvasAgentsSessionAndPrivateBridge(t *testing.T) {
 	assert.JSONEq(t, `{"success":true,"message":"","data":{"status":"decided","ticket":"`+ticket+`","canvas":"`+server.URL+`"}}`, decision.Body.String())
 	assert.Equal(t, 503, call(`{"action":"revokeAll","subject":42}`, true, true, "").Code)
 	assert.Equal(t, 3, calls, "don't follow redirects with a bridge credential")
+}
+
+func TestCanvasAgentsRecentLogin(t *testing.T) {
+	user, previousSession := setupSecurityEnrollmentTest(t)
+	const flow = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+	calls := 0
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		assert.Empty(t, r.Header.Get("Cookie"))
+		assert.Empty(t, r.Header.Get("X-Security-Proof"))
+		var cmd agentCommand
+		assert.NoError(t, common.DecodeJson(r.Body, &cmd))
+		assert.Equal(t, flow, cmd.Flow)
+		switch cmd.Action {
+		case "preview":
+			_, _ = w.Write([]byte(`{"code":0,"data":{"status":"pending","recentLogin":true}}`))
+		case "result":
+			_, _ = w.Write([]byte(`{"code":0,"data":{"status":"connected","grant":{"duration":"30d","paidGeneration":true,"refreshToken":"private"}}}`))
+		case "allow":
+			calls++
+			assert.Equal(t, new(true), cmd.PaidGeneration)
+			_, _ = w.Write([]byte(`{"code":0,"data":{"status":"decided","ticket":"` + strings.Repeat("d", 64) + `"}}`))
+		}
+	}))
+	t.Cleanup(server.Close)
+	previousClient, passwordEnabled := agentPortalClient, common.PasswordLoginEnabled
+	common.PasswordLoginEnabled = true
+	agentPortalClient = server.Client()
+	t.Cleanup(func() { agentPortalClient, common.PasswordLoginEnabled = previousClient, passwordEnabled })
+	t.Setenv("STOLAS_CANVAS_URL", server.URL)
+	t.Setenv("STOLAS_CANVAS_CLIENT_SECRET", strings.Repeat("s", 40))
+	const browser = "stolas-login-test"
+	router := gin.New()
+	router.POST("/api/user/login", Login)
+	login := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/api/user/login", strings.NewReader(`{"username":"enrollment-user","password":"enrollment-password"}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("User-Agent", browser)
+	router.ServeHTTP(login, req)
+	var bundle service.AuthBundle
+	require.NoError(t, common.Unmarshal(decodeSecurityEnrollmentResponse(t, login).Data, &bundle))
+	identity, err := service.ParseAccessToken(bundle.AccessToken)
+	require.NoError(t, err)
+	var attestation *http.Cookie
+	var refresh string
+	for _, cookie := range login.Result().Cookies() {
+		switch cookie.Name {
+		case "__Host-stolas-agent-login":
+			attestation = cookie
+		case service.RefreshCookieName:
+			refresh = cookie.Value
+		}
+	}
+	require.NotNil(t, attestation)
+	assert.True(t, attestation.HttpOnly && attestation.Secure)
+	assert.Equal(t, http.SameSiteStrictMode, attestation.SameSite)
+	assert.Equal(t, 86_400, attestation.MaxAge)
+	assert.NotContains(t, login.Body.String(), attestation.Value)
+	now := time.Now()
+	require.NoError(t, model.DB.Model(&model.UserSession{}).Where("sid = ?", identity.SessionID).Update("created_at", now.Add(-23*time.Hour-59*time.Minute).Unix()).Error)
+	call := func(action string, session service.AuthIdentity, cookie *http.Cookie, ua, proof string) *httptest.ResponseRecorder {
+		body, err := common.Marshal(agentCommand{Action: action, Subject: user.Id, Flow: flow, PaidGeneration: new(true), Duration: "30d"})
+		require.NoError(t, err)
+		return securityEnrollmentRequest(http.MethodPost, "/api/canvas/agents", string(body), proof, session, func(c *gin.Context) {
+			c.Request.Header.Set("Sec-Fetch-Site", "same-origin")
+			c.Request.Header.Set("X-Stolas-Portal", "1")
+			c.Request.Header.Set("User-Agent", ua)
+			if cookie != nil {
+				c.Request.AddCookie(cookie)
+			}
+			CanvasAgents(c)
+		})
+	}
+	assert.NotContains(t, call("preview", identity, nil, browser, "").Body.String(), "recentLogin", "the bridge cannot assert a recent login")
+	assert.Contains(t, call("preview", identity, attestation, browser, "").Body.String(), `"recentLogin":true`)
+	assert.Equal(t, 403, call("allow", previousSession, attestation, browser, "").Code)
+	assert.Equal(t, 403, call("allow", identity, nil, browser, "").Code)
+	assert.Equal(t, 403, call("allow", identity, attestation, "another-browser", "").Code)
+	assert.Equal(t, 403, call("allow", identity, attestation, browser, "bad-proof").Code)
+	forged := *attestation
+	forged.Value += "1"
+	assert.Equal(t, 403, call("allow", identity, &forged, browser, "").Code)
+	assert.Zero(t, calls)
+	result := call("allow", identity, attestation, browser, "")
+	require.Equal(t, 200, result.Code, result.Body.String())
+	var consumed int64
+	require.NoError(t, model.DB.Model(&model.AuthFlow{}).Where("purpose = ? AND consumed_at IS NOT NULL", model.AuthFlowPurposeSecurityProof).Count(&consumed).Error)
+	assert.EqualValues(t, 1, consumed)
+	result = call("result", identity, attestation, browser, "")
+	assert.Contains(t, result.Body.String(), `"duration":"30d"`)
+	assert.NotContains(t, result.Body.String(), "private")
+	// An enrolled second factor must never be downgraded to password.
+	factor := &model.TwoFA{UserId: user.Id, IsEnabled: true, Secret: "JBSWY3DPEHPK3PXP"}
+	require.NoError(t, model.DB.Create(factor).Error)
+	assert.Equal(t, 403, call("allow", identity, attestation, browser, "").Code)
+	challenge, err := service.StartLoginVerification(user, "password", nil)
+	require.NoError(t, err)
+	require.NotNil(t, challenge)
+	code, err := totp.GenerateCode(factor.Secret, time.Now())
+	require.NoError(t, err)
+	input, err := common.Marshal(map[string]string{"flow_token": challenge.FlowToken, "code": code})
+	require.NoError(t, err)
+	verified := securityEnrollmentRequest(http.MethodPost, "/api/user/login/verify", string(input), "", service.AuthIdentity{}, func(c *gin.Context) {
+		c.Request.Header.Set("User-Agent", browser)
+		VerifyLogin(c)
+	})
+	var mfaBundle service.AuthBundle
+	require.NoError(t, common.Unmarshal(decodeSecurityEnrollmentResponse(t, verified).Data, &mfaBundle))
+	mfa, err := service.ParseAccessToken(mfaBundle.AccessToken)
+	require.NoError(t, err)
+	var mfaCookie *http.Cookie
+	for _, cookie := range verified.Result().Cookies() {
+		if cookie.Name == attestation.Name {
+			mfaCookie = cookie
+		}
+	}
+	require.NotNil(t, mfaCookie)
+	assert.Equal(t, 200, call("allow", mfa, mfaCookie, browser, "").Code)
+	_, err = model.RevokeUserSession(user.Id, mfa.SessionID, "logout")
+	require.NoError(t, err)
+	assert.Equal(t, 403, call("allow", mfa, mfaCookie, browser, "").Code)
+	require.NoError(t, model.DB.Where("user_id = ?", user.Id).Delete(&model.TwoFA{}).Error)
+	require.NoError(t, model.DB.Model(&model.UserSession{}).Where("sid = ?", identity.SessionID).Update("created_at", now.Add(-24*time.Hour).Unix()).Error)
+	_, _, err = service.RefreshLoginSession(refresh, identity.SessionID, "192.0.2.1", browser)
+	require.NoError(t, err)
+	assert.Equal(t, 403, call("allow", identity, attestation, browser, "").Code, "refresh cannot extend verification")
+	assert.Equal(t, 2, calls)
 }
 
 func canvasDatabase(t *testing.T, kind, dsn string) *gorm.DB {

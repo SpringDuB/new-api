@@ -202,12 +202,14 @@ export class Stolas {
       res.setHeader('Content-Security-Policy', "default-src 'none'; frame-ancestors 'none'")
       const query = new URLSearchParams(req.url?.split('?')[1])
       const code = query.get('code') ?? ''
+      const flow = query.get('flow') ?? ''
       if (
         req.method !== 'GET' ||
         req.headers.host !== `127.0.0.1:${port}` ||
         !req.url?.startsWith('/callback?') ||
         query.get('state') !== state ||
-        query.size !== 2 ||
+        query.size !== 3 ||
+        !/^[a-f0-9]{32}$/.test(flow) ||
         exchanging ||
         this.#pending !== listener ||
         (!/^[a-f0-9]{64}$/.test(code) && query.get('error') !== 'access_denied')
@@ -216,8 +218,15 @@ export class Stolas {
         return
       }
       exchanging = true
+      // Only the original HTTPS Canvas origin can route us back to the
+      // dashboard. Never forward a code, a token, state or a return URL.
+      const result = this.origin + '/api/local-mcp/portal/return'
       try {
-        if (query.has('error')) throw new PublicError('Authorization cancelled.')
+        if (query.has('error')) {
+          this.#error = 'Authorization cancelled. Run stolas_login again.'
+          res.writeHead(303, { Location: `${result}?flow=${flow}` }).end()
+          return
+        }
         const response = await this.send(this.origin + '/api/local-mcp/token', {
           method: 'POST',
           redirect: 'error',
@@ -246,11 +255,11 @@ export class Stolas {
           throw error
         }
         this.#grant = grant
-        res.end('Stolas Studio MCP 已连接。可以关闭此页，回到智能体继续创作。')
+        res.writeHead(303, { Location: `${result}?flow=${flow}` }).end()
       } catch {
         if (this.#pending === listener)
           this.#error = 'Authorization failed or cancelled. Run stolas_login again.'
-        res.writeHead(400).end('Stolas Studio MCP 未授权，请返回智能体重试。')
+        res.writeHead(303, { Location: result }).end()
       } finally {
         if (this.#pending === listener) this.#pending = undefined
         listener.close()
@@ -275,6 +284,7 @@ export class Stolas {
       const next = new URL('/mcp/connect', this.origin)
       next.search = new URLSearchParams({
         ...(store ? { renew: '1' } : {}),
+        return: '1',
         port: String(port),
         state,
         challenge,

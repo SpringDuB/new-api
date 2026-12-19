@@ -20,7 +20,7 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url))
 // the integrity from npm pack --json, not the separately bundled site archive.
 async function verifiedStudioVersion() {
   const integrity =
-    'sha512-oeEgxtOdPDe+qP5/B3WkD7rRaO6b7ZBizlSmVqnRoVbGGgZkh4W+mPYyQ+naAbQLbP6EN//2yj8mk2OIujYeCw=='
+    'sha512-cyWGqs/xbQ8C4IHCbgvI6YDT3wIWi5UzdlNkhiR8ZhrmuhcCOU1XdZLTouO7fTvkFaqWK5sJWeva+Z1z6AilHw=='
   try {
     const response = await fetch(
       `https://registry.npmjs.org/${studio.name}/${studio.version}`,

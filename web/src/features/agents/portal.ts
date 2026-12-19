@@ -16,6 +16,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
+import { useTranslation } from 'react-i18next'
 import { z } from 'zod'
 
 import { api } from '@/lib/api'
@@ -36,6 +37,18 @@ const grant = z.object({
   platform: z.enum(['Windows', 'macOS', 'Linux']).optional(),
 })
 export type Grant = z.infer<typeof grant>
+
+export function useAuthorizationTerms() {
+  const { t } = useTranslation()
+  return [
+    { value: '1h', label: t('1 hour') },
+    { value: '1d', label: t('1 day') },
+    { value: '7d', label: t('7 days') },
+    { value: '30d', label: t('30 days') },
+    { value: '90d', label: t('90 days') },
+    { value: 'trusted', label: t('Until revoked') },
+  ]
+}
 
 export type Decision =
   | { action: 'deny' }
@@ -61,15 +74,15 @@ const reply = z.discriminatedUnion('status', [
     status: z.literal('pending'),
     drama: z.boolean().default(false),
     renewable: z.boolean().default(false),
+    recentLogin: z.boolean().default(false),
   }),
   z.object({
     status: z.literal('decided'),
     canvas: z.string(),
     ticket: z.string().regex(/^[a-f0-9]{64}$/),
   }),
-  z.object({
-    status: z.enum(['connected', 'cancelled', 'failed', 'revoked', 'waiting']),
-  }),
+  z.object({ status: z.literal('connected'), grant: grant.optional() }),
+  z.object({ status: z.enum(['cancelled', 'failed', 'revoked', 'waiting']) }),
 ])
 
 export async function portal(

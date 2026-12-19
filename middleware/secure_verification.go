@@ -44,6 +44,11 @@ func RequireSecurityProof(c *gin.Context, operation service.VerificationOperatio
 		return nil
 	}
 	raw := strings.TrimSpace(c.GetHeader("X-Security-Proof"))
+	// Limit recent-login reuse to agent consent. The proof never leaves the
+	// server and is consumed below with the normal policy and exact permissions.
+	if raw == "" && operation.Scope == service.VerificationScopeCanvasAgent {
+		raw = recentAgentProof(c, identity, operation)
+	}
 	if raw == "" {
 		securityProofError(c, "SECURITY_PROOF_REQUIRED", "Additional verification required")
 		return nil
@@ -77,6 +82,22 @@ func RequireSecurityProof(c *gin.Context, operation service.VerificationOperatio
 		return nil
 	}
 	return authorization
+}
+
+func recentAgentProof(c *gin.Context, identity service.AuthIdentity, operation service.VerificationOperation) string {
+	method := service.RecentAgentLogin(c, identity)
+	if method == "" {
+		return ""
+	}
+	binding, err := service.BindVerificationOperation(operation)
+	if err != nil {
+		return ""
+	}
+	proof, err := service.CompleteSecurityVerification(identity, binding, method)
+	if err != nil {
+		return ""
+	}
+	return proof.ProofToken
 }
 
 func securityProofError(c *gin.Context, code, message string) {

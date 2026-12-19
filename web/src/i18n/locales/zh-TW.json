@@ -1651,6 +1651,7 @@
     "Connect your application to the models you need. Manage API keys, inspect usage and track spending in the Console.": "為應用程式連接所需模型，在控制台中管理 API 金鑰、查看用量與支出。",
     "Connect your tools and applications. Each key uses your shared Stolas balance.": "連接你的工具與應用，每個金鑰共用 Stolas 帳戶餘額。",
     "Connected to io.net service normally.": "已正常連接 io.net 服務。",
+    "Connecting your agent...": "正在連接智慧體…",
     "Connection & Models": "連線與模型",
     "Connection closed": "連接已關閉",
     "Connection error": "連接錯誤",

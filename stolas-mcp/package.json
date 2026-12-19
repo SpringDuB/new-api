@@ -1,6 +1,6 @@
 {
   "name": "stolas-studio-mcp",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "type": "module",
   "description": "Stolas Studio MCP: generate images, video and audio, run visual canvas workflows and produce short dramas with local AI agents.",
   "license": "AGPL-3.0-or-later",

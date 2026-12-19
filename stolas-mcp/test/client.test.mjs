@@ -304,10 +304,18 @@ test('device restart and simultaneous agent windows share one rotation; explicit
   const first = agent()
   await first.login()
   assert.equal(destination.searchParams.get('renew'), '1')
+  assert.equal(destination.searchParams.get('return'), '1')
   const url = new URL(`http://127.0.0.1:${destination.searchParams.get('port')}/callback`)
   url.searchParams.set('code', 'a'.repeat(64))
   url.searchParams.set('state', destination.searchParams.get('state'))
-  assert.equal((await fetch(url)).status, 200)
+  url.searchParams.set('flow', 'f'.repeat(32))
+  const response = await fetch(url, { redirect: 'manual' })
+  assert.equal(response.status, 303)
+  assert.equal(
+    response.headers.get('location'),
+    `${origin}/api/local-mcp/portal/return?flow=${'f'.repeat(32)}`,
+  )
+  assert.ok(saved)
   assert.equal((await first.status()).expiresAt, issued.grantExpiresAt)
   await first.close()
   assert.equal(revocations, 0)
@@ -358,6 +366,56 @@ test('expired or revoked device grants are removed without sending pending work'
   }))
   await assert.rejects(api.api('generate', { requestId: 'not-submitted' }), /stolas_login/)
   assert.equal(saved, null)
+})
+
+test('cancel, exchange and storage failures return safely without forwarding credentials', async (t) => {
+  for (const failure of ['cancel', 'exchange', 'storage']) {
+    let next
+    const requests = []
+    const agent = new Stolas(
+      { origin },
+      async (url) => {
+        next = new URL(new URL(url).searchParams.get('next'), origin)
+      },
+      async (url, options) => {
+        requests.push(options.method)
+        assert.equal(url, origin + '/api/local-mcp/token')
+        if (options.method === 'DELETE') return ok({ revoked: true })
+        if (failure === 'exchange') return new Response(null, { status: 400 })
+        return ok({
+          accessToken: token,
+          refreshToken: 'e'.repeat(64),
+          duration: '30d',
+          connectionId: 'f'.repeat(16),
+          expiresAt: new Date(Date.now() + 3600000).toISOString(),
+          grantExpiresAt: new Date(Date.now() + 30 * 86400000).toISOString(),
+        })
+      },
+    )
+    agent.useStore(async () => ({
+      locked: async (callback) => callback(),
+      getPassword: async () => undefined,
+      setPassword: async () => { throw new Error('keychain locked') },
+    }))
+    t.after(() => agent.close())
+    await agent.login()
+    const callback = new URL(`http://127.0.0.1:${next.searchParams.get('port')}/callback`)
+    callback.searchParams.set('state', next.searchParams.get('state'))
+    if (failure === 'cancel') callback.searchParams.set('error', 'access_denied')
+    else callback.searchParams.set('code', 'a'.repeat(64))
+    callback.searchParams.set('flow', 'https://elsewhere.example')
+    assert.equal((await fetch(callback, { redirect: 'manual' })).status, 400)
+    callback.searchParams.set('flow', 'b'.repeat(32))
+    const response = await fetch(callback, { redirect: 'manual' })
+    assert.equal(response.status, 303)
+    const suffix = failure === 'cancel' ? `?flow=${'b'.repeat(32)}` : ''
+    assert.equal(response.headers.get('location'), `${origin}/api/local-mcp/portal/return${suffix}`)
+    assert.equal(response.headers.get('referrer-policy'), 'no-referrer')
+    assert.equal(response.headers.get('cache-control'), 'no-store')
+    const expected = { cancel: [], exchange: ['POST'], storage: ['POST', 'DELETE'] }
+    assert.deepEqual(requests, expected[failure])
+    assert.equal((await agent.status()).status, 'disconnected')
+  }
 })
 
 test('native login binds state and PKCE; tools use only the delegated token and never return it', async (t) => {
@@ -436,10 +494,16 @@ test('native login binds state and PKCE; tools use only the delegated token and 
   assert.equal(next.searchParams.has('renew'), false)
   const callback = new URL(`http://127.0.0.1:${next.searchParams.get('port')}/callback`)
   callback.searchParams.set('code', 'a'.repeat(64))
+  callback.searchParams.set('flow', 'b'.repeat(32))
   callback.searchParams.set('state', 'bad')
   assert.equal((await fetch(callback)).status, 400)
   callback.searchParams.set('state', next.searchParams.get('state'))
-  assert.equal((await fetch(callback)).status, 200)
+  const result = await fetch(callback, { redirect: 'manual' })
+  assert.equal(result.status, 303)
+  assert.equal(
+    result.headers.get('location'),
+    `${origin}/api/local-mcp/portal/return?flow=${'b'.repeat(32)}`,
+  )
   const args = {
     requestId: 'take-001',
     canvasId: 'scene',

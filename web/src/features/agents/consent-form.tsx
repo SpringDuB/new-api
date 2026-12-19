@@ -37,7 +37,12 @@ import {
 } from '@/components/ui/select'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 
-import { duration, type Decision, type Grant } from './portal'
+import {
+  duration,
+  useAuthorizationTerms,
+  type Decision,
+  type Grant,
+} from './portal'
 
 export function ConsentForm(props: {
   name: string
@@ -55,14 +60,7 @@ export function ConsentForm(props: {
   const [term, setTerm] = useState<Grant['duration']>(
     props.renewable ? '30d' : '1h'
   )
-  const terms = [
-    { value: '1h', label: t('1 hour') },
-    { value: '1d', label: t('1 day') },
-    { value: '7d', label: t('7 days') },
-    { value: '30d', label: t('30 days') },
-    { value: '90d', label: t('90 days') },
-    { value: 'trusted', label: t('Until revoked') },
-  ]
+  const terms = useAuthorizationTerms()
   const [paidGeneration, setPaidGeneration] = useState(false)
   const [confirm, setConfirm] = useState(false)
   const scopes = [

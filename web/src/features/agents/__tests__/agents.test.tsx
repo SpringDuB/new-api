@@ -19,6 +19,7 @@ For commercial licensing, please contact support@quantumnous.com
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { AxiosError } from 'axios'
 import { afterEach, expect, test, vi } from 'vitest'
 
 import { api } from '@/lib/api'
@@ -166,18 +167,12 @@ test('wallet access requires a second explicit confirmation and drama is optiona
   )
 })
 
-test('rejects an insecure handoff and closes only the unused blank popup', async () => {
+test('rejects an insecure handoff without opening a second window', async () => {
   dashboardSession()
   const user = userEvent.setup()
   const flow = 'a'.repeat(32)
   window.history.replaceState(null, '', `/agents/authorize#${flow}`)
-  const popup = {
-    opener: window,
-    document: { title: '' },
-    location: { replace: vi.fn() },
-    close: vi.fn(),
-  }
-  vi.spyOn(window, 'open').mockReturnValue(popup as unknown as Window)
+  const open = vi.spyOn(window, 'open').mockReturnValue(null)
   const requests: unknown[] = []
   api.defaults.adapter = async (config) => {
     const body = JSON.parse(config.data)
@@ -209,9 +204,40 @@ test('rejects an insecure handoff and closes only the unused blank popup', async
     { action: 'preview', flow, subject: 42 },
     { action: 'deny', flow, subject: 42 },
   ])
-  expect(popup.opener).toBeNull()
-  expect(popup.location.replace).not.toHaveBeenCalled()
-  expect(popup.close).toHaveBeenCalledOnce()
+  expect(open).not.toHaveBeenCalled()
+})
+
+test('a recently verified login can approve a device without a second password or popup', async () => {
+  dashboardSession()
+  const user = userEvent.setup()
+  const flow = 'a'.repeat(32)
+  window.history.replaceState(null, '', `/agents/authorize#${flow}`)
+  const open = vi.spyOn(window, 'open').mockReturnValue(null)
+  const requests: string[] = []
+  api.defaults.adapter = async (config) => {
+    const body = JSON.parse(config.data ?? '{}')
+    requests.push(body.action || config.url)
+    const data =
+      body.action === 'preview'
+        ? { status: 'pending', renewable: true, recentLogin: true }
+        : { status: 'failed' }
+    return {
+      data: { success: true, data },
+      status: 200,
+      statusText: 'OK',
+      config,
+      headers: {},
+    }
+  }
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <AuthorizeAgent />
+    </QueryClientProvider>
+  )
+  await user.click(await screen.findByRole('button', { name: 'Allow access' }))
+  expect(await screen.findByText('Connection not confirmed')).toBeVisible()
+  expect(requests).toEqual(['preview', 'allow'])
+  expect(open).not.toHaveBeenCalled()
 })
 
 test.each([
@@ -228,7 +254,21 @@ test.each([
     api.defaults.adapter = async (config) => {
       requests.push(JSON.parse(config.data))
       return {
-        data: { success: true, data: { status } },
+        data: {
+          success: true,
+          data: {
+            status,
+            grant: {
+              id: '1'.repeat(16),
+              duration: '30d',
+              createdAt: '2026-12-19T12:00:00Z',
+              expiresAt: '2027-01-18T12:00:00Z',
+              paidGeneration: false,
+              live: true,
+              drama: false,
+            },
+          },
+        },
         status: 200,
         statusText: 'OK',
         config,
@@ -243,6 +283,14 @@ test.each([
     expect(await screen.findByRole('heading', { name: title })).toBeVisible()
     expect(requests).toEqual([{ action: 'result', flow, subject: 42 }])
     expect(screen.queryByRole('button', { name: 'Allow access' })).toBeNull()
+    if (status === 'connected') {
+      expect(screen.getByText('30 days')).toBeVisible()
+      expect(screen.getByText('Paid generation')).toBeVisible()
+      expect(screen.getAllByText('Disabled')).toHaveLength(2)
+      expect(screen.getByText('Enabled')).toBeVisible()
+    } else {
+      expect(screen.queryByText('30 days')).toBeNull()
+    }
   }
 )
 
@@ -294,94 +342,108 @@ test('the management tab lists grants and only revokes the chosen ID after confi
   })
 })
 
-test('binds paid generation to the verification proof even for a temporary device', async () => {
-  dashboardSession()
-  const user = userEvent.setup()
-  const flow = 'a'.repeat(32)
-  window.history.replaceState(null, '', `/agents/authorize#${flow}`)
-  vi.spyOn(window, 'open').mockReturnValue(null)
-  const scope = 'canvas.agent.authorize'
-  const changes: unknown[] = []
-  let proofContext: unknown
-  api.defaults.adapter = async (config) => {
-    const body = config.data ? JSON.parse(config.data) : {}
-    let data: unknown
-    if (config.url === '/api/verify/methods') {
-      data = {
-        scope,
-        methods: [{ method: 'password', available: true }],
-        oauth_providers: [],
-        password_encryption_enabled: false,
+test.each([false, true])(
+  'requires a bound proof for paid access without a fresh login (expired during consent: %s)',
+  async (expired) => {
+    dashboardSession()
+    const user = userEvent.setup()
+    const flow = 'a'.repeat(32)
+    window.history.replaceState(null, '', `/agents/authorize#${flow}`)
+    vi.spyOn(window, 'open').mockReturnValue(null)
+    const scope = 'canvas.agent.authorize'
+    const changes: unknown[] = []
+    let challenges = 0
+    let proofContext: unknown
+    api.defaults.adapter = async (config) => {
+      const body = config.data ? JSON.parse(config.data) : {}
+      let data: unknown
+      if (config.url === '/api/verify/methods') {
+        data = {
+          scope,
+          methods: [{ method: 'password', available: true }],
+          oauth_providers: [],
+          password_encryption_enabled: false,
+        }
+      } else if (config.url === '/api/verify') {
+        proofContext = body.context
+        data = {
+          proof_token: 'fixture-proof',
+          expires_at: 9999999999,
+          method: 'password',
+          scope,
+        }
+      } else if (body.action === 'preview') {
+        data = { status: 'pending', renewable: false, recentLogin: expired }
+      } else if (expired && !config.headers.has('X-Security-Proof')) {
+        challenges++
+        throw new AxiosError('Forbidden', 'ERR_BAD_REQUEST', config, null, {
+          status: 403,
+          statusText: 'Forbidden',
+          headers: {},
+          config,
+          data: { success: false, code: 'SECURITY_PROOF_REQUIRED' },
+        })
+      } else {
+        changes.push({ body, proof: config.headers.get('X-Security-Proof') })
+        data = { status: 'failed' }
       }
-    } else if (config.url === '/api/verify') {
-      proofContext = body.context
-      data = {
-        proof_token: 'fixture-proof',
-        expires_at: 9999999999,
-        method: 'password',
-        scope,
+      return {
+        data: { success: true, data },
+        status: 200,
+        statusText: 'OK',
+        config,
+        headers: {},
       }
-    } else if (body.action === 'preview') {
-      data = { status: 'pending', renewable: false }
-    } else {
-      changes.push({ body, proof: config.headers.get('X-Security-Proof') })
-      data = { status: 'failed' }
     }
-    return {
-      data: { success: true, data },
-      status: 200,
-      statusText: 'OK',
-      config,
-      headers: {},
-    }
-  }
-  render(
-    <QueryClientProvider client={new QueryClient()}>
-      <AuthorizeAgent />
-    </QueryClientProvider>
-  )
-  await user.click(
-    await screen.findByRole('checkbox', { name: /Allow paid generation/ })
-  )
-  await user.click(screen.getByRole('button', { name: 'Allow access' }))
-  const consent = within(await screen.findByRole('alertdialog'))
-  await user.click(consent.getByRole('checkbox'))
-  await user.click(consent.getByRole('button', { name: 'Allow access' }))
-  expect(changes).toHaveLength(0)
-  const verify = within(
-    await screen.findByRole('dialog', { name: 'Authorize device' })
-  )
-  await user.type(
-    verify.getByLabelText('Password', { selector: 'input' }),
-    'fixture-password'
-  )
-  await user.click(verify.getByRole('button', { name: 'Verify' }))
-  expect(await screen.findByText('Connection not confirmed')).toBeVisible()
-  expect(proofContext).toEqual({
-    target: flow,
-    duration: '1h',
-    paidGeneration: true,
-    live: false,
-    drama: false,
-  })
-  expect(changes).toEqual([
-    {
-      body: {
-        subject: 42,
-        action: 'allow',
-        flow,
-        duration: '1h',
-        paidGeneration: true,
-        client: '',
-        deviceName: '',
-        platform: expect.any(String),
-        live: false,
-        drama: false,
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <AuthorizeAgent />
+      </QueryClientProvider>
+    )
+    await user.click(
+      await screen.findByRole('checkbox', { name: /Allow paid generation/ })
+    )
+    await user.click(screen.getByRole('button', { name: 'Allow access' }))
+    const consent = within(await screen.findByRole('alertdialog'))
+    await user.click(consent.getByRole('checkbox'))
+    await user.click(consent.getByRole('button', { name: 'Allow access' }))
+    expect(changes).toHaveLength(0)
+    const verify = within(
+      await screen.findByRole('dialog', { name: 'Authorize device' })
+    )
+    expect(challenges).toBe(expired ? 1 : 0)
+    await user.type(
+      verify.getByLabelText('Password', { selector: 'input' }),
+      'fixture-password'
+    )
+    await user.click(verify.getByRole('button', { name: 'Verify' }))
+    expect(await screen.findByText('Connection not confirmed')).toBeVisible()
+    expect(proofContext).toEqual({
+      target: flow,
+      duration: '1h',
+      paidGeneration: true,
+      live: false,
+      drama: false,
+    })
+    expect(changes).toEqual([
+      {
+        body: {
+          subject: 42,
+          action: 'allow',
+          flow,
+          duration: '1h',
+          paidGeneration: true,
+          client: '',
+          deviceName: '',
+          platform: expect.any(String),
+          live: false,
+          drama: false,
+        },
+        proof: 'fixture-proof',
       },
-      proof: 'fixture-proof',
-    },
-  ])
-})
+    ])
+  }
+)
 
 function renderPage(enabled: boolean, origin: string) {
   const client = new QueryClient()
