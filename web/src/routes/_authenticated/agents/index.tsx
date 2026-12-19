@@ -21,5 +21,25 @@ import { createFileRoute } from '@tanstack/react-router'
 import { ConnectAgents } from '@/features/agents'
 
 export const Route = createFileRoute('/_authenticated/agents/')({
-  component: ConnectAgents,
+  validateSearch: (search: Record<string, unknown>) => ({
+    tab:
+      search.tab === 'authorizations' ? ('authorizations' as const) : undefined,
+  }),
+  component: AgentsPage,
 })
+
+function AgentsPage() {
+  const { tab } = Route.useSearch()
+  const navigate = Route.useNavigate()
+  return (
+    <ConnectAgents
+      tab={tab ?? 'setup'}
+      onChange={(value) =>
+        void navigate({
+          search: { tab: value === 'authorizations' ? value : undefined },
+          replace: true,
+        })
+      }
+    />
+  )
+}

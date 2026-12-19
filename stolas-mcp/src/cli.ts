@@ -3,6 +3,7 @@ import { parseArgs } from 'node:util'
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js'
 import metadata from '../package.json' with { type: 'json' }
 import { Stolas } from './client.js'
+import { deviceStore } from './device.js'
 import { installSkills, mediaFolders } from './setup.js'
 import { createServer } from './tools.js'
 
@@ -48,8 +49,13 @@ if (values.version) {
     ...folders,
   })
   const server = createServer(api)
+  server.server.oninitialized = () => {
+    const host = server.server.getClientVersion()?.name
+    if (host)
+      api.useStore(() => deviceStore(api.origin, host, values.drama, folders.input, folders.output))
+  }
   const stop = async () => {
-    await api.logout().catch(() => {})
+    await api.close().catch(() => {})
     await server.close()
   }
   process.stdin.once('end', stop)

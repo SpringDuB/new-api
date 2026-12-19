@@ -38,6 +38,7 @@ const (
 	VerificationScopeAccountDelete       = "account.delete"
 	VerificationScopeCanvasRecover       = "canvas.credential.recover"
 	VerificationScopeCanvasRevoke        = "canvas.credential.revoke"
+	VerificationScopeCanvasAgent         = "canvas.agent.authorize"
 	// Administrative step-up scopes bind the managed user into the proof so a
 	// proof issued for one account cannot be replayed against another.
 	VerificationScopeAdminUserCreate       = "admin.user.create"
@@ -156,6 +157,17 @@ type VerificationBinding struct {
 	ContextHash string `json:"context_hash"`
 }
 
+// Target is either a one-time portal flow or an existing device ID. Bind
+// step-up to the specific privileges, limit and version the user reviewed.
+type CanvasAgentContext struct {
+	Target   string `json:"target"`
+	Duration string `json:"duration"`
+	Budget   string `json:"budget"`
+	Version  int64  `json:"version"`
+	Drama    bool   `json:"drama"`
+	Live     bool   `json:"live"`
+}
+
 func BindVerificationOperation(operation VerificationOperation) (VerificationBinding, error) {
 	var fields map[string]json.RawMessage
 	if len(operation.Context) > 0 {
@@ -165,6 +177,13 @@ func BindVerificationOperation(operation VerificationOperation) (VerificationBin
 	}
 	var normalized any
 	switch operation.Scope {
+	case VerificationScopeCanvasAgent:
+		var context CanvasAgentContext
+		if len(fields) != 6 || common.Unmarshal(operation.Context, &context) != nil || context.Version < 0 || context.Budget == "" || len(context.Budget) > 16 ||
+			!(len(context.Target) == 16 && context.Duration == "budget" || len(context.Target) == 32 && slices.Contains([]string{"1d", "7d", "30d", "90d", "trusted"}, context.Duration)) {
+			return VerificationBinding{}, ErrVerificationContextInvalid
+		}
+		normalized = context
 	case VerificationScopeChannelKeyRead:
 		var context ChannelKeyReadContext
 		if len(fields) != 1 || common.Unmarshal(fields["channel_id"], &context.ChannelID) != nil || context.ChannelID <= 0 {
@@ -331,7 +350,7 @@ func securityVerificationPolicy(scope string, state model.UserVerificationState)
 		VerificationScopeAccessTokenGenerate, VerificationScopeAccessTokenUpdate, VerificationScopeAccessTokenRevoke,
 		VerificationScopeAccountBind, VerificationScopeAccountUnbind,
 		VerificationScopePasswordSet, VerificationScopePasswordChange, VerificationScopeAccountDelete,
-		VerificationScopeCanvasRecover, VerificationScopeCanvasRevoke,
+		VerificationScopeCanvasRecover, VerificationScopeCanvasRevoke, VerificationScopeCanvasAgent,
 		VerificationScopeAdminUserCreate, VerificationScopeAdminUserUpdate, VerificationScopeAdminUserDelete,
 		VerificationScopeAdminUserManage, VerificationScopeAdminUserPasskeyReset,
 		VerificationScopeAdminUserTwoFADisable, VerificationScopeAdminUserBindingClear:
@@ -397,7 +416,7 @@ func GetVerificationRequirements(identity AuthIdentity, scope string) (*Verifica
 		if methods[i].Method == VerificationMethodPassword && !common.PasswordLoginEnabled {
 			switch scope {
 			case VerificationScopeAccountBind, VerificationScopeAccountUnbind, VerificationScopePasswordSet, VerificationScopePasswordChange, VerificationScopeAccountDelete,
-				VerificationScopeCanvasRecover, VerificationScopeCanvasRevoke,
+				VerificationScopeCanvasRecover, VerificationScopeCanvasRevoke, VerificationScopeCanvasAgent,
 				VerificationScopeAdminUserCreate, VerificationScopeAdminUserUpdate, VerificationScopeAdminUserDelete,
 				VerificationScopeAdminUserManage, VerificationScopeAdminUserPasskeyReset,
 				VerificationScopeAdminUserTwoFADisable, VerificationScopeAdminUserBindingClear:

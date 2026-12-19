@@ -240,6 +240,125 @@ test('stdio client discovers base tools, with drama disabled and no unauthentica
   assert.match(result.content[0].text, /stolas_login/)
 })
 
+test('device restart and simultaneous agent windows share one rotation; explicit logout revokes the latest credential', async (t) => {
+  let saved = null
+  let lock = Promise.resolve()
+  const store = {
+    getPassword: async () => saved,
+    setPassword: async (value) => {
+      saved = value
+    },
+    deleteCredential: async () => {
+      saved = null
+      return true
+    },
+    locked: (fn) => {
+      const next = lock.then(fn)
+      lock = next.catch(() => {})
+      return next
+    },
+  }
+  const issued = {
+    accessToken: token,
+    refreshToken: 'd'.repeat(64),
+    connectionId: 'e'.repeat(16),
+    duration: '30d',
+    expiresAt: new Date(Date.now() + 3600000).toISOString(),
+    grantExpiresAt: new Date(Date.now() + 30 * 86400000).toISOString(),
+  }
+  const renewed = { ...issued, accessToken: 'a'.repeat(64), refreshToken: 'b'.repeat(64) }
+  let destination
+  let refreshes = 0
+  let revocations = 0
+  let offline = true
+  function agent() {
+    const api = new Stolas(
+      { origin },
+      async (url) => {
+        destination = new URL(new URL(url).searchParams.get('next'), origin)
+      },
+      async (url, opts) => {
+        assert.equal(opts.redirect, 'error')
+        const path = new URL(url).pathname
+        if (opts.method === 'DELETE') {
+          assert.equal(opts.headers.Authorization, `Bearer ${renewed.refreshToken}`)
+          assert.equal(opts.headers['X-Stolas-Token-Type'], 'refresh')
+          revocations++
+          return ok({ revoked: true })
+        }
+        if (path.endsWith('/token')) return ok(issued)
+        if (path.endsWith('/refresh')) {
+          assert.equal(JSON.parse(opts.body).refreshToken, issued.refreshToken)
+          if (offline) return new Response(null, { status: 503 })
+          refreshes++
+          return ok(renewed)
+        }
+        assert.equal(opts.headers.get('Authorization'), `Bearer ${renewed.accessToken}`)
+        return ok({ remainingBudget: 2.5 })
+      },
+    )
+    api.useStore(async () => store)
+    t.after(() => api.close())
+    return api
+  }
+  const first = agent()
+  await first.login()
+  assert.equal(destination.searchParams.get('renew'), '1')
+  const url = new URL(`http://127.0.0.1:${destination.searchParams.get('port')}/callback`)
+  url.searchParams.set('code', 'a'.repeat(64))
+  url.searchParams.set('state', destination.searchParams.get('state'))
+  assert.equal((await fetch(url)).status, 200)
+  assert.equal((await first.status()).expiresAt, issued.grantExpiresAt)
+  await first.close()
+  assert.equal(revocations, 0)
+  saved = JSON.stringify({ ...issued, expiresAt: new Date(0).toISOString() })
+  const second = agent(),
+    third = agent()
+  await assert.rejects(second.status(), /Try again later/)
+  assert.equal(JSON.parse(saved).refreshToken, issued.refreshToken)
+  offline = false
+  const [status, result] = await Promise.all([second.status(), third.api('account')])
+  assert.equal(status.connectionId, issued.connectionId)
+  assert.equal(status.persistent, true)
+  assert.equal(JSON.stringify(status).includes(renewed.refreshToken), false)
+  assert.equal(JSON.stringify(status).includes(renewed.accessToken), false)
+  assert.equal(result.remainingBudget, 2.5)
+  assert.equal(refreshes, 1)
+  await second.logout()
+  assert.equal(revocations, 1)
+  assert.equal(saved, null)
+  assert.equal((await third.status()).status, 'disconnected')
+})
+
+test('expired or revoked device grants are removed without sending pending work', async () => {
+  let saved = JSON.stringify({
+    accessToken: token,
+    refreshToken: 'a'.repeat(64),
+    connectionId: 'b'.repeat(16),
+    duration: '1d',
+    expiresAt: new Date(0).toISOString(),
+    grantExpiresAt: new Date(Date.now() + 86400000).toISOString(),
+  })
+  const api = new Stolas(
+    { origin },
+    async () => {},
+    async (url) => {
+      assert.equal(new URL(url).pathname, '/api/local-mcp/refresh')
+      return new Response(null, { status: 401 })
+    },
+  )
+  api.useStore(async () => ({
+    getPassword: async () => saved,
+    deleteCredential: async () => {
+      saved = null
+      return true
+    },
+    locked: (fn) => fn(),
+  }))
+  await assert.rejects(api.api('generate', { requestId: 'not-submitted' }), /stolas_login/)
+  assert.equal(saved, null)
+})
+
 test('native login binds state and PKCE; tools use only the delegated token and never return it', async (t) => {
   let target
   const requests = []
@@ -313,6 +432,7 @@ test('native login binds state and PKCE; tools use only the delegated token and 
   assert.equal(target.pathname, '/api/auth/stolas/start')
   const next = new URL(target.searchParams.get('next'), origin)
   assert.equal(next.searchParams.get('drama'), '1')
+  assert.equal(next.searchParams.has('renew'), false)
   const callback = new URL(`http://127.0.0.1:${next.searchParams.get('port')}/callback`)
   callback.searchParams.set('code', 'a'.repeat(64))
   callback.searchParams.set('state', 'bad')

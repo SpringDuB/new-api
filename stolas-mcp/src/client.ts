@@ -7,6 +7,7 @@ import { pipeline } from 'node:stream/promises'
 
 import openBrowser from 'open'
 import { z } from 'zod'
+import type { DeviceStore } from './device.js'
 
 export type Options = {
   origin: string
@@ -18,7 +19,19 @@ export type Options = {
 const tokenSchema = z.object({
   accessToken: z.string().regex(/^[0-9a-f]{64}$/),
   expiresAt: z.iso.datetime({ offset: true }),
+  refreshToken: z
+    .string()
+    .regex(/^[0-9a-f]{64}$/)
+    .optional(),
+  connectionId: z
+    .string()
+    .regex(/^[0-9a-f]{16}$/)
+    .optional(),
+  grantExpiresAt: z.iso.datetime({ offset: true }).optional(),
+  duration: z.enum(['1h', '1d', '7d', '30d', '90d', 'trusted']).optional(),
 })
+type Grant = z.infer<typeof tokenSchema>
+const deviceSchema = tokenSchema.required().refine((g) => g.duration !== '1h')
 const mediaTypes: Record<string, string> = {
   jpg: 'image/jpeg',
   jpeg: 'image/jpeg',
@@ -54,7 +67,9 @@ async function mediaFile(root: string | undefined, filename: string) {
 export class Stolas {
   readonly origin: string
   #pending?: Server
-  #grant?: z.infer<typeof tokenSchema>
+  #grant?: Grant
+  #open?: () => Promise<DeviceStore | undefined>
+  #store?: Promise<DeviceStore | undefined>
   #error?: string
 
   constructor(
@@ -74,18 +89,106 @@ export class Stolas {
     this.origin = url.origin
   }
 
-  status() {
-    if (this.#grant && Date.parse(this.#grant.expiresAt) <= Date.now()) this.#grant = undefined
+  useStore(open: () => Promise<DeviceStore | undefined>) {
+    this.#open = open
+  }
+
+  private storage() {
+    return (this.#store ??= this.#open?.())
+  }
+
+  private async disconnect(grant: Grant) {
+    const response = await this.send(this.origin + '/api/local-mcp/token', {
+      method: 'DELETE',
+      redirect: 'error',
+      signal: AbortSignal.timeout(5000),
+      headers: {
+        Authorization: `Bearer ${grant.refreshToken ?? grant.accessToken}`,
+        'X-Stolas-Token-Type': grant.refreshToken ? 'refresh' : 'access',
+      },
+    }).catch(() => null)
+    if (!response?.ok)
+      throw new PublicError(`Disconnected locally. Revoke access at ${this.origin}/mcp/connect`)
+  }
+
+  private async current() {
+    if (this.#pending) return undefined
+    if (this.#grant && !this.#grant.refreshToken) {
+      if (Date.parse(this.#grant.expiresAt) <= Date.now()) this.#grant = undefined
+      return this.#grant
+    }
+    const store = await this.storage()
+    if (!store) return undefined
+    return store.locked(async () => {
+      const raw = await store.getPassword()
+      if (!raw) {
+        this.#grant = undefined
+        return undefined
+      }
+      const grant = deviceSchema.parse(JSON.parse(raw))
+      if (this.#grant && this.#grant.connectionId !== grant.connectionId) {
+        throw new PublicError('Device authorization changed. Restart the agent before continuing.')
+      }
+      if (Date.parse(grant.grantExpiresAt) <= Date.now()) {
+        await store.deleteCredential()
+        this.#grant = undefined
+        return undefined
+      }
+      const until = Date.parse(grant.expiresAt)
+      if (
+        until > Date.now() + 30_000 ||
+        (until > Date.now() && until === Date.parse(grant.grantExpiresAt))
+      ) {
+        this.#grant = grant
+        return grant
+      }
+      const response = await this.send(this.origin + '/api/local-mcp/refresh', {
+        method: 'POST',
+        redirect: 'error',
+        signal: AbortSignal.timeout(15_000),
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ refreshToken: grant.refreshToken }),
+      })
+      if (response.status === 401) {
+        await store.deleteCredential()
+        this.#grant = undefined
+        return undefined
+      }
+      if (!response.ok) throw new PublicError('Could not renew Stolas access. Try again later.')
+      const next = deviceSchema.parse(await this.unwrap(response))
+      if (next.connectionId !== grant.connectionId || next.refreshToken === grant.refreshToken)
+        throw new PublicError('Invalid renewal response.')
+      try {
+        await store.setPassword(JSON.stringify(next))
+      } catch {
+        await this.disconnect(next)
+        throw new PublicError(
+          'Could not save the renewed device credential. Run stolas_login again.',
+        )
+      }
+      this.#grant = next
+      return next
+    })
+  }
+
+  async status() {
+    const grant = await this.current()
     return {
-      status: this.#grant ? 'connected' : this.#pending ? 'pending' : 'disconnected',
-      expiresAt: this.#grant?.expiresAt,
+      status: grant ? 'connected' : this.#pending ? 'pending' : 'disconnected',
+      expiresAt: grant?.grantExpiresAt ?? grant?.expiresAt,
+      duration: grant?.duration,
+      connectionId: grant?.connectionId,
+      persistent: !!grant?.refreshToken,
       error: this.#error,
       manage: this.origin + '/mcp/connect',
     }
   }
 
   async login() {
-    if (this.status().status !== 'disconnected') return this.status()
+    const stateBefore = await this.status()
+    if (stateBefore.status !== 'disconnected') return stateBefore
+    const store = await this.storage()
+    if (this.#pending) return this.status()
     const state = randomBytes(32).toString('base64url')
     const verifier = randomBytes(32).toString('base64url')
     const challenge = createHash('sha256').update(verifier).digest('base64url')
@@ -123,7 +226,25 @@ export class Stolas {
           body: JSON.stringify({ code, verifier, port }),
         })
         const grant = tokenSchema.parse(await this.unwrap(response))
-        if (this.#pending !== listener) throw new PublicError('Authorization expired.')
+        try {
+          if (this.#pending !== listener) throw new PublicError('Authorization expired.')
+          if (grant.refreshToken) {
+            if (!store) throw new PublicError('Secure device storage is unavailable.')
+            const device = deviceSchema.parse(grant)
+            await store.locked(async () => {
+              if ((await store.getPassword()) || this.#pending !== listener)
+                throw new PublicError('Another connection is active.')
+              await store.setPassword(JSON.stringify(device))
+              if (this.#pending !== listener) {
+                await store.deleteCredential()
+                throw new PublicError('Authorization cancelled.')
+              }
+            })
+          }
+        } catch (error) {
+          await this.disconnect(grant)
+          throw error
+        }
         this.#grant = grant
         res.end('Stolas Studio MCP 已连接。可以关闭此页，回到智能体继续创作。')
       } catch {
@@ -153,6 +274,7 @@ export class Stolas {
       port = address.port
       const next = new URL('/mcp/connect', this.origin)
       next.search = new URLSearchParams({
+        ...(store ? { renew: '1' } : {}),
         port: String(port),
         state,
         challenge,
@@ -171,28 +293,37 @@ export class Stolas {
     }
   }
 
+  async close() {
+    this.#pending?.close()
+    this.#pending = undefined
+    if (this.#grant && !this.#grant.refreshToken) await this.disconnect(this.#grant)
+    this.#grant = undefined
+  }
+
   async logout() {
     this.#pending?.close()
     this.#pending = undefined
     this.#error = undefined
-    const grant = this.#grant
+    let grant = this.#grant
     this.#grant = undefined
-    if (grant) {
-      const response = await this.send(this.origin + '/api/local-mcp/token', {
-        method: 'DELETE',
-        redirect: 'error',
-        signal: AbortSignal.timeout(5000),
-        headers: { Authorization: `Bearer ${grant.accessToken}` },
-      }).catch(() => null)
-      if (!response?.ok)
-        throw new PublicError(`Disconnected locally. Revoke access at ${this.origin}/mcp/connect`)
+    const store = await this.storage()
+    if (store && (!grant || grant.refreshToken)) {
+      await store.locked(async () => {
+        const raw = await store.getPassword()
+        if (!raw) return
+        const saved = deviceSchema.parse(JSON.parse(raw))
+        if (grant && grant.connectionId !== saved.connectionId)
+          throw new PublicError('Device changed. Restart the agent.')
+        grant = saved
+        await store.deleteCredential()
+      })
     }
-    return this.status()
+    if (grant) await this.disconnect(grant)
+    return { status: 'disconnected', manage: this.origin + '/mcp/connect' }
   }
 
   private async request(path: string, body?: unknown) {
-    this.status()
-    const grant = this.#grant
+    const grant = await this.current()
     if (!grant) throw new PublicError('Run stolas_login and approve access in your browser first.')
     const headers = new Headers({
       Authorization: `Bearer ${grant.accessToken}`,
@@ -206,7 +337,17 @@ export class Stolas {
       signal: AbortSignal.timeout(120_000),
       body: body instanceof FormData ? body : JSON.stringify(body),
     })
-    if (response.status === 401 && this.#grant === grant) this.#grant = undefined
+    // Never replay a request (especially a paid POST) after an auth error.
+    if (response.status === 401) {
+      if (this.#grant?.accessToken === grant.accessToken) this.#grant = undefined
+      const store = await this.storage()
+      if (grant.refreshToken && store)
+        await store.locked(async () => {
+          const raw = await store.getPassword()
+          if (raw && deviceSchema.parse(JSON.parse(raw)).accessToken === grant.accessToken)
+            await store.deleteCredential()
+        })
+    }
     return response
   }
 

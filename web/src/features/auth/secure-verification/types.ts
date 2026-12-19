@@ -41,6 +41,7 @@ export type SecurityProofScope =
   | 'account.delete'
   | 'canvas.credential.recover'
   | 'canvas.credential.revoke'
+  | 'canvas.agent.authorize'
   | 'admin.user.create'
   | 'admin.user.update'
   | 'admin.user.delete'
@@ -53,6 +54,17 @@ export type SecurityProofScope =
 export type AdminUserManageAction = 'disable' | 'enable' | 'promote' | 'demote'
 
 export type VerificationOperation =
+  | {
+      scope: 'canvas.agent.authorize'
+      context: {
+        target: string
+        duration: string
+        budget: string
+        version: number
+        live: boolean
+        drama: boolean
+      }
+    }
   | { scope: 'channel.key.read'; context: { channel_id: number } }
   | {
       scope: 'account.binding.bind'
@@ -99,6 +111,7 @@ export type VerificationOperation =
         | 'access_token.generate'
         | 'access_token.update'
         | 'access_token.revoke'
+        | 'canvas.agent.authorize'
         | `admin.user.${string}`
       >
       context?: Record<string, never>

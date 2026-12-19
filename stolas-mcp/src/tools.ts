@@ -146,14 +146,14 @@ export function createServer(api: Stolas) {
   )
   tool(
     'stolas_status',
-    'Read local login status. Never asks for a password, cookie or API key.',
+    'Read device authorization status and renew expiring access if available. Never asks for a password, cookie or API key.',
     {},
     true,
-    async () => ({ ...api.status(), version: metadata.version }),
+    async () => ({ ...(await api.status()), version: metadata.version }),
   )
   tool(
     'stolas_logout',
-    'Cancel a pending login or revoke this session. Already submitted work may continue.',
+    'Cancel a pending login or revoke this device authorization, including other windows using it. Already submitted work may continue.',
     {},
     false,
     () => api.logout(),

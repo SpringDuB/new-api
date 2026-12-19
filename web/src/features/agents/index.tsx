@@ -18,14 +18,13 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import ClaudeCode from '@lobehub/icons/es/ClaudeCode/components/Color.js'
 import Codex from '@lobehub/icons/es/Codex/components/Color.js'
-import { ArrowUpRight, Bot, ShieldCheck, Terminal } from 'lucide-react'
+import { Bot, ShieldCheck, Terminal } from 'lucide-react'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 
 import { CopyButton } from '@/components/copy-button'
 import { EmptyState } from '@/components/empty-state'
 import { SectionPageLayout } from '@/components/layout/components/section-page-layout'
-import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import {
   Field,
@@ -35,6 +34,7 @@ import {
 } from '@/components/ui/field'
 import { Skeleton } from '@/components/ui/skeleton'
 import { Switch } from '@/components/ui/switch'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { TitledCard } from '@/components/ui/titled-card'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { configuredCanvasOrigin } from '@/features/canvas-connect/connection'
@@ -44,6 +44,7 @@ import {
   name as packageName,
   version,
 } from '../../../../stolas-mcp/package.json'
+import { GrantList } from './grant-list'
 import { SkillExamples } from './skill-examples'
 
 // Both origins are pasted into a shell command. A syntactically valid URL
@@ -51,7 +52,10 @@ import { SkillExamples } from './skill-examples'
 const httpsOrigin = /^https:\/\/[a-z0-9.-]+(?::\d+)?$/
 const developmentOrigin = /^http:\/\/(localhost|127\.0\.0\.1)(?::\d+)?$/
 
-export function ConnectAgents() {
+export function ConnectAgents(props: {
+  tab?: 'setup' | 'authorizations'
+  onChange?: (tab: 'setup' | 'authorizations') => void
+}) {
   const { t } = useTranslation()
   const { status, loading, error } = useStatus()
   const canvas = configuredCanvasOrigin(status)
@@ -71,25 +75,6 @@ export function ConnectAgents() {
           'Use your Stolas models and personal canvases from a local AI agent. No API key needed.'
         )}
       </SectionPageLayout.Description>
-      <SectionPageLayout.Actions>
-        {available && (
-          <Button
-            role='link'
-            variant='outline'
-            render={
-              <a
-                href={`${canvas}/mcp/connect`}
-                target='_blank'
-                rel='noopener noreferrer'
-              />
-            }
-          >
-            <ShieldCheck aria-hidden='true' />
-            {t('Manage authorizations')}
-            <ArrowUpRight aria-hidden='true' />
-          </Button>
-        )}
-      </SectionPageLayout.Actions>
       <SectionPageLayout.Content>
         {loading && (
           <Skeleton
@@ -107,7 +92,39 @@ export function ConnectAgents() {
             )}
           />
         )}
-        {available && canvas && <AgentSetup site={site} canvas={canvas} />}
+        {available && canvas && (
+          <Tabs
+            className='mx-auto w-full max-w-7xl gap-5'
+            defaultValue='setup'
+            value={props.tab}
+            onValueChange={(tab) =>
+              props.onChange?.(
+                tab === 'authorizations' ? 'authorizations' : 'setup'
+              )
+            }
+          >
+            <TabsList
+              variant='line'
+              aria-label={t('Connect agents')}
+              className='h-10! max-w-full gap-3 border-b'
+            >
+              <TabsTrigger value='setup'>
+                <Terminal aria-hidden='true' />
+                {t('Installation and setup')}
+              </TabsTrigger>
+              <TabsTrigger value='authorizations'>
+                <ShieldCheck aria-hidden='true' />
+                {t('Manage authorizations')}
+              </TabsTrigger>
+            </TabsList>
+            <TabsContent value='setup' keepMounted>
+              <AgentSetup site={site} canvas={canvas} />
+            </TabsContent>
+            <TabsContent value='authorizations'>
+              <GrantList />
+            </TabsContent>
+          </Tabs>
+        )}
       </SectionPageLayout.Content>
     </SectionPageLayout>
   )
@@ -264,7 +281,7 @@ function AgentSetup(props: AgentSetupProps) {
             </div>
             <p className='text-muted-foreground text-xs leading-relaxed'>
               {t(
-                'Approve in your browser. The optional spending limit is in Stolas credits. Leave it blank or enter 0 to block spending, or -1 for no limit.'
+                'Approve in your browser. Spending is blocked by default. You can set a limit in Stolas credits or explicitly allow unlimited spending.'
               )}
             </p>
           </div>
