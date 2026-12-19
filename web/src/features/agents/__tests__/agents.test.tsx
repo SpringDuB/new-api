@@ -58,7 +58,7 @@ function dashboardSession() {
   })
 }
 
-test('spending defaults to blocked, fractional limits are validated and extra scopes require a choice', async () => {
+test('paid generation defaults to off and no separate spending limit is offered', async () => {
   const user = userEvent.setup()
   const decide = vi.fn()
   render(
@@ -79,27 +79,25 @@ test('spending defaults to blocked, fractional limits are validated and extra sc
   expect(decide).toHaveBeenCalledWith(
     expect.objectContaining({
       action: 'allow',
-      budget: 0,
+      paidGeneration: false,
       live: false,
       drama: false,
-      unlimitedConfirmed: false,
     })
   )
-  await user.click(screen.getByRole('radio', { name: 'Limit spending' }))
-  expect(allow).toBeDisabled()
-  const field = screen.getByRole('textbox', { name: 'Limit in Stolas credits' })
-  for (const invalid of ['-1', '0', '0.0000001', '1000000000']) {
-    await user.clear(field)
-    await user.type(field, invalid)
-    expect(allow).toBeDisabled()
-  }
-  await user.clear(field)
-  await user.type(field, '0.000001')
+  expect(decide.mock.calls[0][0]).not.toHaveProperty('budget')
+  expect(screen.queryByRole('radio')).not.toBeInTheDocument()
+  expect(
+    screen.queryByLabelText('Limit in Stolas credits')
+  ).not.toBeInTheDocument()
   await user.click(screen.getByRole('checkbox', { name: /Share selections/ }))
   await user.click(screen.getByRole('button', { name: 'Codex' }))
   await user.click(allow)
   expect(decide).toHaveBeenLastCalledWith(
-    expect.objectContaining({ client: 'codex', live: true, budget: 0.000001 })
+    expect.objectContaining({
+      client: 'codex',
+      live: true,
+      paidGeneration: false,
+    })
   )
 })
 
@@ -131,12 +129,12 @@ test('renewable devices default to 30 days and send the selected duration and de
     expect.objectContaining({
       duration: 'trusted',
       deviceName: 'Studio laptop',
-      budget: 0,
+      paidGeneration: false,
     })
   )
 })
 
-test('unlimited requires a second explicit confirmation and drama is optional', async () => {
+test('wallet access requires a second explicit confirmation and drama is optional', async () => {
   const user = userEvent.setup()
   const decide = vi.fn()
   render(
@@ -149,7 +147,9 @@ test('unlimited requires a second explicit confirmation and drama is optional', 
     />
   )
   await user.click(screen.getByRole('checkbox', { name: /short dramas/ }))
-  await user.click(screen.getByRole('radio', { name: 'Unlimited spending' }))
+  await user.click(
+    screen.getByRole('checkbox', { name: /Allow paid generation/ })
+  )
   await user.click(screen.getByRole('button', { name: 'Allow access' }))
   const dialog = within(await screen.findByRole('alertdialog'))
   const confirm = dialog.getByRole('button', { name: 'Allow access' })
@@ -160,8 +160,7 @@ test('unlimited requires a second explicit confirmation and drama is optional', 
   expect(decide).toHaveBeenCalledWith(
     expect.objectContaining({
       action: 'allow',
-      budget: -1,
-      unlimitedConfirmed: true,
+      paidGeneration: true,
       drama: true,
     })
   )
@@ -259,8 +258,7 @@ test('the management tab lists grants and only revokes the chosen ID after confi
       id,
       createdAt: new Date().toISOString(),
       expiresAt: new Date(Date.now() + 3600000).toISOString(),
-      budget: 1,
-      remainingBudget: 0.000001,
+      paidGeneration: id === 'a'.repeat(16),
       live: false,
       drama: true,
     }))
@@ -280,7 +278,10 @@ test('the management tab lists grants and only revokes the chosen ID after confi
   renderPage(true, 'https://canvas.example.com')
   await user.click(screen.getByRole('tab', { name: 'Manage authorizations' }))
   const first = await screen.findByRole('button', { name: `Revoke ${ids[0]}` })
-  expect(screen.getAllByText('0.000001 of 1 credits remaining')).toHaveLength(2)
+  expect(screen.getByText('Paid generation')).toBeVisible()
+  expect(screen.getByText('Paid generation off')).toBeVisible()
+  expect(screen.queryByText('Edit spending limit')).not.toBeInTheDocument()
+  expect(screen.queryByRole('progressbar')).not.toBeInTheDocument()
   await user.click(first)
   const dialog = within(await screen.findByRole('alertdialog'))
   expect(requests).toEqual([{ subject: 42, action: 'list' }])
@@ -293,25 +294,15 @@ test('the management tab lists grants and only revokes the chosen ID after confi
   })
 })
 
-test('edits a device limit only after verifying the reviewed amount and grant version', async () => {
+test('binds paid generation to the verification proof even for a temporary device', async () => {
   dashboardSession()
   const user = userEvent.setup()
-  const id = 'b'.repeat(16)
+  const flow = 'a'.repeat(32)
+  window.history.replaceState(null, '', `/agents/authorize#${flow}`)
+  vi.spyOn(window, 'open').mockReturnValue(null)
   const scope = 'canvas.agent.authorize'
   const changes: unknown[] = []
   let proofContext: unknown
-  const grant = {
-    id,
-    deviceName: 'Studio laptop',
-    duration: 'trusted',
-    createdAt: new Date().toISOString(),
-    expiresAt: new Date(Date.now() + 86400000).toISOString(),
-    budget: 2,
-    budgetVersion: 4,
-    remainingBudget: 1,
-    live: false,
-    drama: false,
-  }
   api.defaults.adapter = async (config) => {
     const body = config.data ? JSON.parse(config.data) : {}
     let data: unknown
@@ -330,13 +321,11 @@ test('edits a device limit only after verifying the reviewed amount and grant ve
         method: 'password',
         scope,
       }
-    } else if (body.action === 'list') {
-      data = { status: 'listed', grants: [grant] }
+    } else if (body.action === 'preview') {
+      data = { status: 'pending', renewable: false }
     } else {
       changes.push({ body, proof: config.headers.get('X-Security-Proof') })
-      grant.budget = 4
-      grant.remainingBudget = 3
-      data = { status: 'updated' }
+      data = { status: 'failed' }
     }
     return {
       data: { success: true, data },
@@ -346,31 +335,32 @@ test('edits a device limit only after verifying the reviewed amount and grant ve
       headers: {},
     }
   }
-  renderPage(true, 'https://canvas.example.com')
-  await user.click(screen.getByRole('tab', { name: 'Manage authorizations' }))
-  expect(await screen.findByText('Studio laptop')).toBeVisible()
-  expect(screen.getByText('Until revoked')).toBeVisible()
-  await user.click(screen.getByRole('button', { name: 'Edit spending limit' }))
-  const edit = within(await screen.findByRole('alertdialog'))
-  const amount = edit.getByLabelText('Limit in Stolas credits')
-  await user.clear(amount)
-  await user.type(amount, '4')
-  await user.click(edit.getByRole('button', { name: 'Save changes' }))
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <AuthorizeAgent />
+    </QueryClientProvider>
+  )
+  await user.click(
+    await screen.findByRole('checkbox', { name: /Allow paid generation/ })
+  )
+  await user.click(screen.getByRole('button', { name: 'Allow access' }))
+  const consent = within(await screen.findByRole('alertdialog'))
+  await user.click(consent.getByRole('checkbox'))
+  await user.click(consent.getByRole('button', { name: 'Allow access' }))
   expect(changes).toHaveLength(0)
   const verify = within(
-    await screen.findByRole('dialog', { name: 'Edit spending limit' })
+    await screen.findByRole('dialog', { name: 'Authorize device' })
   )
   await user.type(
     verify.getByLabelText('Password', { selector: 'input' }),
     'fixture-password'
   )
   await user.click(verify.getByRole('button', { name: 'Verify' }))
-  expect(await screen.findByText('3 of 4 credits remaining')).toBeVisible()
+  expect(await screen.findByText('Connection not confirmed')).toBeVisible()
   expect(proofContext).toEqual({
-    target: id,
-    duration: 'budget',
-    budget: '4',
-    version: 4,
+    target: flow,
+    duration: '1h',
+    paidGeneration: true,
     live: false,
     drama: false,
   })
@@ -378,11 +368,15 @@ test('edits a device limit only after verifying the reviewed amount and grant ve
     {
       body: {
         subject: 42,
-        action: 'budget',
-        connection: id,
-        budget: 4,
-        budgetVersion: 4,
-        unlimitedConfirmed: false,
+        action: 'allow',
+        flow,
+        duration: '1h',
+        paidGeneration: true,
+        client: '',
+        deviceName: '',
+        platform: expect.any(String),
+        live: false,
+        drama: false,
       },
       proof: 'fixture-proof',
     },

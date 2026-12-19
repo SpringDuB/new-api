@@ -24,37 +24,33 @@ var agentPortalClient = &http.Client{
 }
 
 type agentCommand struct {
-	Duration           string            `json:"duration,omitempty"`
-	DeviceName         string            `json:"deviceName,omitempty"`
-	BudgetVersion      *int64            `json:"budgetVersion,omitempty"`
-	Subject            int               `json:"subject"`
-	Action             string            `json:"action"`
-	Flow               string            `json:"flow,omitempty"`
-	Connection         string            `json:"connection,omitempty"`
-	Live               bool              `json:"live,omitempty"`
-	Drama              bool              `json:"drama,omitempty"`
-	Budget             common.RawMessage `json:"budget,omitempty"`
-	UnlimitedConfirmed bool              `json:"unlimitedConfirmed,omitempty"`
-	Client             string            `json:"client,omitempty"`
-	Platform           string            `json:"platform,omitempty"`
+	Duration       string `json:"duration,omitempty"`
+	DeviceName     string `json:"deviceName,omitempty"`
+	Subject        int    `json:"subject"`
+	Action         string `json:"action"`
+	Flow           string `json:"flow,omitempty"`
+	Connection     string `json:"connection,omitempty"`
+	Live           bool   `json:"live,omitempty"`
+	Drama          bool   `json:"drama,omitempty"`
+	PaidGeneration *bool  `json:"paidGeneration,omitempty"`
+	Client         string `json:"client,omitempty"`
+	Platform       string `json:"platform,omitempty"`
 }
 
 // Explicit response allowlist: browser login and MCP credentials must never
 // be forwarded to the dashboard, even if the Canvas response gains fields.
 type agentGrant struct {
-	Duration        string     `json:"duration,omitempty"`
-	DeviceName      string     `json:"deviceName,omitempty"`
-	BudgetVersion   int64      `json:"budgetVersion"`
-	ID              string     `json:"id"`
-	CreatedAt       time.Time  `json:"createdAt"`
-	ExpiresAt       time.Time  `json:"expiresAt"`
-	LastUsedAt      *time.Time `json:"lastUsedAt,omitempty"`
-	Client          string     `json:"client,omitempty"`
-	Platform        string     `json:"platform,omitempty"`
-	Budget          float64    `json:"budget"`
-	RemainingBudget float64    `json:"remainingBudget"`
-	Live            bool       `json:"live"`
-	Drama           bool       `json:"drama"`
+	Duration       string     `json:"duration,omitempty"`
+	DeviceName     string     `json:"deviceName,omitempty"`
+	ID             string     `json:"id"`
+	CreatedAt      time.Time  `json:"createdAt"`
+	ExpiresAt      time.Time  `json:"expiresAt"`
+	LastUsedAt     *time.Time `json:"lastUsedAt,omitempty"`
+	Client         string     `json:"client,omitempty"`
+	Platform       string     `json:"platform,omitempty"`
+	PaidGeneration bool       `json:"paidGeneration"`
+	Live           bool       `json:"live"`
+	Drama          bool       `json:"drama"`
 }
 
 func CanvasAgents(c *gin.Context) {
@@ -87,8 +83,8 @@ func CanvasAgents(c *gin.Context) {
 			writeCanvasError(c, service.ErrCanvasAuthorization)
 			return
 		}
-	case "revoke", "budget":
-		if !agentConnectionID.MatchString(command.Connection) || command.Flow != "" || (command.Action == "budget" && (command.BudgetVersion == nil || *command.BudgetVersion < 0 || len(command.Budget) == 0)) {
+	case "revoke":
+		if !agentConnectionID.MatchString(command.Connection) || command.Flow != "" {
 			writeCanvasError(c, service.ErrCanvasAuthorization)
 			return
 		}
@@ -101,11 +97,13 @@ func CanvasAgents(c *gin.Context) {
 		writeCanvasError(c, service.ErrCanvasAuthorization)
 		return
 	}
-	if command.Action == "budget" || (command.Action == "allow" && command.Duration != "" && command.Duration != "1h") {
-		scope := service.CanvasAgentContext{Target: command.Flow, Duration: command.Duration, Budget: string(command.Budget), Drama: command.Drama, Live: command.Live}
-		if command.Action == "budget" {
-			scope.Target, scope.Duration, scope.Version = command.Connection, "budget", *command.BudgetVersion
-		}
+	// A stale consent form must not silently turn a numeric limit into wallet access.
+	if command.Action == "allow" && (command.PaidGeneration == nil || command.Duration == "") {
+		writeCanvasError(c, service.ErrCanvasAuthorization)
+		return
+	}
+	if command.Action == "allow" && (command.Duration != "1h" || *command.PaidGeneration) {
+		scope := service.CanvasAgentContext{Target: command.Flow, Duration: command.Duration, PaidGeneration: *command.PaidGeneration, Drama: command.Drama, Live: command.Live}
 		context, err := common.Marshal(scope)
 		if err != nil {
 			writeCanvasError(c, service.ErrCanvasAuthorization)

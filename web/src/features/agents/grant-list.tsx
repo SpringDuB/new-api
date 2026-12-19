@@ -28,19 +28,13 @@ import { ConfirmDialog } from '@/components/confirm-dialog'
 import { EmptyState } from '@/components/empty-state'
 import { ErrorState } from '@/components/error-state'
 import { LoadingState } from '@/components/loading-state'
-import { RiskAcknowledgementDialog } from '@/components/risk-acknowledgement-dialog'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Progress } from '@/components/ui/progress'
 import { TitledCard } from '@/components/ui/titled-card'
-import { SecureVerificationDialog } from '@/features/auth/secure-verification'
-import { useAccountSecurity } from '@/features/security/hooks/use-account-security'
 import { toIntlLocale } from '@/i18n/languages'
-import { formatNumber } from '@/lib/format'
 import { useAuthStore } from '@/stores/auth-store'
 
-import { SpendingPermission } from './consent-form'
-import { portal, useSpendingPermission, type Grant } from './portal'
+import { portal, type Grant } from './portal'
 
 export function GrantList() {
   const subject = useAuthStore((s) => s.auth.user?.id)
@@ -51,7 +45,6 @@ export function GrantList() {
 function Connections(props: { subject: number }) {
   const { t } = useTranslation()
   const [target, setTarget] = useState<Grant | 'all' | null>(null)
-  const [editing, setEditing] = useState<Grant | null>(null)
   const [saving, setSaving] = useState(false)
   const list = useQuery({
     queryKey: ['agent-grants', props.subject],
@@ -151,20 +144,9 @@ function Connections(props: { subject: number }) {
             item={item}
             busy={saving || list.isFetching}
             onRevoke={() => setTarget(item)}
-            onEdit={() => setEditing(item)}
           />
         ))}
       </div>
-      {editing && (
-        <BudgetEditor
-          item={editing}
-          subject={props.subject}
-          onClose={() => {
-            setEditing(null)
-            void list.refetch()
-          }}
-        />
-      )}
       <ConfirmDialog
         destructive
         open={target !== null}
@@ -196,115 +178,10 @@ function Connections(props: { subject: number }) {
   )
 }
 
-function BudgetEditor(props: {
-  item: Grant
-  subject: number
-  onClose: () => void
-}) {
-  const { t } = useTranslation()
-  const { item } = props
-  const spending = useSpendingPermission(item.budget)
-  const security = useAccountSecurity()
-  const [confirm, setConfirm] = useState(false)
-  async function save(unlimitedConfirmed: boolean) {
-    const { budget, valid } = spending
-    if (
-      !valid ||
-      budget === item.budget ||
-      (budget === -1 && !unlimitedConfirmed)
-    ) {
-      return
-    }
-    setConfirm(false)
-    const result = await security.run(async (signal) => {
-      const proof = await security.verify(
-        {
-          scope: 'canvas.agent.authorize',
-          title: t('Edit spending limit'),
-          context: {
-            target: item.id,
-            duration: 'budget',
-            budget: String(budget),
-            version: item.budgetVersion,
-            live: false,
-            drama: false,
-          },
-        },
-        signal
-      )
-      const reply = await portal(
-        props.subject,
-        {
-          action: 'budget',
-          connection: item.id,
-          budget,
-          budgetVersion: item.budgetVersion,
-          unlimitedConfirmed,
-        },
-        signal,
-        proof
-      )
-      if (reply.status !== 'updated') {
-        throw new Error('Unexpected budget response')
-      }
-      return {}
-    })
-    if (result) {
-      toast.success(t('Updated successfully'))
-      props.onClose()
-    }
-  }
-  return (
-    <>
-      <ConfirmDialog
-        open={!security.showVerification && !confirm}
-        onOpenChange={(open) => {
-          if (!open && !security.pending && !confirm) props.onClose()
-        }}
-        title={t('Edit spending limit')}
-        desc={
-          <div className='space-y-2'>
-            <p className='wrap-anywhere'>
-              {item.deviceName} <code>{item.id}</code>
-            </p>
-            <p>
-              {t(
-                'This is the total limit for this authorization. Credits already reserved still count.'
-              )}
-            </p>
-          </div>
-        }
-        confirmText={t('Save changes')}
-        disabled={!spending.valid || spending.budget === item.budget}
-        isLoading={security.pending}
-        handleConfirm={() =>
-          spending.budget === -1 ? setConfirm(true) : void save(false)
-        }
-      >
-        <SpendingPermission spending={spending} busy={security.pending} />
-      </ConfirmDialog>
-      <RiskAcknowledgementDialog
-        open={confirm}
-        onOpenChange={setConfirm}
-        title={t('Allow unlimited spending?')}
-        checklist={[
-          t(
-            'I understand that this agent can spend my available Stolas balance.'
-          ),
-        ]}
-        confirmText={t('Save changes')}
-        onConfirm={() => void save(true)}
-      />
-      <SecureVerificationDialog {...security.verificationDialogProps} />
-    </>
-  )
-}
-
 function GrantCard(props: {
   item: Grant
   busy: boolean
   onRevoke: () => void
-  onEdit: () => void
 }) {
   const { t, i18n } = useTranslation()
   const item = props.item
@@ -316,13 +193,6 @@ function GrantCard(props: {
     hour: '2-digit',
     minute: '2-digit',
   })
-  // These are reserved Stolas credits, not wallet currency. Preserve sub-cent limits.
-  const credits = (value: number) =>
-    Number.isInteger(value * 100)
-      ? formatNumber(value, locale)
-      : new Intl.NumberFormat(locale, { maximumFractionDigits: 6 }).format(
-          value
-        )
   let label = 'Stolas Studio MCP'
   let icon = <Bot aria-hidden='true' />
   if (item.client === 'codex') {
@@ -332,14 +202,6 @@ function GrantCard(props: {
   if (item.client === 'claude') {
     label = 'Claude Code'
     icon = <ClaudeCode size={22} />
-  }
-  let spending = t('Spending blocked')
-  if (item.budget === -1) spending = t('Unlimited spending')
-  if (item.budget > 0) {
-    spending = t('{{remaining}} of {{limit}} credits remaining', {
-      remaining: credits(item.remainingBudget),
-      limit: credits(item.budget),
-    })
   }
   return (
     <TitledCard
@@ -370,6 +232,7 @@ function GrantCard(props: {
           t('Models'),
           t('Personal assets'),
           t('Canvas editing'),
+          item.paidGeneration ? t('Paid generation') : t('Paid generation off'),
           item.live && t('Live selection and view'),
           item.drama && t('Short drama mode'),
         ]
@@ -380,30 +243,13 @@ function GrantCard(props: {
             </Badge>
           ))}
       </div>
-      <div className='space-y-2'>
-        <div className='flex flex-wrap items-center justify-between gap-2'>
-          <p className='text-sm font-medium tabular-nums'>{spending}</p>
-          <Button
-            size='sm'
-            variant='outline'
-            disabled={props.busy}
-            onClick={props.onEdit}
-          >
-            {t('Edit spending limit')}
-          </Button>
-        </div>
-        {item.budget > 0 && (
-          <>
-            <Progress
-              value={(100 * (item.budget - item.remainingBudget)) / item.budget}
-              aria-label={t('Reserved credits')}
-            />
-            <p className='text-muted-foreground text-xs'>
-              {t('Reserved credits are not the final charge.')}
-            </p>
-          </>
-        )}
-      </div>
+      {!item.paidGeneration && (
+        <p className='text-muted-foreground text-xs'>
+          {t(
+            'To enable paid generation, reconnect and approve it in your browser.'
+          )}
+        </p>
+      )}
       <dl className='text-muted-foreground grid grid-cols-2 gap-3 border-t pt-4 text-xs'>
         <div>
           <dt>{t('Authorized')}</dt>

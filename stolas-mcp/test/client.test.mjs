@@ -294,7 +294,7 @@ test('device restart and simultaneous agent windows share one rotation; explicit
           return ok(renewed)
         }
         assert.equal(opts.headers.get('Authorization'), `Bearer ${renewed.accessToken}`)
-        return ok({ remainingBudget: 2.5 })
+        return ok({ wallet: { quota: 1250000 }, paidGeneration: true })
       },
     )
     api.useStore(async () => store)
@@ -322,7 +322,8 @@ test('device restart and simultaneous agent windows share one rotation; explicit
   assert.equal(status.persistent, true)
   assert.equal(JSON.stringify(status).includes(renewed.refreshToken), false)
   assert.equal(JSON.stringify(status).includes(renewed.accessToken), false)
-  assert.equal(result.remainingBudget, 2.5)
+  assert.equal(result.paidGeneration, true)
+  assert.equal(result.wallet.quota, 1250000)
   assert.equal(refreshes, 1)
   await second.logout()
   assert.equal(revocations, 1)

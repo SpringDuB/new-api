@@ -188,7 +188,10 @@ function Request(props: {
         renewable={request.data.renewable}
         busy={busy || security.pending}
         onDecision={(decision) => {
-          if (decision.action === 'deny' || decision.duration === '1h') {
+          if (
+            decision.action === 'deny' ||
+            (decision.duration === '1h' && !decision.paidGeneration)
+          ) {
             void decide(decision)
             return
           }
@@ -200,8 +203,7 @@ function Request(props: {
                 context: {
                   target: props.flow,
                   duration: decision.duration,
-                  budget: String(decision.budget),
-                  version: 0,
+                  paidGeneration: decision.paidGeneration,
                   live: decision.live,
                   drama: decision.drama,
                 },

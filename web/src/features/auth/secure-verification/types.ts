@@ -59,8 +59,7 @@ export type VerificationOperation =
       context: {
         target: string
         duration: string
-        budget: string
-        version: number
+        paidGeneration: boolean
         live: boolean
         drama: boolean
       }

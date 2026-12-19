@@ -157,15 +157,13 @@ type VerificationBinding struct {
 	ContextHash string `json:"context_hash"`
 }
 
-// Target is either a one-time portal flow or an existing device ID. Bind
-// step-up to the specific privileges, limit and version the user reviewed.
+// Bind step-up to the one-time portal flow and the exact device permissions.
 type CanvasAgentContext struct {
-	Target   string `json:"target"`
-	Duration string `json:"duration"`
-	Budget   string `json:"budget"`
-	Version  int64  `json:"version"`
-	Drama    bool   `json:"drama"`
-	Live     bool   `json:"live"`
+	Target         string `json:"target"`
+	Duration       string `json:"duration"`
+	PaidGeneration bool   `json:"paidGeneration"`
+	Drama          bool   `json:"drama"`
+	Live           bool   `json:"live"`
 }
 
 func BindVerificationOperation(operation VerificationOperation) (VerificationBinding, error) {
@@ -179,8 +177,14 @@ func BindVerificationOperation(operation VerificationOperation) (VerificationBin
 	switch operation.Scope {
 	case VerificationScopeCanvasAgent:
 		var context CanvasAgentContext
-		if len(fields) != 6 || common.Unmarshal(operation.Context, &context) != nil || context.Version < 0 || context.Budget == "" || len(context.Budget) > 16 ||
-			!(len(context.Target) == 16 && context.Duration == "budget" || len(context.Target) == 32 && slices.Contains([]string{"1d", "7d", "30d", "90d", "trusted"}, context.Duration)) {
+		for _, permission := range []string{"paidGeneration", "live", "drama"} {
+			if common.GetJsonType(fields[permission]) != "boolean" {
+				return VerificationBinding{}, ErrVerificationContextInvalid
+			}
+		}
+		if len(fields) != 5 || common.Unmarshal(operation.Context, &context) != nil || len(context.Target) != 32 ||
+			!slices.Contains([]string{"1h", "1d", "7d", "30d", "90d", "trusted"}, context.Duration) ||
+			(context.Duration == "1h" && !context.PaidGeneration) {
 			return VerificationBinding{}, ErrVerificationContextInvalid
 		}
 		normalized = context

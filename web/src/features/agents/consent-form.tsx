@@ -28,7 +28,6 @@ import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group'
 import {
   Select,
   SelectContent,
@@ -38,12 +37,7 @@ import {
 } from '@/components/ui/select'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 
-import {
-  duration,
-  useSpendingPermission,
-  type Decision,
-  type Grant,
-} from './portal'
+import { duration, type Decision, type Grant } from './portal'
 
 export function ConsentForm(props: {
   name: string
@@ -69,8 +63,7 @@ export function ConsentForm(props: {
     { value: '90d', label: t('90 days') },
     { value: 'trusted', label: t('Until revoked') },
   ]
-  const spending = useSpendingPermission()
-  const { mode, valid, budget } = spending
+  const [paidGeneration, setPaidGeneration] = useState(false)
   const [confirm, setConfirm] = useState(false)
   const scopes = [
     t('View balance, models and prices'),
@@ -79,10 +72,8 @@ export function ConsentForm(props: {
       'Edit and export personal canvases, delete nodes and connections, and restore earlier versions'
     ),
   ]
-  function approve(unlimitedConfirmed: boolean) {
-    if (props.busy || !valid || (mode === 'unlimited' && !unlimitedConfirmed)) {
-      return
-    }
+  function approve(confirmed: boolean) {
+    if (props.busy || (paidGeneration && !confirmed)) return
     let platform = ''
     if (/Windows/.test(navigator.userAgent)) platform = 'Windows'
     else if (/Macintosh/.test(navigator.userAgent)) platform = 'macOS'
@@ -100,8 +91,7 @@ export function ConsentForm(props: {
       platform,
       live,
       drama: props.canOfferDrama && drama,
-      budget,
-      unlimitedConfirmed,
+      paidGeneration,
     })
   }
   return (
@@ -232,6 +222,15 @@ export function ConsentForm(props: {
           <Checkbox
             className='mt-0.5'
             disabled={props.busy}
+            checked={paidGeneration}
+            onCheckedChange={setPaidGeneration}
+          />
+          {t('Allow paid generation using my Stolas balance')}
+        </Label>
+        <Label className='items-start leading-5 font-normal'>
+          <Checkbox
+            className='mt-0.5'
+            disabled={props.busy}
             checked={live}
             onCheckedChange={setLive}
           />
@@ -251,7 +250,6 @@ export function ConsentForm(props: {
           </Label>
         )}
       </section>
-      <SpendingPermission spending={spending} busy={props.busy} />
       <p className='text-muted-foreground flex gap-2 text-xs leading-5'>
         <ShieldCheck className='mt-0.5 size-4 shrink-0' />
         {t(
@@ -269,10 +267,8 @@ export function ConsentForm(props: {
         </Button>
         <Button
           size='lg'
-          disabled={props.busy || !valid}
-          onClick={() =>
-            mode === 'unlimited' ? setConfirm(true) : approve(false)
-          }
+          disabled={props.busy}
+          onClick={() => (paidGeneration ? setConfirm(true) : approve(false))}
         >
           {t('Allow access')}
         </Button>
@@ -280,7 +276,13 @@ export function ConsentForm(props: {
       <RiskAcknowledgementDialog
         open={confirm}
         onOpenChange={setConfirm}
-        title={t('Allow unlimited spending?')}
+        title={t('Allow paid generation?')}
+        description={
+          drama &&
+          t(
+            'The agent can spend your available balance. Automatic production may continue after you disconnect.'
+          )
+        }
         checklist={[
           t(
             'I understand that this agent can spend my available Stolas balance.'
@@ -294,74 +296,5 @@ export function ConsentForm(props: {
         }}
       />
     </div>
-  )
-}
-
-export function SpendingPermission(props: {
-  busy: boolean
-  spending: ReturnType<typeof useSpendingPermission>
-}) {
-  const { t } = useTranslation()
-  const { mode, setMode, amount, setAmount, valid } = props.spending
-  return (
-    <section className='space-y-3 border-t pt-4'>
-      <h2 className='font-semibold' id='agent-spending'>
-        {t('Spending permission')}
-      </h2>
-      <RadioGroup
-        disabled={props.busy}
-        value={mode}
-        onValueChange={(value) => setMode(String(value))}
-        aria-labelledby='agent-spending'
-        className='gap-3'
-      >
-        <Label className='font-normal'>
-          <RadioGroupItem value='off' />
-          {t('Block spending')}
-        </Label>
-        <Label className='font-normal'>
-          <RadioGroupItem value='limit' />
-          {t('Limit spending')}
-        </Label>
-        {mode === 'limit' && (
-          <div className='ms-6 space-y-1.5'>
-            <Input
-              autoComplete='off'
-              inputMode='decimal'
-              disabled={props.busy}
-              aria-label={t('Limit in Stolas credits')}
-              placeholder={t('Limit in Stolas credits')}
-              value={amount}
-              onChange={(e) => setAmount(e.target.value)}
-              aria-invalid={!!amount && !valid}
-              aria-describedby='agent-limit-hint'
-            />
-            <p
-              id='agent-limit-hint'
-              className='text-muted-foreground text-xs leading-5'
-            >
-              {valid
-                ? t(
-                    'Credits are reserved at the maximum task cost. Automatic drama production requires unlimited spending.'
-                  )
-                : t(
-                    'Enter a positive amount with up to 9 integer and 6 decimal digits.'
-                  )}
-            </p>
-          </div>
-        )}
-        <Label className='font-normal'>
-          <RadioGroupItem value='unlimited' />
-          {t('Unlimited spending')}
-        </Label>
-      </RadioGroup>
-      {mode === 'unlimited' && (
-        <p role='alert' className='text-destructive text-xs leading-5'>
-          {t(
-            'The agent can spend your available balance. Automatic production may continue after you disconnect.'
-          )}
-        </p>
-      )}
-    </section>
   )
 }

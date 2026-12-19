@@ -8,12 +8,12 @@
 
 ```sh
 # Codex
-codex mcp add stolas -- npx --yes --registry=https://registry.npmjs.org/ stolas-studio-mcp@0.2.0
-npx --yes --registry=https://registry.npmjs.org/ stolas-studio-mcp@0.2.0 install-skills --client codex
+codex mcp add stolas -- npx --yes --registry=https://registry.npmjs.org/ stolas-studio-mcp@0.3.0
+npx --yes --registry=https://registry.npmjs.org/ stolas-studio-mcp@0.3.0 install-skills --client codex
 
 # Claude Code
-claude mcp add --transport stdio --scope user stolas -- npx --yes --registry=https://registry.npmjs.org/ stolas-studio-mcp@0.2.0
-npx --yes --registry=https://registry.npmjs.org/ stolas-studio-mcp@0.2.0 install-skills --client claude
+claude mcp add --transport stdio --scope user stolas -- npx --yes --registry=https://registry.npmjs.org/ stolas-studio-mcp@0.3.0
+npx --yes --registry=https://registry.npmjs.org/ stolas-studio-mcp@0.3.0 install-skills --client claude
 ```
 
 Windows 注册命令中的 `-- npx` 改为 `-- cmd /d /c npx`。安装 Skills 的命令不变。短剧制作需要给注册和安装两条命令都追加 `--drama`。已有旧注册时先运行 `codex mcp remove stolas` 或 `claude mcp remove --scope user stolas`，再重新注册，这不会删除已有 Skills。
@@ -55,15 +55,15 @@ claude mcp add --transport stdio --scope user stolas -- node $entry --drama
 
 `canvas_get_node_config` 读取图片、视频、音频节点公开的生成合同、引用和当前任务。`canvas_set_node_config` 使用 `revision` 和 `requestId` 局部更新模型、提示词和 `options`，不提交任务。先核对每项费用并取得确认，再传最新 `snapshotHash`、唯一 `requestId`、`confirmed: true`：`canvas_run_node` 原位执行空闲节点；`canvas_run_selection` 还需实时授权和 `canvas_selection` 返回的完全一致的选区；`canvas_run_workflow` 按指定 `nodeIds` 的依赖拓扑顺序逐步执行。每批 1–20 个目标，范围外的参考素材必须已就绪，不隐式追加生成。`canvas_retry_node` 需绑定的 `failedTaskId`、再次确认和新的请求 ID。
 
-`get_task` 传原 `requestId` 查批次的 `order`、`steps`、`notSubmitted`，传 `taskId` 查单项。批次逐项按原有授权限额检查，前面已提交的任务不会因后续失败而撤销。失败、内容变化、授权失效、预算不足或调度服务重启时不再提交后续步骤；请先核实已执行的部分，切勿盲目重跑。
+`get_task` 传原 `requestId` 查批次的 `order`、`steps`、`notSubmitted`，传 `taskId` 查单项。批次逐项检查设备授权和钱包计费条件，前面已提交的任务不会因后续失败而撤销。失败、内容变化、授权失效、余额不足或调度服务重启时不再提交后续步骤；请先核实已执行的部分，切勿盲目重跑。
 
 ## 从对话开始
 
-1. 说「用 Stolas Studio MCP 连接，不要用浏览器代替工具」。`stolas_login` 将打开系统浏览器。在 Stolas 主站授权页核对账号，按需选择共享选区、短剧权限和消费上限。默认禁止付费（0），正数限额按主站积分填写，最多六位小数；不限额（-1）需要二次确认。完成后可关闭本地回调窗口，回到客户端用 `stolas_status` 检查连接，`account_info` 返回钱包、`budget` 和 `remainingBudget`。
-2. 说「列出可用图片模型及价格，先不要生成」。正数限额要求主站和画布均升级，且 `list_models` 返回该模型的 `budgetReservation`。按任务费用上界（计量型按平台允许的最大用量）占用本次授权，不代表钱包实际扣款。入队后即使失败或实际费用较低也不自动返还有风险的额度。动态价格无法确认上界时拒绝提交。用户确认后调用 `generate`，用 `get_task` 查询结果。超时先按原 `requestId` 查询；相同请求重放不重复预占。
+1. 说「用 Stolas Studio MCP 连接，不要用浏览器代替工具」。`stolas_login` 将打开系统浏览器。在 Stolas 主站授权页核对账号，按需允许付费生成、共享选区和短剧制作。付费生成默认关闭，开启并确认后，模型费用直接从主站余额扣除。回到客户端用 `stolas_status` 检查连接，`account_info` 返回主站钱包、连接编号和 `paidGeneration` 等权限。
+2. 说「列出可用图片模型及价格，先不要生成」。用 `list_models` 核对模型和价格。开启付费生成后，仍需用户确认本次费用和范围才能调用 `generate`。用 `get_task` 查询结果；超时先按原 `requestId` 查询，不要换新编号重复提交。
 3. 说「在《雨夜》里从素材库找一张车站图，绑定到空节点并排版，先不生图」。用 `canvas_list/read/create/edit` 处理个人画布，`asset_list` 查素材，`canvas_attach_resource` 直接复用资源。`canvas_update_node` 调参，`canvas_auto_layout` 排版，`canvas_group` 分组或解组。用当前 `revision` 和唯一 `requestId` 提交，冲突就重读。确认后可用 `canvas_delete_nodes`、`canvas_delete_connections` 删除。`canvas_history` 查快照、撤销或恢复。媒体生成另用最新 `snapshotHash`。
 4. `canvas_screenshot` 返回已保存画布的编号预览，`canvas_export` 返回画布或工作流 JSON，均无需网页。开启共享并在授权浏览器显示目标画布后，`canvas_selection` 读取最近选区（45 秒有效），`canvas_select_nodes` 和 `canvas_viewport` 向页面排队发送选区或视角指令（15 秒有效），不会接管鼠标。
-5. 短剧模式下可用 `drama_create` 创建草稿、`drama_list/read/canvas` 查找进度与精修画布。只有不限额且用户明确同意时才可 `drama_start`；有限额度请在精修画布逐镜生成。`drama_pause` 暂停后续调度。已提交的任务不会因退出 MCP 自动取消。
+5. 短剧模式下可用 `drama_create` 创建草稿、`drama_list/read/canvas` 查找进度与精修画布。只有同时开启短剧和付费生成权限且用户明确同意该项目开工时，才可调用 `drama_start`。`drama_pause` 暂停后续调度。已提交的任务不会因退出 MCP 自动取消。
 
 例如：「在刚创建的短剧下新建《第一集分镜》精修画布，排入三个文字节点，先不生图。」`drama_canvas_create` 会创建真正关联该作品的画布；可继续用 `canvas_edit`、`generate` 在里面制作。若需要复用已有画布，先用 `drama_canvas` 查找。
 
@@ -71,8 +71,8 @@ claude mcp add --transport stdio --scope user stolas -- node $entry --drama
 
 `stolas_logout` 撤销当前授权。也可以在 Stolas 主站「连接智能体 → 管理授权」用 `account_info` 返回的 `connectionId` 核对并撤销单条授权，或撤销当前账号的全部连接。原画布管理链接 `/mcp/connect` 会自动跳转到主站。客户端标签由用户选择，不代表已验证的身份；授权有效也不代表设备在线。撤销不取消已经提交的任务。
 
-0.2.0 配合新版主站和画布支持设备授权。首次连接在浏览器填写可选设备名称，选择 1 小时（临时）、1 天、7 天、30 天（默认）、90 天或长期有效。长期设备每次成功续期后重新计算 90 天未续期风险窗口；其余期限不会滚动延长。授权到期或主站身份失效后重新登录。只批准自己刚发起的请求，不要转发本机 `127.0.0.1` 回调链接。
+0.2.0 起支持设备授权。首次连接在浏览器填写可选设备名称，选择 1 小时（临时）、1 天、7 天、30 天（默认）、90 天或长期有效。长期设备每次成功续期后重新计算 90 天未续期风险窗口；其余期限不会滚动延长。授权到期或主站身份失效后重新登录。只批准自己刚发起的请求，不要转发本机 `127.0.0.1` 回调链接。
 
-设备授权以及后续修改消费限额需要主站安全验证。额度是这条授权的总上限，续期和重启不会重置已预占的积分。长期授权不依赖浏览器持续登录；实时视图共享仍限原授权浏览器会话。要结束设备访问，请用 `stolas_logout` 或在主站撤销，仅关闭程序或移除注册不会撤销设备授权。
+持久授权或开启付费生成需要主站安全验证。0.3.0 起不再单独预占授权积分。旧版已允许不限额消费的连接保留付费权限；原先设置金额上限或禁止付费的连接只能做非付费操作。如需付费，请先 `stolas_logout`，再 `stolas_login` 并勾选付费生成。长期授权不依赖浏览器持续登录；实时视图共享仍限原授权浏览器会话。要结束设备访问，请用 `stolas_logout` 或在主站撤销，仅关闭程序或移除注册不会撤销设备授权。
 
 插件按画布站点、智能体客户端、短剧及素材配置隔离系统凭据库条目。访问令牌最长 1 小时，在需要使用时自动轮换，适用于 Windows 凭据管理器、macOS 钥匙串和 Linux Secret Service。不支持安全存储时，仅提供当前进程有效的临时连接，不写明文文件。旧版 0.1.0 的临时连接不会被静默升级，安装新版后请重新授权一次。

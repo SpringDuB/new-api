@@ -160,14 +160,14 @@ export function createServer(api: Stolas) {
   )
   tool(
     'account_info',
-    'Read wallet, authorized amount (budget), remainingBudget and connectionId. 0 blocks spending; -1 is unlimited for this connection, not approval to spend.',
+    'Read wallet, connectionId and device permissions (paidGeneration, drama, live). Paid generation uses the Stolas wallet. Permission is not approval to spend.',
     {},
     true,
     () => api.api('account'),
   )
   tool(
     'list_models',
-    'Discover available models, controls and prices. Positive budgets require budgetReservation <= remainingBudget. This reservation is a conservative ceiling in Stolas credits, not the bill. Copy channelId and channelModelKey.',
+    'Discover available models, controls and prices. Copy channelId and channelModelKey. Check account_info.paidGeneration and get approval before spending.',
     { mode: mode.optional() },
     true,
     ({ mode }) => api.api(mode ? `models?mode=${mode}` : 'models'),
@@ -312,7 +312,7 @@ export function createServer(api: Stolas) {
   )
   tool(
     'canvas_run_workflow',
-    'Paid: execute exactly the approved idle media nodes in dependency order, waiting for upstream outputs. Other inputs must already exist. Stops on failure, graph changes or insufficient budget. Poll get_task by requestId for the batch.',
+    'Paid: execute exactly the approved idle media nodes in dependency order, waiting for upstream outputs. Other inputs must already exist. Stops on failure, graph changes or loss of authorization. Poll get_task by requestId for the batch.',
     { ...runTarget, nodeIds: runNodes },
     false,
     ({ canvasId, ...body }) => api.api(`canvases/${canvasId}/run/workflow`, body),
@@ -528,7 +528,7 @@ export function createServer(api: Stolas) {
     )
     tool(
       'drama_start',
-      'Start or resume production. Requires drama scope, budget -1 and explicit approval for this project. May trigger many charges and continue after logout. For finite budgets use the linked canvas shot by shot.',
+      'Start or resume production. Requires drama and paidGeneration permissions and explicit approval for this project. May trigger many charges and continue after logout.',
       { projectId: id, confirmed: z.literal(true) },
       false,
       ({ projectId, confirmed }) => api.api(`dramas/${projectId}/start`, { confirmed }),

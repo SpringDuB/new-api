@@ -83,8 +83,9 @@ func CanvasMCPMaxMicros(snap *billingexpr.BillingSnapshot, schema map[string]jsp
 	return micros.IntPart()
 }
 
-// Check every attempted route against the server-frozen price and group.
-// This only rejects before dispatch; it never clips settlement or gives credit.
+// CheckCanvasMCPBudget checks the frozen price and group on each route for
+// legacy queued jobs only. It never clips settlement or gives credit. New
+// wallet-only submissions carry no ceiling and use ordinary billing.
 func CheckCanvasMCPBudget(c *gin.Context, snap *billingexpr.BillingSnapshot, schema map[string]jsplugin.UsageFieldSchema) *types.NewAPIError {
 	if c == nil {
 		return nil

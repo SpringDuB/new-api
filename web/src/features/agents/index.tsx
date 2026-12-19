@@ -281,7 +281,7 @@ function AgentSetup(props: AgentSetupProps) {
             </div>
             <p className='text-muted-foreground text-xs leading-relaxed'>
               {t(
-                'Approve in your browser. Spending is blocked by default. You can set a limit in Stolas credits or explicitly allow unlimited spending.'
+                'Choose permissions in your browser. Paid generation uses your Stolas balance and is off by default.'
               )}
             </p>
           </div>

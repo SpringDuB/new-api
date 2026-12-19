@@ -16,7 +16,6 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { useState } from 'react'
 import { z } from 'zod'
 
 import { api } from '@/lib/api'
@@ -26,34 +25,17 @@ export const duration = z.enum(['1h', '1d', '7d', '30d', '90d', 'trusted'])
 const grant = z.object({
   deviceName: z.string().optional(),
   duration: duration.default('1h'),
-  budgetVersion: z.number().int().nonnegative().default(0),
   id: z.string().regex(/^[a-f0-9]{16}$/),
   createdAt: z.iso.datetime({ offset: true }),
   expiresAt: z.iso.datetime({ offset: true }),
   lastUsedAt: z.iso.datetime({ offset: true }).optional(),
-  budget: z.number(),
-  remainingBudget: z.number(),
+  paidGeneration: z.boolean(),
   live: z.boolean(),
   drama: z.boolean(),
   client: z.enum(['codex', 'claude']).optional(),
   platform: z.enum(['Windows', 'macOS', 'Linux']).optional(),
 })
 export type Grant = z.infer<typeof grant>
-
-export function useSpendingPermission(current = 0) {
-  const [mode, setMode] = useState(() => {
-    if (current === -1) return 'unlimited'
-    return current > 0 ? 'limit' : 'off'
-  })
-  const [amount, setAmount] = useState(current > 0 ? String(current) : '')
-  const valid =
-    mode !== 'limit' ||
-    (/^(?:0|[1-9]\d{0,8})(?:\.\d{1,6})?$/.test(amount) && Number(amount) > 0)
-  let budget = 0
-  if (mode === 'unlimited') budget = -1
-  if (mode === 'limit') budget = Number(amount)
-  return { mode, setMode, amount, setAmount, valid, budget }
-}
 
 export type Decision =
   | { action: 'deny' }
@@ -64,20 +46,12 @@ export type Decision =
       client: string
       live: boolean
       drama: boolean
-      budget: number
-      unlimitedConfirmed: boolean
+      paidGeneration: boolean
       platform: string
     }
 type Command =
   | { action: 'list' | 'revokeAll' }
   | { action: 'revoke'; connection: string }
-  | {
-      action: 'budget'
-      connection: string
-      budget: number
-      budgetVersion: number
-      unlimitedConfirmed: boolean
-    }
   | { action: 'preview' | 'result'; flow: string }
   | (Decision & { flow: string })
 
@@ -94,14 +68,7 @@ const reply = z.discriminatedUnion('status', [
     ticket: z.string().regex(/^[a-f0-9]{64}$/),
   }),
   z.object({
-    status: z.enum([
-      'connected',
-      'cancelled',
-      'failed',
-      'revoked',
-      'waiting',
-      'updated',
-    ]),
+    status: z.enum(['connected', 'cancelled', 'failed', 'revoked', 'waiting']),
   }),
 ])
 
