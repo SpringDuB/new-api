@@ -23,8 +23,48 @@ import { expect, test, vi } from 'vitest'
 
 import { api } from '@/lib/api'
 
+import { LecAPIModels } from './lecapi-models'
 import { LecAPIMonitor } from './lecapi-monitor'
 import { LecAPISchedule } from './lecapi-schedule'
+
+test('audio filters combine with search and show audio pricing details', async () => {
+  const user = userEvent.setup()
+  const view = render(
+    <LecAPIModels
+      models={[
+        {
+          id: 'gt-seed-audio-1-5',
+          upstream: 'lec-gt-seed-audio-1-5',
+          name: 'Seed Audio',
+          kind: 'audio',
+          rates: [
+            { label: 'without_video', unit: 'second', cost: 0.01, sale: 0.02 },
+            { label: 'with_video', unit: 'second', cost: 0.06, sale: 0.07 },
+          ],
+        },
+        {
+          id: 'video-with-audio',
+          upstream: 'lec-video-with-audio',
+          name: 'Video with audio',
+          kind: 'video',
+          rates: [{ label: '720p', unit: 'second', cost: 1, sale: 1.01 }],
+        },
+      ]}
+    />
+  )
+  await user.click(screen.getByRole('combobox', { name: 'Model type' }))
+  await user.click(await screen.findByRole('option', { name: 'Audio' }))
+  expect(screen.queryByText('video-with-audio')).not.toBeInTheDocument()
+  await user.type(
+    screen.getByRole('textbox', { name: 'Search models' }),
+    'audio'
+  )
+  expect(screen.getByText('gt-seed-audio-1-5')).toBeVisible()
+  await user.click(screen.getByRole('button', { name: 'Details' }))
+  expect(await screen.findByText('with_video')).toBeVisible()
+  expect(screen.getByText('without_video')).toBeVisible()
+  view.unmount()
+})
 
 test('LecAPI sync uses the saved channel, keeps the catalog on error and displays per-unit prices', async () => {
   const user = userEvent.setup()

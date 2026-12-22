@@ -100,7 +100,7 @@ export function UpstreamModelConsole(props: { initialPlugin?: string }) {
       <SectionPageLayout.Description>
         {key === 'lecapi'
           ? t(
-              'Sync image and video models from a dedicated LecAPI channel. Each upstream ID stays separate.'
+              'Sync image, video and audio models from a dedicated LecAPI channel. Each upstream ID stays separate.'
             )
           : t(
               'Manage the models, upstream routes, capabilities and pricing served by each task plugin.'

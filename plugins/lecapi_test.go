@@ -79,7 +79,7 @@ func TestLecAPIDirectCatalogAndHistoricalTasks(t *testing.T) {
 	}
 	historical := lecAPIContext("st-gpt-image-2", nil)
 	historical["upstream"], historical["taskId"] = map[string]any{"kind": "new_api"}, "old"
-	assert.Equal(t, "https://lec.example/lecapi/v1/images/old", lecAPIHook(t, plugin, "buildQueryRequest", historical)["url"])
+	assert.Equal(t, "https://lec.example/v1/images/tasks/old", lecAPIHook(t, plugin, "buildQueryRequest", historical)["url"])
 	for _, id := range []string{"seedance-2-0-per-token", "seedance-2-0-fast-per-token", "seedance-2-0-mini-per-token"} {
 		facts := lecAPIHook(t, plugin, "extractUsageOnComplete", lecAPIContext(id, nil), map[string]any{"status": "SUCCESS"}, map[string]any{"total_tokens": 128})
 		assert.Equal(t, map[string]any{"tokens": float64(128)}, facts)
@@ -177,6 +177,7 @@ func TestLecAPIRoutableUpstreamCatalogModelsAreExposed(t *testing.T) {
 	var routes map[string][]string
 	require.NoError(t, plugin.Engine.CallInto(t.Context(), &routes, "listConfiguredModelRoutes"))
 	for _, upstream := range []string{
+		"lec-ad-indextts-2", "lec-tt-suno-music", "lec-mw-seed-audio-1-5", "lec-gt-seed-audio-1-5", "lec-mf-seed-audio-1-5",
 		"lec-ac-image-2", "lec-ac-image-2-5-flare", "lec-ac-image-2-5-sunburst",
 		"lec-aj-happywan-preview", "lec-am-gemini-omni-1-2-flash", "lec-am-happywan-hh", "lec-ap-qn-2-5-yz",
 		"lec-gt-happywan", "lec-gt-happywan-prime", "lec-gt-qn-2-0-fast-sdj", "lec-gt-qn-2-0-full-sdj", "lec-gt-qn-2-0-mini-sdj",
@@ -224,7 +225,7 @@ func TestLecAPINewCatalogModelsSubmitUsingTheirCurrentWireIDs(t *testing.T) {
 	ctx := lecAPIContext("mw-midjourney-8-2", map[string]any{"prompt": "boat"})
 	ctx["upstream"] = map[string]any{"kind": "new_api"}
 	request := lecAPIHook(t, plugin, "buildSubmitRequest", ctx)
-	assert.Equal(t, "https://lec.example/lecapi/v1/images/tasks", request["url"])
+	assert.Equal(t, "https://lec.example/v1/images/tasks", request["url"])
 	assert.Equal(t, "mw-midjourney-8-2", request["body"].(map[string]any)["model"])
 }
 
@@ -319,13 +320,20 @@ func TestLecAPIOpenAIVideoFrameRoles(t *testing.T) {
 
 func TestLecAPICostPlusPricingUsesFixedFees(t *testing.T) {
 	plugin := loadLecAPIPlugin(t)
-	assert.Equal(t, "1.34.2", plugin.Meta.Version)
+	assert.Equal(t, "1.35.0", plugin.Meta.Version)
 	for _, tc := range []struct {
 		model string
 		body  map[string]any
 		want  float64
 	}{
 		{"mg-seedance-2-5", map[string]any{"prompt": "boat", "duration": 5, "resolution": "720p"}, 4.6},
+		{"tt-suno-music", map[string]any{"prompt": "piano"}, 0.55},
+		{"ad-indextts-2", map[string]any{"text": "hello", "reference_audio": "https://media.example/voice.mp3"}, 0.052},
+		{"mw-seed-audio-1-5", map[string]any{"prompt": "dialogue"}, 1.90},
+		{"gt-seed-audio-1-5", map[string]any{"prompt": "12345678", "videos": []string{"https://media.example/v.mp4"}}, 0.14},
+		{"gt-seed-audio-1-5", map[string]any{"prompt": "12345678", "scenario": "text-reading", "voice_id": "6954271730848240136"}, 0.04},
+		{"mf-seed-audio-1-5", map[string]any{"prompt": "piano", "duration": 0}, 0.7},
+		{"mf-seed-audio-1-5", map[string]any{"prompt": "hello", "mode": "voice_text", "audios": []string{"https://media.example/voice.mp3"}}, 0.6},
 		{"ap-seedance-2-5-yz", map[string]any{"prompt": "boat", "duration": 5, "resolution": "480p"}, 1.65},
 	} {
 		t.Run(tc.model, func(t *testing.T) {
@@ -439,7 +447,7 @@ func TestLecAPIBindsCatalogModelsToTheirMediaProtocol(t *testing.T) {
 			_, err := plugin.Engine.Call(t.Context(), hook, lecAPIContext(name, map[string]any{"prompt": "boat"}))
 			require.Error(t, err, name)
 		}
-		_, err := plugin.Engine.CallPath(t.Context(), "native", []string{"createVideo"}, map[string]any{
+		_, err := plugin.Engine.CallPath(t.Context(), "protocols", []string{"openai_video", "decodeRequest"}, map[string]any{
 			"body": map[string]any{"kind": "json", "value": map[string]any{"model": name, "prompt": "boat"}},
 		})
 		require.Error(t, err, name)
@@ -480,7 +488,18 @@ func TestLecAPIBindsCatalogModelsToTheirMediaProtocol(t *testing.T) {
 		require.True(t, found)
 		assert.Equal(t, "lecapi", binding.Plugin.Meta.Key)
 	}
+	audio, found := registry.Generation().LookupDeclaredRoute("POST", "/v1/audios")
+	require.True(t, found)
 	for _, id := range plugin.Meta.Models {
+		if slices.Contains(plugin.Meta.ModelDefaults[id].Tags, "audio-generation") {
+			assert.Contains(t, audio.Route.Models, id)
+			for _, path := range []string{"/v1/videos", "/v1/images/generations"} {
+				_, bound := registry.Generation().LookupEndpoint("POST", path, id)
+				assert.False(t, bound, id)
+			}
+			continue
+		}
+		assert.NotContains(t, audio.Route.Models, id)
 		path, protocol := "/v1/videos", "openai_video"
 		if len(plugin.Meta.ModelDefaults[id].ImageSpecs) > 0 {
 			path, protocol = "/v1/images/generations", "openai_image"
@@ -522,7 +541,7 @@ func TestLecAPIPublicModelsPreserveVendorRoutingAndGatewayChaining(t *testing.T)
 		assert.Equal(t, tc.public, lecAPIHook(t, plugin, "buildSubmitRequest", ctx)["body"].(map[string]any)["model"])
 	}
 	data := map[string]any{"model": "lec-aj-wan-3-0", "status": "completed", "url": "https://media.example/a.mp4", "result": map[string]any{"model_name": "lec-ac-image-2"}}
-	value, err := plugin.Engine.CallPath(t.Context(), "native", []string{"task"}, map[string]any{}, map[string]any{"task_id": "task_public", "status": "SUCCESS", "data": data})
+	value, err := plugin.Engine.CallPath(t.Context(), "protocols", []string{"openai_video", "render"}, map[string]any{}, map[string]any{"task_id": "task_public", "status": "SUCCESS", "data": data})
 	require.NoError(t, err)
 	encoded, err := common.Marshal(value)
 	require.NoError(t, err)
@@ -550,7 +569,12 @@ func TestLecAPIBuildsAndMetersTheFinalMappedBody(t *testing.T) {
 	assert.Equal(t, "1080p", facts["resolution"])
 	assert.Equal(t, float64(1), facts["requests"])
 	ctx["upstream"] = map[string]any{"kind": "new_api"}
-	assert.Equal(t, "https://lec.example/lecapi/v1/videos", lecAPIHook(t, plugin, "buildSubmitRequest", ctx)["url"])
+	assert.Equal(t, "https://lec.example/v1/videos", lecAPIHook(t, plugin, "buildSubmitRequest", ctx)["url"])
+	// The host can return a completed receipt with the download URL available
+	// only on the following query.
+	receipt := lecAPIHook(t, plugin, "parseSubmitResponse", ctx, gin.H{"body": gin.H{"id": "task_video", "object": "video", "status": "completed"}})
+	assert.Equal(t, "task_video", receipt["taskId"])
+	assert.NotContains(t, receipt, "immediate")
 	for _, invalid := range []map[string]any{
 		{"duration": -1}, {"duration": 31}, {"duration": 5.5}, {"n": 2}, {"parameters": map[string]any{"duration": 9000000000000000000}},
 		{"extra": map[string]any{"parameters": map[string]any{"n": 128}}}, {"videos": []any{"http://media.example/ref.mp4"}},
@@ -846,7 +870,7 @@ func TestLecAPIMidjourneySelectsAndBillsActionsFromReferenceImages(t *testing.T)
 				assert.InDelta(t, tc.price, cost, 1e-12)
 				ctx["upstream"] = map[string]any{"kind": "new_api"}
 				chained := lecAPIHook(t, plugin, "buildSubmitRequest", ctx)
-				assert.Equal(t, "https://lec.example/lecapi/v1/images/tasks", chained["url"])
+				assert.Equal(t, "https://lec.example/v1/images/tasks", chained["url"])
 				assert.Equal(t, tc.action, chained["body"].(map[string]any)["action"])
 			})
 		}
@@ -863,6 +887,168 @@ func TestLecAPIMidjourneySelectsAndBillsActionsFromReferenceImages(t *testing.T)
 			_, err = plugin.Engine.Call(t.Context(), hook, lecAPIContext(name, map[string]any{"images": []any{"https://media.example/a.png"}}))
 			require.ErrorContains(t, err, "prompt is required")
 		}
+	}
+}
+
+func TestLecAPIAudioRequestValidation(t *testing.T) {
+	plugin := loadLecAPIPlugin(t)
+	tts := lecAPIContext("voice-alias", gin.H{
+		"text": "欢迎", "reference_audio": "https://example.org/voice.wav",
+		"metadata": gin.H{"emo_happy": 0, "emo_random": false},
+	})
+	tts["upstreamModel"] = "ad-indextts-2"
+	request := lecAPIHook(t, plugin, "buildSubmitRequest", tts)
+	assert.Equal(t, "https://lec.example/v1/audios", request["url"])
+	assert.Equal(t, "audio_generation", request["action"])
+	body := request["body"].(map[string]any)
+	assert.Equal(t, "lec-ad-indextts-2", body["model"])
+	assert.Equal(t, float64(0), body["emo_happy"])
+	assert.Equal(t, false, body["emo_random"])
+	suno := lecAPIContext("tt-suno-music", gin.H{
+		"prompt": "rain", "task": "sound", "make_instrumental": false,
+		"sound_configs": gin.H{"user_tempo": 100, "user_loop": false},
+	})
+	suno["upstream"] = gin.H{"kind": "new_api"}
+	request = lecAPIHook(t, plugin, "buildSubmitRequest", suno)
+	assert.Equal(t, "https://lec.example/v1/audios", request["url"])
+	body = request["body"].(map[string]any)
+	assert.Equal(t, "tt-suno-music", body["model"])
+	assert.Equal(t, false, body["make_instrumental"])
+	assert.Equal(t, map[string]any{"user_tempo": float64(100), "user_loop": false}, body["sound_configs"])
+	suno["taskId"] = "task_1"
+	assert.Equal(t, "https://lec.example/v1/audios/task_1", lecAPIHook(t, plugin, "buildQueryRequest", suno)["url"])
+
+	music := lecAPIContext("mf-seed-audio-1-5", gin.H{"prompt": "piano", "metadata": gin.H{"duration": 0}})
+	body = lecAPIHook(t, plugin, "buildSubmitRequest", music)["body"].(map[string]any)
+	assert.Equal(t, "music", body["mode"])
+	assert.Equal(t, float64(0), body["duration"])
+	for _, tc := range []struct {
+		model string
+		body  gin.H
+	}{
+		{"ad-indextts-2", gin.H{"text": "x", "reference_audio": "http://example.org/voice.wav"}},
+		{"ad-indextts-2", gin.H{"text": "x", "reference_audio": "https://example.org/a.wav", "emo_calm": 1.1}},
+		{"tt-suno-music", gin.H{"prompt": "rain", "task": "sound", "sound_configs": gin.H{"user_tempo": 401}}},
+		{"tt-suno-music", gin.H{"prompt": "rain", "extra": gin.H{"batch_size": 2}}},
+		{"gt-seed-audio-1-5", gin.H{"prompt": "x", "scenario": "text-reading"}},
+		{"gt-seed-audio-1-5", gin.H{"prompt": "x", "images": []string{"https://example.org/i"}, "audios": []string{"https://example.org/a"}}},
+		{"mf-seed-audio-1-5", gin.H{"prompt": "x", "mode": "voice_translation"}},
+		{"mf-seed-audio-1-5", gin.H{"prompt": "x", "mode": "voice_text", "audios": []string{"https://example.org/a"}, "duration": 121}},
+		{"mw-seed-audio-1-5", gin.H{"prompt": "x", "metadata": gin.H{"parameters": gin.H{"seconds": 361}}}},
+		{"mw-seed-audio-1-5", gin.H{"prompt": "x", "reference_video_seconds": 1}},
+	} {
+		for _, hook := range []string{"extractUsage", "buildSubmitRequest"} {
+			_, err := plugin.Engine.Call(t.Context(), hook, lecAPIContext(tc.model, tc.body))
+			require.Error(t, err, "%s %s %v", tc.model, hook, tc.body)
+		}
+	}
+}
+
+func TestLecAPIAudioTaskLifecycle(t *testing.T) {
+	plugin := loadLecAPIPlugin(t)
+	ctx := lecAPIContext("tt-suno-music", gin.H{"prompt": "rain"})
+	submit := lecAPIHook(t, plugin, "parseSubmitResponse", ctx, gin.H{"body": gin.H{"object": "audio", "id": "private-id", "status": "queued"}})
+	assert.NotContains(t, submit, "immediate")
+	ctx["taskId"], ctx["state"] = submit["taskId"], submit["state"]
+	assert.Equal(t, "https://lec.example/v1/audios/private-id", lecAPIHook(t, plugin, "buildQueryRequest", ctx)["url"])
+	for _, tc := range []struct {
+		input gin.H
+		want  string
+	}{
+		{gin.H{"status": "in_progress"}, "IN_PROGRESS"},
+		{gin.H{"status": "completed", "id": "wrong", "url": "https://example.org/a"}, "UNKNOWN"},
+		{gin.H{"status": "completed", "data": []gin.H{{"b64_json": "image"}}}, "FAILURE"},
+		{gin.H{"status": "completed", "video_url": "https://example.org/video.mp4"}, "FAILURE"},
+		{gin.H{"status": "failed"}, "FAILURE"},
+	} {
+		assert.Equal(t, tc.want, lecAPIHook(t, plugin, "parseTaskResult", ctx, tc.input)["status"])
+	}
+	data := gin.H{
+		"object": "audio", "model": "lec-tt-suno-music", "id": "private-id", "status": "completed",
+		"metadata": gin.H{"clips": []gin.H{
+			{"title": "First", "url": "https://example.org/private-id/1"},
+			{"title": "Second", "url": "https://example.org/private-id/2"},
+		}},
+	}
+	assert.Equal(t, "SUCCESS", lecAPIHook(t, plugin, "parseTaskResult", ctx, data)["status"])
+	taskData, err := common.Marshal(data)
+	require.NoError(t, err)
+	state, err := common.Marshal(submit["state"])
+	require.NoError(t, err)
+	task := &model.Task{
+		TaskID: "task_public", Status: model.TaskStatusSuccess, Action: "audio_generation", Data: taskData,
+		Properties:  model.Properties{OriginModelName: "music-alias", UpstreamModelName: "tt-suno-music"},
+		PrivateData: model.TaskPrivateData{UpstreamTaskID: "private-id", PluginState: state},
+	}
+	adaptor := taskplugin.New(plugin)
+	adaptor.Init(&relaycommon.RelayInfo{ChannelMeta: &relaycommon.ChannelMeta{ChannelType: constant.ChannelTypeTaskPlugin, ChannelBaseUrl: "https://lec.example", ApiKey: "test-key"}})
+	artifacts, err := adaptor.ListArtifacts(task)
+	require.NoError(t, err)
+	require.Len(t, artifacts, 2)
+	links := gin.H{}
+	for i, artifact := range artifacts {
+		assert.Equal(t, "audio", artifact.Type)
+		assert.Equal(t, "audio/mp4", artifact.MimeType)
+		descriptor, err := adaptor.BuildContentRequest(t.Context(), task, artifact.Key, relaychannel.TaskArtifactClientRequest{Method: http.MethodGet})
+		require.NoError(t, err)
+		assert.Equal(t, fmt.Sprintf("https://lec.example/v1/audios/private-id/content?clip=%d", i+1), descriptor.URL)
+		assert.Equal(t, "Bearer test-key", descriptor.Headers["Authorization"])
+		links[artifact.Key] = gin.H{"type": "audio", "url": "https://gateway.example/" + artifact.Key}
+	}
+	view := gin.H{"status": "SUCCESS", "task_id": task.TaskID, "data": data}
+	value, err := plugin.Engine.CallPath(t.Context(), "native", []string{"audioTask"}, gin.H{"artifacts": links}, view)
+	require.NoError(t, err)
+	response, err := common.Marshal(value)
+	require.NoError(t, err)
+	assert.NotContains(t, string(response), "private-id")
+	assert.Contains(t, string(response), "https://gateway.example/audio-2")
+	assert.Equal(t, "task_public", value.(map[string]any)["id"])
+	assert.Equal(t, "tt-suno-music", value.(map[string]any)["model"])
+	receipt, err := plugin.Engine.CallPath(t.Context(), "native", []string{"audioTask"}, gin.H{}, view)
+	require.NoError(t, err)
+	chained := lecAPIContext("tt-suno-music", nil)
+	chained["upstream"] = gin.H{"kind": "new_api"}
+	chained["taskId"] = task.TaskID
+	parsed := lecAPIHook(t, plugin, "parseSubmitResponse", chained, gin.H{"body": receipt})
+	assert.Equal(t, "SUCCESS", parsed["immediate"].(map[string]any)["status"])
+	assert.Equal(t, "SUCCESS", lecAPIHook(t, plugin, "parseTaskResult", chained, receipt)["status"])
+	for _, tc := range []struct {
+		clip      string
+		artifacts gin.H
+		status    int
+		location  string
+	}{
+		{"2", links, 302, "https://gateway.example/audio-2"},
+		{"1", nil, 302, "/v1/tasks/task_public/artifacts/audio-1/content"},
+		{"3", links, 400, ""},
+	} {
+		reply, err := plugin.Engine.CallPath(t.Context(), "native", []string{"audioContent"}, gin.H{"artifacts": tc.artifacts, "query": gin.H{"clip": []string{tc.clip}}}, view)
+		require.NoError(t, err)
+		assert.EqualValues(t, tc.status, reply.(map[string]any)["__status"])
+		if tc.location != "" {
+			assert.Equal(t, tc.location, reply.(map[string]any)["__headers"].(map[string]any)["Location"])
+		}
+	}
+}
+
+func TestLecAPIAudioSettlementPreservesReservedTiers(t *testing.T) {
+	plugin := loadLecAPIPlugin(t)
+	result := gin.H{"status": "SUCCESS"}
+	for _, tc := range []struct {
+		model    string
+		duration any
+		want     map[string]any
+	}{
+		{"ad-indextts-2", 1.25, map[string]any{"seconds": float64(4)}},
+		{"gt-seed-audio-1-5", "5.2", map[string]any{"seconds": float64(6)}},
+		{"gt-seed-audio-1-5", 0, map[string]any{}},
+		{"gt-seed-audio-1-5", 3600.1, map[string]any{}},
+		{"gt-seed-audio-1-5", true, map[string]any{}},
+		{"tt-suno-music", 65, map[string]any{}},
+		{"mw-seed-audio-1-5", 6, map[string]any{}},
+	} {
+		response := gin.H{"metadata": gin.H{"duration": tc.duration}, "video_input": "none", "reference_seconds": 0}
+		assert.Equal(t, tc.want, lecAPIHook(t, plugin, "extractUsageOnComplete", lecAPIContext(tc.model, nil), result, response))
 	}
 }
 
@@ -891,12 +1077,6 @@ func TestLecAPIImageSettlementCountsPayloads(t *testing.T) {
 
 func TestLecAPIImageRoutesRetainOnlyAsyncJobs(t *testing.T) {
 	plugin := loadLecAPIPlugin(t)
-	for _, route := range plugin.Meta.Routes {
-		if route.Path == "/lecapi/v1/images/generations" {
-			require.NotNil(t, route.RetainResult)
-			assert.False(t, *route.RetainResult, "synchronous Base64 results may exceed persisted task limits")
-		}
-	}
 	for _, name := range []string{"ty-seedream-5-pro", "ty-seedream-5-5"} {
 		ctx := lecAPIContext(name, map[string]any{"prompt": "boat"})
 		parsed := lecAPIHook(t, plugin, "parseSubmitResponse", ctx, map[string]any{"body": map[string]any{"id": "seedream-job", "status": "queued"}})
@@ -904,9 +1084,9 @@ func TestLecAPIImageRoutesRetainOnlyAsyncJobs(t *testing.T) {
 		assert.Equal(t, true, parsed["state"].(map[string]any)["queryable"])
 		assert.NotContains(t, parsed, "immediate")
 		ctx["upstream"] = map[string]any{"kind": "new_api"}
-		assert.Equal(t, "https://lec.example/lecapi/v1/images/tasks", lecAPIHook(t, plugin, "buildSubmitRequest", ctx)["url"])
+		assert.Equal(t, "https://lec.example/v1/images/tasks", lecAPIHook(t, plugin, "buildSubmitRequest", ctx)["url"])
 		ctx["taskId"] = parsed["taskId"]
-		assert.Equal(t, "https://lec.example/lecapi/v1/images/seedream-job", lecAPIHook(t, plugin, "buildQueryRequest", ctx)["url"])
+		assert.Equal(t, "https://lec.example/v1/images/tasks/seedream-job", lecAPIHook(t, plugin, "buildQueryRequest", ctx)["url"])
 	}
 	ctx := lecAPIContext("ac-image-2", map[string]any{"prompt": "boat"})
 	parsed := lecAPIHook(t, plugin, "parseSubmitResponse", ctx, map[string]any{"body": map[string]any{"data": []any{map[string]any{"url": "https://media.example/image.png"}}}})
@@ -958,8 +1138,8 @@ func TestLecAPIImageRoutesRetainOnlyAsyncJobs(t *testing.T) {
 	asyncCtx["state"] = map[string]any{"kind": "image", "queryable": true}
 	asyncCtx["data"] = map[string]any{"id": "seedream-job", "status": "queued"}
 	asyncCallCtx := jsplugin.WithFetcher(t.Context(), func(_ context.Context, request jsplugin.FetchRequest) (jsplugin.FetchResponse, error) {
-		assert.Equal(t, "https://lec.example/lecapi/v1/images/seedream-job", request.URL)
-		return jsplugin.FetchResponse{Status: 200, Body: []byte(`{"object":"lecapi.task","id":"seedream-job","status":"completed","output":{"data":[{"url":"https://media.example/refreshed-seedream.png"}]}}`)}, nil
+		assert.Equal(t, "https://lec.example/v1/images/tasks/seedream-job", request.URL)
+		return jsplugin.FetchResponse{Status: 200, Body: []byte(`{"object":"image.task","id":"seedream-job","status":"completed","data":[{"url":"https://media.example/refreshed-seedream.png"}]}`)}, nil
 	})
 	value, err := plugin.Engine.Call(asyncCallCtx, "buildContentRequest", asyncCtx)
 	require.NoError(t, err)
@@ -1005,10 +1185,10 @@ func TestLecAPIPollingRejectsUnknownAndMissingArtifacts(t *testing.T) {
 	parsed := lecAPIHook(t, plugin, "parseSubmitResponse", ctx, map[string]any{"body": map[string]any{"id": "task_upstream", "status": "queued"}})
 	assert.Equal(t, "task_upstream", parsed["taskId"])
 	ctx["upstream"] = map[string]any{"kind": "new_api"}
-	assert.Equal(t, "https://lec.example/lecapi/v1/videos/upstream%2Fid", lecAPIHook(t, plugin, "buildQueryRequest", ctx)["url"])
+	assert.Equal(t, "https://lec.example/v1/videos/upstream%2Fid", lecAPIHook(t, plugin, "buildQueryRequest", ctx)["url"])
 	for _, name := range []string{"hc-seedance-2-5-3010", "vg-seedance-2-0-full-933", "vg-seedance-2-0-mini-cc", "vg-seedance-2-5-pa"} {
 		ctx["model"], ctx["upstreamModel"] = "historical-video-alias", "lec-"+name
-		assert.Equal(t, "https://lec.example/lecapi/v1/videos/upstream%2Fid", lecAPIHook(t, plugin, "buildQueryRequest", ctx)["url"])
+		assert.Equal(t, "https://lec.example/v1/videos/upstream%2Fid", lecAPIHook(t, plugin, "buildQueryRequest", ctx)["url"])
 		result := lecAPIHook(t, plugin, "parseTaskResult", ctx, map[string]any{"status": "completed", "url": "https://media.example/video.mp4"})
 		assert.Equal(t, "SUCCESS", result["status"], "retiring a model must preserve historical task polling: %s", name)
 		facts := lecAPIHook(t, plugin, "extractUsageOnComplete", ctx, result, map[string]any{"seconds": 5})
@@ -1076,21 +1256,19 @@ func TestLecAPIRetiredTokenVideoSettlesHistoricalUsage(t *testing.T) {
 	assert.Empty(t, lecAPIHook(t, plugin, "extractUsageOnComplete", ctx, map[string]any{"status": "FAILURE"}, map[string]any{"usage": map[string]any{"total_tokens": 1000000}}))
 }
 
-func TestLecAPINativeGatewayRepliesRoundTripAsyncImages(t *testing.T) {
+func TestLecAPIGatewayRepliesRoundTripAsyncImages(t *testing.T) {
 	plugin := loadLecAPIPlugin(t)
 	const modelName = "ty-seedream-5-pro"
 	ctx := lecAPIContext(modelName, map[string]any{"prompt": "boat"})
-	upstream := map[string]any{"id": "private-id", "status": "completed", "data": []any{map[string]any{"url": "https://media.example/a.png"}}}
-	native, err := plugin.Engine.CallPath(t.Context(), "native", []string{"task"}, map[string]any{}, map[string]any{"task_id": "task_public", "status": "SUCCESS", "data": upstream})
-	require.NoError(t, err)
+	upstream := map[string]any{"id": "task_public", "object": "image.task", "status": "completed", "data": []any{map[string]any{"url": "https://media.example/a.png"}}}
 	ctx["taskId"] = "task_public"
-	result := lecAPIHook(t, plugin, "parseTaskResult", ctx, native)
+	result := lecAPIHook(t, plugin, "parseTaskResult", ctx, upstream)
 	assert.Equal(t, "SUCCESS", result["status"])
-	parsed := lecAPIHook(t, plugin, "parseSubmitResponse", ctx, map[string]any{"body": native})
+	parsed := lecAPIHook(t, plugin, "parseSubmitResponse", ctx, map[string]any{"body": upstream})
 	assert.Equal(t, "task_public", parsed["taskId"])
 	assert.Equal(t, "SUCCESS", parsed["immediate"].(map[string]any)["status"])
-	assert.Equal(t, float64(1), lecAPIHook(t, plugin, "extractUsageOnComplete", ctx, result, native)["image_count"])
-	images, err := plugin.Engine.CallPath(t.Context(), "protocols", []string{"openai_image", "render"}, map[string]any{}, map[string]any{"data": native})
+	assert.Equal(t, float64(1), lecAPIHook(t, plugin, "extractUsageOnComplete", ctx, result, upstream)["image_count"])
+	images, err := plugin.Engine.CallPath(t.Context(), "protocols", []string{"openai_image", "render"}, map[string]any{}, map[string]any{"data": upstream})
 	require.NoError(t, err)
 	encoded, err := common.Marshal(images)
 	require.NoError(t, err)
@@ -1217,7 +1395,7 @@ func TestLecAPIStoredTaskContentUsesPersistedModelMapping(t *testing.T) {
 		channelType                      int
 	}{
 		{"vendor video", "aj-wan-3-0", "video", "/v1/videos/upstream-id", `{"id":"upstream-id","object":"video","status":"completed","url":"https://cdn.example/fresh.mp4"}`, constant.ChannelTypeTaskPlugin},
-		{"gateway image", "ty-seedream-5-pro", "image-1", "/lecapi/v1/images/upstream-id", `{"id":"upstream-id","object":"lecapi.task","status":"SUCCESS","output":{"data":[{"url":"https://cdn.example/fresh.png"}]}}`, constant.ChannelTypeNewAPI},
+		{"gateway image", "ty-seedream-5-pro", "image-1", "/v1/images/tasks/upstream-id", `{"id":"upstream-id","object":"image.task","status":"completed","data":[{"url":"https://cdn.example/fresh.png"}]}`, constant.ChannelTypeNewAPI},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -1313,6 +1491,23 @@ func TestLecAPIReferenceVideoBillingUsesMeasuredDuration(t *testing.T) {
 	previousTransport := client.Transport
 	client.Transport = server.Client().Transport
 	t.Cleanup(func() { client.Transport = previousTransport })
+	t.Run("audio with video reference", func(t *testing.T) {
+		const name = "mw-seed-audio-1-5"
+		c, _ := gin.CreateTestContext(httptest.NewRecorder())
+		c.Request = httptest.NewRequest(http.MethodPost, "/v1/audios", nil)
+		c.Set("task_request", gin.H{"prompt": "narration", "metadata": gin.H{"videos": []string{server.URL + "/first.mp4"}}})
+		info := &relaycommon.RelayInfo{TaskRelayInfo: &relaycommon.TaskRelayInfo{}, OriginModelName: name, ChannelMeta: &relaycommon.ChannelMeta{UpstreamModelName: name, ApiKey: "test-key", ChannelBaseUrl: "https://lec.example"}}
+		adaptor := taskplugin.New(plugin)
+		adaptor.Init(info)
+		facts, err := adaptor.ExtractUsageFactsValidated(c, info)
+		require.NoError(t, err)
+		assert.EqualValues(t, 1, facts["requests"])
+		assert.Equal(t, 3.5, facts["reference_seconds"])
+		assert.NotContains(t, facts, "seconds")
+		cost, _, err := billingexpr.RunExprWithRequest(plugin.Meta.ModelDefaults[name].BillingExpr, billingexpr.TokenParams{}, billingexpr.RequestInput{Usage: facts})
+		require.NoError(t, err)
+		assert.InDelta(t, 1.90+0.07*3.5, cost, 1e-12)
+	})
 	for _, tc := range []struct {
 		model string
 		price float64
@@ -1434,6 +1629,35 @@ func TestLecAPIHostReservesAndSettlesDefaultPricesWithoutSavedConfiguration(t *t
 	client := service.GetHttpClient()
 	previousTransport := client.Transport
 	t.Cleanup(func() { client.Transport = previousTransport })
+	t.Run("audio settles actual seconds at the reserved tier", func(t *testing.T) {
+		const name = "gt-seed-audio-1-5"
+		reservation := &xogpuReservation{}
+		client.Transport = lecAPIFixtureTransport(func(request *http.Request) (*http.Response, error) {
+			assert.Equal(t, "https://lecapi-fixture.invalid/v1/audios", request.URL.String())
+			assert.Equal(t, common.QuotaRound(2*0.07*common.QuotaPerUnit), reservation.held)
+			var body map[string]any
+			require.NoError(t, common.DecodeJson(request.Body, &body))
+			assert.Equal(t, "lec-"+name, body["model"])
+			return &http.Response{
+				StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"application/json"}},
+				Body:    io.NopCloser(strings.NewReader(`{"id":"vendor-audio","object":"audio","status":"completed","url":"https://media.example/audio.mp3","metadata":{"duration":4.3}}`)),
+				Request: request,
+			}, nil
+		})
+		c, _ := gin.CreateTestContext(httptest.NewRecorder())
+		c.Request = httptest.NewRequest(http.MethodPost, "/v1/audios", nil)
+		c.Set("task_request", map[string]any{"model": name, "prompt": "12345678", "videos": []string{"https://media.example/ref.mp4"}})
+		c.Set(jsplugin.ContextKeyPinnedPlugin, jsplugin.PinnedPlugin{Plugin: plugin, Generation: jsplugin.DefaultRegistry.Generation()})
+		common.SetContextKey(c, constant.ContextKeyChannelType, constant.ChannelTypeTaskPlugin)
+		common.SetContextKey(c, constant.ContextKeyChannelBaseUrl, "https://lecapi-fixture.invalid")
+		common.SetContextKey(c, constant.ContextKeyChannelKey, "test-key")
+		info := &relaycommon.RelayInfo{OriginModelName: name, UserGroup: "default", UsingGroup: "default", Billing: reservation, TaskRelayInfo: &relaycommon.TaskRelayInfo{}}
+		result, taskErr := relay.RelayTaskSubmit(c, info)
+		require.Nil(t, taskErr, "%+v", taskErr)
+		require.NotNil(t, result)
+		assert.Equal(t, common.QuotaRound(5*0.07*common.QuotaPerUnit), result.Quota)
+		assert.Equal(t, "video", info.TieredBillingSnapshot.UsageFacts["video_input"])
+	})
 	for _, tc := range []struct {
 		name      string
 		update    bool

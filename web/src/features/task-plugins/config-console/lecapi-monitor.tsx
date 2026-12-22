@@ -168,7 +168,7 @@ export function LecAPIMonitor() {
           </p>
           <p>
             {t(
-              'Remove lec- and replace qn with seedance. Image models add ¥0.01 per request; video models add ¥0.01 per second, ¥0.10 per request or reference image, and ¥1 per million tokens.'
+              'Remove lec- and replace qn with seedance. Image models add ¥0.01 per request. Audio and video models add ¥0.01 per second or ¥0.10 per request. Video models also add ¥0.10 per reference image or ¥1 per million tokens where applicable.'
             )}
           </p>
         </div>

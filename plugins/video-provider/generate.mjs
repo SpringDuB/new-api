@@ -1,5 +1,7 @@
 // Regenerate the standalone modules distributed and embedded by Task Plugin API v1.
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import process from 'node:process';
+import { URL } from 'node:url';
 
 const driver = await readFile(new URL('driver.js', import.meta.url), 'utf8');
 const references = (await readFile(new URL('video-references.js', import.meta.url), 'utf8')).trimEnd();
@@ -44,7 +46,9 @@ for (const key of ['doubao', 'lecapi']) {
   const target = new URL(`../tasks/${key}/plugin.js`, import.meta.url);
   const existing = (await readFile(target, 'utf8')).replaceAll('\r\n', '\n');
   const section = /^\/\/ @begin model-config.js\n[\s\S]*?^\/\/ @end model-config.js\n/gm;
-  const source = existing.replace(section, () => `// @begin model-config.js\n${modelConfig}\n// @end model-config.js\n`);
+  // LecAPI validates mixed media profiles with its own schema.
+  const config = key === 'lecapi' ? modelConfig.replace(/\n+function validateConfigVideoSpec\([\s\S]*?^}/m, '') : modelConfig;
+  const source = existing.replace(section, () => `// @begin model-config.js\n${config}\n// @end model-config.js\n`);
   if (process.argv.includes('--check') && source !== existing) throw new Error(`Rebuild ${key} with go generate ./plugins`);
   if (source !== existing) await writeFile(target, source);
 }

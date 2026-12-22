@@ -1103,7 +1103,14 @@ func routeHasOwnPrefix(key, routePath string) bool {
 	return first != "" && strings.HasPrefix(key, first)
 }
 
-// PluginRouteBindings returns the addresses plugin serves: each declared route
+// IsDisabledPluginPath covers retired addresses even when a saved plugin
+// version still declares them. Keep the rest of that plugin available.
+func IsDisabledPluginPath(path string) bool {
+	first, _, _ := strings.Cut(strings.TrimPrefix(path, "/"), "/")
+	return strings.EqualFold(first, "lecapi")
+}
+
+// PluginRouteBindings returns enabled addresses for each declared route
 // and, unless the route lives under the plugin's own prefix, its /{key} copy.
 // A plugin that declares the copy's address itself (TypeSafe 1.2.0 declares
 // /v1/systemone and /typesafe/v1/systemone) serves it by that declaration.
@@ -1117,6 +1124,9 @@ func PluginRouteBindings(plugin *LoadedPlugin) []RouteBinding {
 	}
 	bindings := make([]RouteBinding, 0, 2*len(plugin.Meta.Routes))
 	for _, route := range plugin.Meta.Routes {
+		if IsDisabledPluginPath(route.Path) {
+			continue
+		}
 		if routeHasOwnPrefix(key, route.Path) {
 			bindings = append(bindings, RouteBinding{Plugin: plugin, Route: route, OwnPrefix: true})
 			continue
@@ -1124,6 +1134,9 @@ func PluginRouteBindings(plugin *LoadedPlugin) []RouteBinding {
 		bindings = append(bindings, RouteBinding{Plugin: plugin, Route: route})
 		pinned := route
 		pinned.Path = "/" + key + route.Path
+		if IsDisabledPluginPath(pinned.Path) {
+			continue
+		}
 		shape, _ := routePathShape(pinned.Path)
 		if _, exists := declared[route.Method+" "+shape]; !exists {
 			bindings = append(bindings, RouteBinding{Plugin: plugin, Route: pinned, Pinned: true})

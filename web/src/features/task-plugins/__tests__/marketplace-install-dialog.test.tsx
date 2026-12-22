@@ -330,6 +330,33 @@ test('lists each vendor path once with a /{key} form named by the source key and
   expect(within(endpoints).queryByText(/Only served/)).not.toBeInTheDocument()
 })
 
+test('LecAPI lists only public addresses even for a plugin with old media routes', async () => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(
+      async () =>
+        new Response(`export const meta = {
+  key: 'lecapi',
+  models: ['tt-suno-music'],
+  routes: [
+    {method: 'POST', path: '/v1/audios', type: 'submit'},
+    {method: 'POST', path: '/lecapi/v1/videos', type: 'submit'},
+  ],
+};`)
+    )
+  )
+  renderDialog()
+  const endpoints = screen.getByRole('region', { name: 'Supported interfaces' })
+  expect(await within(endpoints).findByText('/v1/audios')).toBeVisible()
+  expect(within(endpoints).queryByText(/^\/lecapi/)).not.toBeInTheDocument()
+  expect(
+    within(endpoints).queryByRole('group', { name: 'Address format' })
+  ).not.toBeInTheDocument()
+  expect(
+    within(endpoints).queryByRole('button', { name: /Legacy addresses/ })
+  ).not.toBeInTheDocument()
+})
+
 test('a plugin whose routes all sit under a prefix of its key lists them as declared without an address toggle', async () => {
   vi.stubGlobal(
     'fetch',

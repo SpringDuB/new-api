@@ -29,19 +29,26 @@ import { unitLabels } from './config-types'
 export function LecAPIModels(props: { models: LecAPIModel[] }) {
   const { t, i18n } = useTranslation()
   const [search, setSearch] = useState('')
+  const [kind, setKind] = useState('all')
   const [unit, setUnit] = useState('all')
   const [details, setDetails] = useState('')
+  const kinds = {
+    image: t('Images'),
+    video: t('Videos'),
+    audio: t('Audio'),
+  }
   const current = props.models.find((row) => row.id === details)
   const data = useMemo(() => {
     const text = search.trim().toLowerCase()
     return props.models.filter(
       (row) =>
+        (kind === 'all' || row.kind === kind) &&
         [row.id, row.upstream, row.name].some((value) =>
           value.toLowerCase().includes(text)
         ) &&
         (unit === 'all' || row.rates.some((rate) => rate.unit === unit))
     )
-  }, [props.models, search, unit])
+  }, [props.models, search, kind, unit])
   const price = (amount: number) => formatOfferPrice(amount, i18n.language, 8)
   const columns: ColumnDef<LecAPIModel>[] = [
     {
@@ -49,7 +56,10 @@ export function LecAPIModels(props: { models: LecAPIModel[] }) {
       header: t('Public model'),
       cell: ({ row }) => (
         <div className='grid min-w-40 gap-1 whitespace-normal'>
-          <span className='font-medium'>{row.original.name}</span>
+          <span className='flex flex-wrap items-center gap-2 font-medium'>
+            {row.original.name}
+            <Badge variant='secondary'>{kinds[row.original.kind]}</Badge>
+          </span>
           <code className='text-muted-foreground text-xs break-all'>
             {row.original.id}
           </code>
@@ -151,6 +161,19 @@ export function LecAPIModels(props: { models: LecAPIModel[] }) {
               placeholder={t('Search models')}
               value={search}
               onChange={(event) => setSearch(event.target.value)}
+            />
+            <Combobox
+              className='w-36'
+              aria-label={t('Model type')}
+              options={[
+                { value: 'all', label: t('All model types') },
+                ...Object.entries(kinds).map(([value, label]) => ({
+                  value,
+                  label,
+                })),
+              ]}
+              value={kind}
+              onValueChange={(value) => setKind(value ?? 'all')}
             />
             <Combobox
               className='w-44'

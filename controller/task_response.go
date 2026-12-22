@@ -184,10 +184,15 @@ func buildDashboardTaskQueryResponse(c *gin.Context, task *model.Task) (*model.T
 // GET route to its submit path; ambiguous or body-dependent routes stay
 // unavailable rather than claiming an unrelated response as the client's.
 func dashboardTaskNativeQuery(plugin *pluginruntime.LoadedPlugin, submitPath, taskID string) (pluginruntime.RouteRequestContext, string, bool) {
+	if pluginruntime.IsDisabledPluginPath(submitPath) {
+		return pluginruntime.RouteRequestContext{}, "", false
+	}
+	base := strings.TrimPrefix(submitPath, "/"+plugin.Meta.Key)
+	left := strings.Split(base, "/")
 	best, tied := -1, false
 	var selected pluginruntime.Route
 	for _, route := range plugin.Meta.Routes {
-		if route.Type != pluginruntime.RouteTypeQuery || route.Method != http.MethodGet {
+		if route.Type != pluginruntime.RouteTypeQuery || route.Method != http.MethodGet || pluginruntime.IsDisabledPluginPath(route.Path) {
 			continue
 		}
 		supported := true
@@ -199,13 +204,16 @@ func dashboardTaskNativeQuery(plugin *pluginruntime.LoadedPlugin, submitPath, ta
 		if !supported {
 			continue
 		}
-		left := strings.Split(strings.TrimPrefix(submitPath, "/"+plugin.Meta.Key), "/")
 		right := strings.Split(route.Path, "/")
 		score := 0
 		for i := range min(len(left), len(right)) {
 			if left[i] != right[i] {
 				break
 			}
+			score++
+		}
+		// Prefer the task itself over subresources such as /:task_id/content.
+		if route.Path == base+"/:"+route.TaskIDParam {
 			score++
 		}
 		if score > best {

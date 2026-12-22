@@ -358,7 +358,7 @@ func (api *lecAPIClient) catalog(ctx context.Context) ([][]map[string]any, error
 			if wire == "" || wire == api.key || seen[wire] || !validModelConfigValue(row, 0) {
 				return nil, errors.New("incomplete")
 			}
-			if path == "api/media-models/catalog" && (row["kind"] == "image" || row["kind"] == "video") {
+			if path == "api/media-models/catalog" && (row["kind"] == "image" || row["kind"] == "video" || row["kind"] == "audio") {
 				availability, _ := row["availability"].(map[string]any)
 				status, _ := row["status"].(string)
 				if _, ok := availability["routable"].(bool); !ok || strings.TrimSpace(status) == "" || !lecAPIWire.MatchString(wire) || strings.EqualFold(wire, "lec-") {
@@ -435,6 +435,23 @@ func (state *lecAPIMonitor) apply(ctx context.Context, channel *model.Channel, c
 	driver := lecAPIDriver(current.Source)
 	if driver != lecAPIDriver(factory) {
 		switch driver {
+		case "88e8065e7e79729a9c1a64a34ee8608d9975cfa88b2c34eec1462b4bad90411c":
+			// Carry the 1.34.2 model book forward so a skipped quote or a
+			// historical task keeps its last verified profile on upgrade.
+			_, rest, _ := strings.Cut(current.Source, modelConfigStart)
+			literal, _, _ := strings.Cut(rest, modelConfigEnd)
+			var book taskModelConfigBook
+			if err := common.UnmarshalJsonStr(literal, &book); err != nil {
+				return err
+			}
+			book.Version = ""
+			data, err := common.Marshal(book)
+			if err != nil {
+				return err
+			}
+			prefix, tail, _ := strings.Cut(factory, modelConfigStart)
+			_, suffix, _ := strings.Cut(tail, modelConfigEnd)
+			factory = prefix + modelConfigStart + strings.ReplaceAll(string(data), "/*@", `/\u002a@`) + modelConfigEnd + suffix
 		// The original 1.33.0 catalog shipped before structured failure reporting.
 		case "66796bf5d1cd12771e08ba38af9bc3aa5dd58f643fac39054c65b66f005565b3",
 			"bd52264760af05461297c3c966bffbb8fc32dfd459cfb101ce2e6184fcc533b0", "c686e0e1eea352b8a86203f16111cab293c5a5941eb5bccaab65de91d2478ac6",
@@ -460,7 +477,11 @@ func (state *lecAPIMonitor) apply(ctx context.Context, channel *model.Channel, c
 		Skipped []string                     `json:"skipped"`
 		Count   int                          `json:"count"`
 	}
-	if err := current.Loaded.Engine.CallInto(ctx, &plan, "planLecAPISync", catalogs[1], catalogs[2], ids); err != nil {
+	publishedModels := current.Meta.Models
+	if current.Active == nil {
+		publishedModels = channel.GetModels()
+	}
+	if err := current.Loaded.Engine.CallInto(ctx, &plan, "planLecAPISync", catalogs[1], catalogs[2], ids, publishedModels); err != nil {
 		return err
 	}
 	if plan.Count == 0 || len(current.Tables) != 1 {

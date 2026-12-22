@@ -15,6 +15,7 @@ const (
 	TaskActionFirstTailToVideo = "first_tail_to_video"
 	TaskActionReferenceToVideo = "reference_to_video"
 	TaskActionRemix            = "remix"
+	TaskActionAudioGeneration  = "audio_generation"
 )
 
 // PublicTaskPluginKey keeps the channel binding private on customer-facing surfaces.

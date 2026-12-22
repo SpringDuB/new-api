@@ -57,6 +57,24 @@ function renderApi(model: Partial<PricingModel>, type: string, path: string) {
 }
 
 describe('model API documentation', () => {
+  it('shows speech inputs and the async audio retrieval workflow', () => {
+    renderApi(
+      {
+        model_name: 'ad-indextts-2',
+        description:
+          'text: Speech text, required; reference_audio: Voice reference, required',
+      },
+      'audio-generation',
+      '/v1/audios'
+    )
+    const sample = screen.getByTestId('sample')
+    expect(sample).toHaveTextContent('"text"')
+    expect(sample).toHaveTextContent('"reference_audio"')
+    expect(sample).not.toHaveTextContent('"prompt"')
+    expect(screen.getByText('GET /v1/audios/{task_id}')).toBeVisible()
+    expect(screen.getByText('GET /v1/audios/{task_id}/content')).toBeVisible()
+  })
+
   it('uses the video endpoint and documented required inputs instead of chat messages', () => {
     renderApi(
       {

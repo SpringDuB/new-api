@@ -510,6 +510,29 @@ func TestSharedPluginRoutesRegisterOnceWithEveryCandidate(t *testing.T) {
 	assert.Equal(t, "shared-beta map[job_id:task_2]", performPluginRequest(outer, http.MethodGet, "/shared-beta/probe/v1/jobs/task_2").Body.String())
 }
 
+func TestPluginDispatcherBlocksLegacyLecAPIRoutesBeforeWebFallback(t *testing.T) {
+	legacy := compileRouterPlugin(t, "lecapi", "1.34.2", `[
+		{method: "POST", path: "/lecapi/v1/videos", type: "submit"},
+		{method: "GET", path: "/lecapi/v1/images/:task_id", type: "query"},
+		{method: "POST", path: "/v1/audios", type: "submit"}
+	]`)
+	outer, registry := newPluginRouterTest(t, []*jsplugin.LoadedPlugin{legacy}, nil)
+	outer.NoRoute((&pluginRouteDispatcher{registry: registry}).dispatch, func(c *gin.Context) {
+		c.String(http.StatusOK, "spa")
+	})
+	require.Empty(t, registry.RoutingErrors())
+	for _, path := range []string{"/lecapi/v1/videos", "/lecapi/v1/audios"} {
+		_, found := registry.Generation().LookupDeclaredRoute(http.MethodPost, path)
+		assert.False(t, found, path)
+		assert.Equal(t, http.StatusNotFound, performPluginRequest(outer, http.MethodPost, path).Code, path)
+	}
+	for _, path := range []string{"/lecapi", "/lecapi/v1/images/task_sample", "/lecapi/v1/audio", "/lecapi/v1/audios/task_sample/content?clip=2"} {
+		assert.Equal(t, http.StatusNotFound, performPluginRequest(outer, http.MethodGet, path).Code, path)
+	}
+	assert.Equal(t, "lecapi", performPluginRequest(outer, http.MethodPost, "/v1/audios").Body.String())
+	assert.Equal(t, "spa", performPluginRequest(outer, http.MethodGet, "/lecapi-settings").Body.String())
+}
+
 func TestBuiltInPluginRoutesAreServedBesideHostRoutes(t *testing.T) {
 	require.Empty(t, jsplugin.DefaultRegistry.RoutingErrors())
 	builtIns := jsplugin.DefaultRegistry.Generation().Plugins()
@@ -546,6 +569,9 @@ func TestBuiltInPluginRoutesAreServedBesideHostRoutes(t *testing.T) {
 	}
 	const vertexModel = "/projects/sample/locations/us-central1/publishers/google/models/veo-3.1-generate-preview"
 	for _, request := range []struct{ method, path, plugin string }{
+		{http.MethodPost, "/v1/audios", "lecapi"},
+		{http.MethodGet, "/v1/audios/task_sample", "lecapi"},
+		{http.MethodGet, "/v1/audios/task_sample/content", "lecapi"},
 		{http.MethodPost, "/api/v3/contents/generations/tasks", "doubao"},
 		{http.MethodGet, "/api/v3/contents/generations/tasks/task_sample", "doubao"},
 		{http.MethodPost, "/api/v3/images/generations", "doubao"},
@@ -586,8 +612,17 @@ func TestBuiltInPluginRoutesAreServedBesideHostRoutes(t *testing.T) {
 		recorder := performPluginRequest(outer, request.method, request.path)
 		assert.Equal(t, request.plugin, recorder.Body.String(), request.method+" "+request.path)
 	}
-	// A prefix is never doubled, and GET /v1/files/:id is no longer a host route.
+	// Check disabled and duplicated prefixes alongside retired host routes.
 	for _, request := range []struct{ method, path string }{
+		{http.MethodPost, "/lecapi/v1/audio"},
+		{http.MethodPost, "/lecapi/v1/audios"},
+		{http.MethodGet, "/lecapi/v1/audios/task_sample"},
+		{http.MethodGet, "/lecapi/v1/audios/task_sample/content"},
+		{http.MethodPost, "/lecapi/v1/videos"},
+		{http.MethodGet, "/lecapi/v1/videos/task_sample"},
+		{http.MethodPost, "/lecapi/v1/images/generations"},
+		{http.MethodPost, "/lecapi/v1/images/tasks"},
+		{http.MethodGet, "/lecapi/v1/images/task_sample"},
 		{http.MethodPost, "/sunoapi/suno/fetch"},
 		{http.MethodPost, "/alibaba/ali/api/v1/services/aigc/video-generation/video-synthesis"},
 		{http.MethodGet, "/v1/files/file_sample"},

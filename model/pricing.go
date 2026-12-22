@@ -172,6 +172,13 @@ func getPricingEndpointTypesForAbility(ability AbilityWithChannel, advancedCusto
 				endpoints = append([]constant.EndpointType{constant.EndpointTypeArkVideo}, endpoints...)
 			}
 		}
+		// Audio generation uses a native async route with an explicit model
+		// list. Only advertise it for the models served on that route.
+		info, _ := common.GetDefaultEndpointInfo(constant.EndpointTypeAudioGeneration)
+		if binding, ok := generation.LookupDeclaredRoute(info.Method, info.Path); ok && binding.Plugin == plugin && binding.Route.Type == "submit" &&
+			slices.ContainsFunc(binding.Route.Models, func(name string) bool { return strings.EqualFold(name, modelName) }) {
+			endpoints = append(endpoints, constant.EndpointTypeAudioGeneration)
+		}
 		return endpoints
 	}
 	if ability.ChannelType != constant.ChannelTypeAdvancedCustom {

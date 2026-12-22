@@ -20,6 +20,7 @@ const (
 	EndpointTypeEmbeddings                         = types.EndpointTypeEmbeddings
 	EndpointTypeOpenAIVideo                        = types.EndpointTypeOpenAIVideo
 	EndpointTypeArkVideo              EndpointType = "ark-video"
+	EndpointTypeAudioGeneration       EndpointType = "audio-generation"
 )
 
 // Model names the distributor assigns to /v1/tools/search and /v1/tools/fetch,

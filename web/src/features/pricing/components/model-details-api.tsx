@@ -34,6 +34,7 @@ import {
 } from '../lib/ark-video'
 import { getModelCategory } from '../lib/model-categories'
 import {
+  getDocumentedParameters,
   getDocumentedRequestBody,
   resolveCatalogApiBaseUrl,
 } from '../lib/model-documentation'
@@ -48,6 +49,7 @@ type SampleKind =
   | 'gemini'
   | 'image'
   | 'video'
+  | 'audio'
   | 'ark-video'
   | 'embeddings'
   | 'rerank'
@@ -77,6 +79,7 @@ function sampleKind(path: string, model: PricingModel): SampleKind | null {
   if (path.endsWith('/images/generations')) return 'image'
   if (path === ARK_VIDEO_PATH) return 'ark-video'
   if (path.endsWith('/videos')) return 'video'
+  if (path.endsWith('/audios')) return 'audio'
   if (path.endsWith('/embeddings')) return 'embeddings'
   if (path.endsWith('/rerank')) return 'rerank'
   if (path.endsWith('/audio/speech')) return 'speech'
@@ -106,6 +109,22 @@ function requestBody(
     }
   }
   const body: Record<string, unknown> = { model: model.model_name }
+  if (kind === 'audio') {
+    const fields = getDocumentedParameters(model).filter((p) => !p.unsupported)
+    if (fields.some((field) => field.name === 'text')) {
+      body.text = 'Welcome to Stolas.'
+    } else if (fields.some((field) => field.name === 'prompt')) {
+      body.prompt =
+        'A warm voice says "Welcome to spring" over a gentle acoustic guitar melody.'
+    } else {
+      return undefined
+    }
+    if (
+      fields.some((field) => field.name === 'reference_audio' && field.required)
+    ) {
+      body.reference_audio = 'https://example.com/voice.mp3'
+    }
+  }
   if (kind === 'chat' || kind === 'anthropic') {
     body.messages = [{ role: 'user', content: 'Explain how a rainbow forms.' }]
   }
@@ -328,10 +347,12 @@ export function ModelDetailsApi(props: {
           'Set NEW_API_KEY to your API key. Replace example media URLs and file paths with your own before sending the request.'
         )}
       </p>
-      {(endpoint.kind === 'video' || endpoint.kind === 'ark-video') && (
+      {['video', 'ark-video', 'audio'].includes(endpoint.kind) && (
         <section className='stolas-model-video-workflow'>
           <h3 className='mb-3 text-sm font-medium'>
-            {t('Retrieve your video')}
+            {endpoint.kind === 'audio'
+              ? t('Retrieve your audio')
+              : t('Retrieve your video')}
           </h3>
           <ol className='list-inside list-decimal space-y-3 text-sm'>
             <li>{t('Save the id returned by the creation request.')}</li>
@@ -359,7 +380,11 @@ export function ModelDetailsApi(props: {
                   GET {endpoint.path}/{'{task_id}'}/content
                 </code>
                 <p className='text-muted-foreground mt-1 text-xs'>
-                  {t('Download the completed video using the same API key.')}
+                  {endpoint.kind === 'audio'
+                    ? t(
+                        'Download the audio using the same API key. For two tracks, append ?clip=1 or ?clip=2.'
+                      )
+                    : t('Download the completed video using the same API key.')}
                 </p>
               </li>
             )}

@@ -43,38 +43,13 @@ function validateConfigBounds(min, max, label, limit = 3600) {
   if (!Number.isSafeInteger(min) || !Number.isSafeInteger(max) || min < 0 || min > max || max > limit)
     throw new Error("Invalid limits: " + label);
 }
-
-function validateConfigVideoSpec(spec, key, previous) {
-  if (!spec || typeof spec !== "object") throw new Error("Missing video capability profile: " + key);
-  validateConfigBounds(spec.min, spec.max, key);
-  if (spec.min < 1) throw new Error("Video duration must be positive: " + key);
-  if (spec.defaultSeconds !== undefined && (!Number.isSafeInteger(spec.defaultSeconds) || spec.defaultSeconds < spec.min || spec.defaultSeconds > spec.max))
-    throw new Error("Default duration must be within limits: " + key);
-  if (!Array.isArray(spec.media) || spec.media.length !== 3 || spec.media.some(n => !Number.isSafeInteger(n) || n < 0 || n > 128))
-    throw new Error("Invalid reference media limits: " + key);
-  if (spec.costs) {
-    validateConfigRates(spec.costs, key);
-    if (Object.keys(spec.costs).some(r => !/^\d+p$|^[1-9]\d*k$/.test(r))) throw new Error("Invalid resolution: " + key);
-    if (spec.defaultResolution && !Object.hasOwn(spec.costs, spec.defaultResolution)) throw new Error("Invalid default resolution: " + key);
-  }
-  if (spec.salePrices) {
-    validateConfigRates(spec.salePrices, key);
-    if (!spec.costs || Object.keys(spec.salePrices).some(r => !Object.hasOwn(spec.costs, r))) throw new Error("Sale prices must match supported resolutions: " + key);
-    for (const [res, sale] of Object.entries(spec.salePrices)) if (sale < spec.costs[res] / 100) throw new Error("Sale price below route cost: " + key + " " + res);
-  }
-  if (spec.ratios && (!Array.isArray(spec.ratios) || !spec.ratios.length)) throw new Error("Missing aspect ratios: " + key);
-  if (spec.secondPrices) validateConfigRates(spec.secondPrices, key);
-  if (spec.perVideo !== undefined) validateConfigRates(spec.perVideo, key);
-  if (previous && (spec.family !== previous.family || !!spec.perSecond !== !!previous.perSecond || !!spec.secondPrices !== !!previous.secondPrices))
-    throw new Error("Use a new model ID when changing its protocol or billing unit: " + key);
-}
 // @end model-config.js
 // LecAPI public media catalog and pricing snapshot: 2026-12-14.
 // Sources: https://api.lecapi.net/api/media-models/catalog, /api/pricing, and authenticated /v1/models.
 // Catalog version: sha256:157886883713980fc1ee7a4e8d0c68e502e1d43c95c2849a06d5e4e973978fea.
 // Pricing version: a42d372ccf0b5dd13ecf71203521f9d2.
 // New routes were cross-checked against public pricing and the authenticated /v1/models list.
-// The catalog determines media kinds; this plugin serves only image and video generation.
+// The catalog determines media kinds. Audio operations follow the separate docs snapshot below.
 // Prices use the platform’s 1:1 CNY accounting unit. Apply the fixed fee once to each upstream rate.
 // Retired profiles remain readable for historical tasks but cannot accept new submissions.
 // TinySnow Image 2 follows its Base64-only docs rather than the url capability.
@@ -331,7 +306,7 @@ const MODELS = {
     kind: "video",
     name: "Seedance 2.0 满血 933（HN）",
     icon: "Doubao.Color",
-    tags: ["image", "video", "audio", "per_request"],
+    tags: ["full", "720p", "per_request"],
     parameters: {
       prompt: { type: "string", required: true },
       duration: { type: "integer", default: 4, min: 4, max: 15, step: 1 },
@@ -341,7 +316,7 @@ const MODELS = {
       audios: { type: "array", constraints: { max_items: 3, url_schemes: ["https"] } },
       resolution: { type: "enum", default: "720p", values: ["720p"] },
     },
-    billing: { billing_unit: "request", price_per_request: 5.2 },
+    billing: { billing_unit: "request", resolution_prices: { "720p": 5.2 }, price_per_request: 5.2 },
   },
   "lec-s9-image-2": {
     kind: "image",
@@ -543,7 +518,7 @@ const MODELS = {
       aspect_ratio: { type: "enum", default: "16:9", values: ["16:9", "9:16", "21:9"] },
       images: { type: "array", required: true, constraints: { min_items: 1, max_items: 30, url_schemes: ["http", "https"], allow_data_url: true } },
       videos: { type: "array", constraints: { max_items: 10, url_schemes: ["http", "https"], allow_data_url: true } },
-      audios: { type: "array", constraints: { max_items: 10, url_schemes: ["http", "https"], allow_data_url: true, allow_data_url: true } },
+      audios: { type: "array", constraints: { max_items: 10, url_schemes: ["http", "https"], allow_data_url: true } },
       resolution: { type: "enum", default: "720p", values: ["720p"] },
     },
     billing: { billing_unit: "request", resolution_prices: { "720p": 4.2 } },
@@ -1762,22 +1737,6 @@ const MODELS = {
       resolution: { type: "enum", default: "720p", values: ["720p"] },
     },
     billing: { billing_unit: "second", resolution_prices: { "720p": 0.05 }, equivalent_second_price: 0.05 },
-  },
-  "lec-seedance-2-0-full-933-720p": {
-    kind: "video",
-    name: "Seedance 2.0 满血 933（HN）",
-    icon: "Doubao.Color",
-    tags: ["full", "720p", "per_request"],
-    parameters: {
-      prompt: { type: "string", required: true },
-      duration: { type: "integer", default: 4, min: 4, max: 15, step: 1 },
-      aspect_ratio: { type: "enum", default: "16:9", values: ["16:9", "9:16", "1:1"] },
-      images: { type: "array", constraints: { max_items: 9, url_schemes: ["https"] } },
-      videos: { type: "array", constraints: { max_items: 3, url_schemes: ["https"] } },
-      audios: { type: "array", constraints: { max_items: 3, url_schemes: ["https"] } },
-      resolution: { type: "enum", default: "720p", values: ["720p"] },
-    },
-    billing: { billing_unit: "request", resolution_prices: { "720p": 5.2 }, price_per_request: 5.2 },
   },
   "lec-seedance-2-0-fast-933-720p": {
     kind: "video",
@@ -3387,7 +3346,6 @@ const FIXED_VIDEO_OUTPUTS = {
   "lec-jw-magi-2-sec": { resolution: "1080p" },
   "lec-ap-minimax-h3": { resolution: "720p" },
   "lec-mg-magi-2": { resolution: "1080p" },
-  "lec-seedance-2-0-full-933-720p": { resolution: "720p" },
   "lec-ny-seedance-2-5": { resolution: "720p", duration: 30 },
   "lec-vg-minimax-h3-2k": { resolution: "1440p" },
   "lec-am-seedance-2-0-fast-dola": { resolution: "720p", duration: 15 },
@@ -4100,9 +4058,83 @@ for (const [wire, profile] of Object.entries(UPSTREAM_CATALOG_MODELS)) {
   MODELS[wire] = profile;
 }
 
+// LecAPI /api/media-models/catalog and /api/pricing, 2026-12-22.
+// Preserve the conditional rates and measured input surcharge on sync.
+const AUDIO_REFERENCES = {
+  audios: { type: "array", constraints: { max_items: 6, url_schemes: ["https"] } },
+  videos: { type: "array", constraints: { max_items: 1, url_schemes: ["https"] } },
+  images: { type: "array", constraints: { max_items: 1, url_schemes: ["https"] } },
+};
+const SEED_AUDIO_MODES = ["voice_text", "voice_translation", "music", "voice_video", "sound_fx"];
+const SUNO_VERSIONS = ["chirp-v2-xxl-alpha", "chirp-v3-0", "chirp-v3-5", "chirp-v3-5-tau", "chirp-v4", "chirp-v4-tau", "chirp-auk-turbo", "chirp-auk", "chirp-bluejay", "chirp-crow", "chirp-fenix"];
+const AUDIO_MODELS = {
+  "lec-ad-indextts-2": {
+    kind: "audio", displayName: "IndexTTS 2（AD）", icon: "BilibiliIndex", tags: ["full", "per_second"],
+    parameters: {
+      text: { type: "string", required: true, maxLength: 5000 },
+      reference_audio: { type: "string", required: true, constraints: { url_schemes: ["https"] } },
+      emotion_audio: { type: "string", constraints: { url_schemes: ["https"] } },
+      emotion_control: { type: "string", default: "same_as_reference" },
+      ...Object.fromEntries(["happy", "calm", "sad", "angry", "afraid", "disgusted", "surprised", "melancholic"]
+        .map(emotion => ["emo_" + emotion, { type: "number", min: 0, max: 1, default: 0 }])),
+      emo_random: { type: "boolean", default: false },
+    },
+    billing: { billing_unit: "second", equivalent_second_price: 0.003, minimum_billable_seconds: 4 },
+  },
+  "lec-tt-suno-music": {
+    kind: "audio", displayName: "Suno 音乐生成（TT）", icon: "Suno", tags: ["full", "per_request"],
+    parameters: {
+      prompt: { type: "string", maxLength: 5000 },
+      gpt_description_prompt: { type: "string", maxLength: 500 },
+      mv: { type: "enum", values: SUNO_VERSIONS, default: "chirp-crow" },
+      make_instrumental: { type: "boolean", default: false },
+      tags: { type: "string", maxLength: 1000 },
+      negative_tags: { type: "string", maxLength: 1000 },
+      title: { type: "string", maxLength: 80 },
+      task: { type: "enum", values: ["sound", "mashup_condition", "playlist_condition", "chop_sample_condition", "cover"] },
+      cover_clip_id: { type: "string" },
+      mashup_clip_ids: { type: "array", constraints: { max_items: 2 } },
+      sound_configs: { type: "object" },
+    },
+    billing: { billing_unit: "request", price_per_request: 0.45 },
+  },
+  "lec-mw-seed-audio-1-5": {
+    kind: "audio", displayName: "Seed Audio 1.5（MW）", icon: "Doubao.Color", tags: ["full", "per_request"],
+    parameters: {
+      prompt: { type: "string", required: true, maxLength: 10000 },
+      duration: { type: "integer", min: 4, max: 360, step: 1 },
+      ...AUDIO_REFERENCES,
+    },
+    billing: { billing_unit: "request", price_per_request: 1.8, reference_second_price: 0.06 },
+  },
+  "lec-gt-seed-audio-1-5": {
+    kind: "audio", displayName: "Seed Audio 1.5（官渠）", icon: "Doubao.Color", tags: ["full", "per_second"],
+    parameters: {
+      scenario: { type: "enum", values: ["text-reading", "omni-dubbing"], default: "omni-dubbing" },
+      prompt: { type: "string", required: true, maxLength: 10000 },
+      voice_id: { type: "string" },
+      ...AUDIO_REFERENCES,
+    },
+    billing: { billing_unit: "second", equivalent_second_price: 0.01, with_video_second_price: 0.06 },
+  },
+  "lec-mf-seed-audio-1-5": {
+    kind: "audio", displayName: "Seed Audio 1.5（MF）", icon: "Doubao.Color", tags: ["full", "per_request", "audio", "video"],
+    parameters: {
+      mode: { type: "enum", values: SEED_AUDIO_MODES, default: "music" },
+      prompt: { type: "string", required: true, maxLength: 9400 },
+      duration: { type: "integer", min: 0, max: 180 },
+      target_language: { type: "enum", values: ["ar", "zh", "cs", "da", "nl", "en", "fil", "fi", "fr", "de", "el", "hi", "hu", "id", "it", "ja", "ko", "ms", "no", "pl", "pt-BR", "pt-PT", "ro", "ru", "es-MX", "es-ES", "sv", "th", "tr", "vi"] },
+      audios: { type: "array", constraints: { max_items: 5, url_schemes: ["https"] } },
+      videos: AUDIO_REFERENCES.videos,
+    },
+    billing: { billing_unit: "request", mode_prices: { voice_text: 0.5, voice_translation: 0.5, music: 0.6, voice_video: 0.6, sound_fx: 0.6 } },
+  },
+};
+Object.assign(MODELS, AUDIO_MODELS);
+
 // One upstream media profile per public model. Retired rows remain available for polling.
 function validateLecAPIProfile(profile, wire, previous) {
-  if (!["image", "video"].includes(profile.kind) || !profile.parameters || !profile.billing || !Array.isArray(profile.tags))
+  if (!["image", "video", "audio"].includes(profile.kind) || !profile.parameters || !profile.billing || !Array.isArray(profile.tags))
     throw new Error("Missing model capability profile: " + wire);
   if (profile.retired) return;
   const { billing, parameters } = profile;
@@ -4110,8 +4142,17 @@ function validateLecAPIProfile(profile, wire, previous) {
   if (!["request", "second", "million_tokens", "image"].includes(billing.billing_unit)) throw new Error("Invalid billing unit: " + wire);
   if (previous && (profile.kind !== previous.kind || billing.billing_unit !== previous.billing.billing_unit))
     throw new Error("Use a new model ID when changing its protocol or billing unit: " + wire);
+  if (profile.kind === "audio") {
+    if (!["request", "second"].includes(billing.billing_unit)) throw new Error("Invalid audio billing unit");
+    if (billing.minimum_billable_seconds !== undefined) validateConfigBounds(1, billing.minimum_billable_seconds, wire);
+    if (billing.mode_prices && (!parameters.mode?.values?.includes(parameters.mode.default) ||
+        parameters.mode.values.some(mode => !Object.hasOwn(billing.mode_prices, mode)))) throw new Error("Missing audio mode price");
+    if (parameters.duration && (parameters.duration.type !== "integer" || !Number.isInteger(parameters.duration.max)))
+      throw new Error("Missing audio duration limits");
+  }
   for (const [name, parameter] of Object.entries(parameters)) {
-    if (!["string", "integer", "number", "boolean", "enum", "array"].includes(parameter.type)) throw new Error("Invalid parameter type: " + wire + "." + name);
+    if (!["string", "integer", "number", "boolean", "enum", "array"].includes(parameter.type) &&
+        !(wire === "lec-tt-suno-music" && name === "sound_configs" && parameter.type === "object")) throw new Error("Invalid parameter type: " + wire + "." + name);
     if (name === "duration" || name === "n") {
       const limit = name === "n" ? 128 : 3600;
       if (parameter.min !== undefined || parameter.max !== undefined)
@@ -4196,11 +4237,10 @@ for (const vendorModel of Object.keys(MODELS)) {
 }
 const IMAGE_NAMES = Object.keys(MODEL_MAPPING).filter((name) => MODELS[MODEL_MAPPING[name]].kind === "image");
 const VIDEO_NAMES = Object.keys(MODEL_MAPPING).filter((name) => MODELS[MODEL_MAPPING[name]].kind === "video");
+const AUDIO_NAMES = Object.keys(MODEL_MAPPING).filter((name) => MODELS[MODEL_MAPPING[name]].kind === "audio");
 const ASYNC_IMAGE_MODELS = Object.keys(MODELS).filter(wire => MODELS[wire].kind === "image" && MODELS[wire].asyncImage);
-const ASYNC_IMAGE_NAMES = ASYNC_IMAGE_MODELS.map((name) => PUBLIC_MODEL_NAMES[name]).filter(name => IMAGE_NAMES.includes(name));
-const SYNC_IMAGE_NAMES = IMAGE_NAMES.filter((name) => !ASYNC_IMAGE_NAMES.includes(name));
 const CONTAINERS = ["metadata", "extra", "parameters", "values"];
-const MEDIA_FIELDS = ["images", "videos", "audios", "documents", "first_frame", "last_frame", "start_image", "end_image"];
+const MEDIA_FIELDS = ["images", "videos", "audios", "documents", "first_frame", "last_frame", "start_image", "end_image", "reference_audio", "emotion_audio"];
 const QUANTITIES = ["n", "count", "batch_size", "batch_count", "num_images", "num_videos"];
 const RESOLUTIONS = ["unspecified", ...new Set(Object.values(MODELS).flatMap((model) => model.parameters.resolution?.values || []))];
 const VIDEO_USAGE_SCHEMA = {
@@ -4239,8 +4279,12 @@ const TOKEN_VIDEO_USAGE_SCHEMA = {
   ...VIDEO_USAGE_SCHEMA,
   tokens: { type: "number", unit: "token", description: { en: "Video generation token unit price", zh: "视频生成 Token 单价" } },
 };
+const AUDIO_USAGE_SCHEMA = {
+  requests: { type: "number", unit: "count", description: { en: "Audio generation request unit price", zh: "音频生成按次单价" } },
+  seconds: { type: "number", unit: "second", description: { en: "Audio generation unit price", zh: "音频生成单价" } },
+};
 
-function defaultExpression(profile, rates = []) {
+function defaultExpression(profile, catalogRates = []) {
   const billing = profile.billing;
   const quantity =
     profile.kind === "image"
@@ -4256,7 +4300,7 @@ function defaultExpression(profile, rates = []) {
     if (!Number.isFinite(price) || price < 0 || price > 1e9 || !Object.hasOwn(FEES, unit)) throw new Error("Invalid LecAPI price");
     const fee = profile.kind === "image" ? IMAGE_MODEL_FEE : FEES[unit];
     const sale = Number((price + fee).toFixed(12));
-    rates.push({ label, unit, cost: price, sale });
+    catalogRates.push({ label, unit, cost: price, sale });
     return sale;
   };
   const leaf = (name, price, referencePrice) => {
@@ -4278,6 +4322,16 @@ function defaultExpression(profile, rates = []) {
       ")"
     );
   };
+  if (profile.kind === "audio") {
+    if (billing.mode_prices) {
+      const modes = profile.parameters.mode.values;
+      return modes.map((mode, i) => (i === modes.length - 1 ? "" : 'u("mode") == ' + JSON.stringify(mode) + " ? ") +
+        leaf(mode, billing.mode_prices[mode])).join(" : ");
+    }
+    if (billing.with_video_second_price !== undefined)
+      return 'u("video_input") == "video" ? ' + leaf("with_video", billing.with_video_second_price) + " : " + leaf("without_video", billing.equivalent_second_price);
+    if (billing.reference_second_price !== undefined) return leaf("requests", billing.price_per_request, billing.reference_second_price);
+  }
   if (billing.upscale_prices) {
     const branches = [];
     for (const [algorithm, resolutions] of Object.entries(billing.upscale_prices)) {
@@ -4386,6 +4440,32 @@ function defaultExpression(profile, rates = []) {
 
 const PARAMETER_LABELS = {
   prompt: ["Prompt", "提示词"],
+  text: ["Speech text", "合成文本"],
+  reference_audio: ["Voice reference", "音色参考音频"],
+  emotion_audio: ["Emotion reference", "情绪参考音频"],
+  emotion_control: ["Emotion control", "情绪控制方式"],
+  emo_happy: ["Happiness", "喜悦强度"],
+  emo_calm: ["Calmness", "平静强度"],
+  emo_sad: ["Sadness", "悲伤强度"],
+  emo_angry: ["Anger", "愤怒强度"],
+  emo_afraid: ["Fear", "恐惧强度"],
+  emo_disgusted: ["Disgust", "厌恶强度"],
+  emo_surprised: ["Surprise", "惊讶强度"],
+  emo_melancholic: ["Melancholy", "忧郁强度"],
+  emo_random: ["Random emotion", "随机情绪"],
+  scenario: ["Speech scenario", "语音场景"],
+  voice_id: ["Voice ID", "音色 ID"],
+  target_language: ["Translation language", "翻译目标语言"],
+  mv: ["Suno version", "Suno 版本"],
+  make_instrumental: ["Instrumental only", "仅生成纯音乐"],
+  gpt_description_prompt: ["Music description", "音乐灵感描述"],
+  title: ["Song title", "歌曲标题"],
+  tags: ["Music styles", "音乐风格"],
+  negative_tags: ["Excluded styles", "排除的风格"],
+  task: ["Music task", "音乐任务"],
+  cover_clip_id: ["Original clip ID", "原曲 ID"],
+  mashup_clip_ids: ["Two clip IDs", "混音曲目 ID"],
+  sound_configs: ["Sound effect settings", "音效配置"],
   subjects: ["Subject names", "主体列表"],
   duration: ["Output duration", "生成时长"],
   aspect_ratio: ["Aspect ratio", "画面比例"],
@@ -4427,6 +4507,13 @@ const PARAMETER_LABELS = {
   draft_task_id: ["Draft task ID", "草稿任务编号"],
 };
 const PARAMETER_VALUE_LABELS = {
+  "text-reading": "文本朗读",
+  "omni-dubbing": "多模态配音",
+  voice_text: "文本配音",
+  voice_translation: "翻译配音",
+  voice_video: "视频配音",
+  music: "作曲",
+  sound_fx: "音效",
   auto: "自动",
   adaptive: "自适应",
   "-1": "智能时长",
@@ -4506,10 +4593,10 @@ function videoSpecs(name, profile) {
   return specs;
 }
 
-function modelDescription(profile, specs) {
+function modelDescription(profile) {
   const english = [],
     chinese = [];
-  const types = { string: "字符串类型", integer: "整数类型", number: "数字类型", boolean: "布尔类型", array: "数组类型" };
+  const types = { string: "字符串类型", integer: "整数类型", number: "数字类型", boolean: "布尔类型", array: "数组类型", object: "对象类型" };
   for (const [field, parameter] of Object.entries(profile.parameters)) {
     const labels = PARAMETER_LABELS[field] || [field, field];
     const en = [labels[0]],
@@ -4547,7 +4634,10 @@ function modelDescription(profile, specs) {
       en.push("true to enable, false to disable");
       zh.push("true 为开启，false 为关闭");
     }
-    if (parameter.default !== undefined) {
+    if (field === "scenario" && profile.kind === "audio" && profile.parameters.voice_id) {
+      en.push("omit for automatic selection", "text-reading needs voice_id, up to 300 characters and no reference media");
+      zh.push("省略时自动选择场景", "文本朗读需提供 voice_id，限 300 字且不能附带参考素材");
+    } else if (parameter.default !== undefined) {
       en.push("default " + parameter.default + (seconds ? " seconds" : ""));
       zh.push(
         "默认 " +
@@ -4555,6 +4645,18 @@ function modelDescription(profile, specs) {
           (PARAMETER_VALUE_LABELS[parameter.default] ? "（" + PARAMETER_VALUE_LABELS[parameter.default] + "）" : "") +
           (seconds ? " 秒" : "")
       );
+    }
+    if (field === "mode" && profile.billing.mode_prices) {
+      en.push("use audio for voice_text, video for voice_translation, both for voice_video and sound_fx, and no references for music");
+      zh.push("文本配音需参考音频，翻译配音需参考视频，视频配音和音效需同时提供音频和视频，作曲不使用参考素材");
+    }
+    if (field === "duration" && profile.billing.mode_prices) {
+      en.push("this range applies to music, voice_text accepts 2–120 seconds, omit for other modes");
+      zh.push("仅作曲使用此范围，文本配音支持 2–120 秒，其他模式请省略");
+    }
+    if (field === "prompt" && profile.kind === "audio" && profile.billing.reference_second_price) {
+      en.push("include narration or spoken dialogue");
+      zh.push("请提供旁白或角色台词");
     }
     const constraints = parameter.constraints || {};
     if (parameter.type === "array" && constraints.max_items !== undefined) {
@@ -4632,7 +4734,7 @@ function modelDescription(profile, specs) {
     english.push("Reference video input is billed by the second at the output resolution's rate, rounded up per clip");
     chinese.push("参考视频输入按秒计费，沿用输出分辨率的秒价，每段向上取整");
   }
-  if (profile.parameters.start_image || profile.ordered_frame_images || profile.parameters.mode?.values.includes("frames2video")) {
+  if (profile.parameters.start_image || profile.ordered_frame_images || profile.parameters.mode?.values?.includes("frames2video")) {
     // Publish the gateway fields alongside the native model parameters.
     for (const field of ["first_frame", "last_frame"]) {
       english.push(field + ": " + PARAMETER_LABELS[field][0] + ", public HTTPS URL");
@@ -4647,8 +4749,10 @@ function modelDescription(profile, specs) {
       chinese.push("edit 编辑与 extend 延长均须传入参考视频；draft_task_id 须为当前账户已完成的网关任务编号");
     }
   }
-  english.push("Reference materials are used in the order supplied");
-  chinese.push("参考素材按传入顺序使用，请保持顺序");
+  if (profile.kind !== "audio" || Object.keys(profile.parameters).some(name => MEDIA_FIELDS.includes(name))) {
+    english.push("Reference materials are used in the order supplied");
+    chinese.push("参考素材按传入顺序使用，请保持顺序");
+  }
   return { en: english.join("; "), zh: chinese.join("；") };
 }
 
@@ -4780,19 +4884,102 @@ function miniMaxH3Schedule(price, cap) {
     extra_image_price: { short: extra, long: extraLong } };
 }
 
+// LecAPI publishes the Seed Audio supplements in the operation notes when
+// the price feed has only the base rate. Reject an incomplete changed schedule.
+function upstreamAudioProfile(item, price, parameters) {
+  const op = item.operations[0], cap = op.fixed_capabilities;
+  const template = AUDIO_MODELS[item.id];
+  const unit = cap.billing_unit;
+  const tiers = price.price_tiers ?? [];
+  if (!["request", "second"].includes(unit) || !Array.isArray(tiers) ||
+      tiers.some(t => !Number.isFinite(t.model_price) || t.model_price <= 0 || (t.billing_unit && t.billing_unit !== unit))) return;
+  if (template && Object.keys(template.parameters).some(name => parameters[name]?.type !== template.parameters[name].type)) return;
+  if (template && template.billing.billing_unit !== unit) return;
+  if (cap.output_count !== undefined && cap.output_count !== (item.id === "lec-tt-suno-music" ? 2 : 1)) return;
+  for (const [name, param] of Object.entries(parameters)) {
+    if (["constructor", "prototype", ...CONTAINERS, ...QUANTITIES, "max_tokens", "max_output_tokens", "max_completion_tokens"].includes(name)) return;
+    if (param.type === "array" && !MEDIA_FIELDS.includes(name) && !(item.id === "lec-tt-suno-music" && name === "mashup_clip_ids")) return;
+    if (MEDIA_FIELDS.includes(name)) {
+      if (param.constraints?.allow_files || param.constraints?.allow_data_url || param.constraints?.url_schemes?.some(s => s !== "https")) return;
+      if (param.type === "array" && !Number.isSafeInteger(param.constraints?.max_items)) return;
+    }
+    const known = template?.parameters[name];
+    if (known?.required && !param.required) return;
+    if (known?.maxLength && !param.maxLength) param.maxLength = known.maxLength;
+  }
+  if (!parameters.text && !parameters.prompt) return;
+  if (parameters.duration) {
+    parameters.duration.min ??= cap.min_seconds ?? 1;
+    parameters.duration.max ??= cap.max_seconds;
+    if (parameters.duration.default === -1 && !parameters.duration.max) return;
+  }
+  const billing = { billing_unit: unit };
+  const base = price.model_price;
+  const extra = price.extra_billing;
+  const measuredVideo = item.id === "lec-mw-seed-audio-1-5";
+  if (extra && !(unit === "second" && extra.kind === "minimum_charge") &&
+      !(measuredVideo && extra.kind === "reference_video_surcharge" && extra.rounding === "measured")) return;
+  if (unit === "second") {
+    if (cap.price_windows?.some(window => window.price_per_second !== base)) return;
+    billing.equivalent_second_price = base;
+    const minimum = extra?.minimum_billable_seconds ?? cap.minimum_billable_seconds;
+    if (minimum != null) billing.minimum_billable_seconds = minimum;
+    const floor = extra?.minimum_price ?? cap.minimum_price;
+    if (floor != null && !(Number.isFinite(floor) && floor > 0 && floor <= minimum * base)) return;
+    if (item.id === "lec-ad-indextts-2" && !billing.minimum_billable_seconds) return;
+  } else {
+    billing.price_per_request = base;
+  }
+  // Both mode and reference-video tiers use machine-readable quality keys.
+  // Reject partial schedules, including a new mode without a matching quote.
+  if (item.id === "lec-mf-seed-audio-1-5" || item.id === "lec-gt-seed-audio-1-5") {
+    const byMode = item.id === "lec-mf-seed-audio-1-5";
+    const keys = byMode ? SEED_AUDIO_MODES : ["standard", "video_reference"];
+    if (tiers.length !== keys.length) return;
+    const rates = {};
+    for (const tier of tiers) {
+      if (tier.tier_type !== "quality" || !keys.includes(tier.quality) || Object.hasOwn(rates, tier.quality)) return;
+      rates[tier.quality] = tier.model_price;
+    }
+    if (byMode) {
+      const modes = parameters.mode.values;
+      if (modes.length !== keys.length || !keys.every(key => modes.includes(key)) || !Object.values(rates).includes(base)) return;
+      delete billing.price_per_request;
+      billing.mode_prices = rates;
+    } else {
+      if (rates.standard !== base) return;
+      billing.with_video_second_price = rates.video_reference;
+    }
+  } else {
+    if (tiers.some(t => t.model_price !== base)) return;
+    if (measuredVideo) {
+      const rates = extra?.prices_by_resolution ?? cap.reference_video_input_prices;
+      if (!Number.isFinite(rates?.default) || Object.keys(rates).length !== 1) return;
+      billing.reference_second_price = rates.default;
+    } else if (cap.reference_video_input_prices || cap.reference_second_price || cap.with_video_second_price || cap.mode_prices) return;
+  }
+  return {
+    kind: "audio", displayName: item.display_name || template?.displayName || normalizePublicModelId(item.id),
+    icon: item.provider?.icon || template?.icon || "text:A",
+    tags: (item.presentation?.tags || []).map(tag => tag.code), parameters, billing,
+  };
+}
+
 // Only documented media operations are eligible. Never import provider code, sample
 // payloads or pricing expressions. The account's /v1/models determines access.
 function upstreamMediaProfile(item, price, previous) {
   if (!Array.isArray(item.operations) || !Array.isArray(item.operations[0]?.parameters)) return;
   const [op] = item.operations;
   const video = item.kind === "video";
-  if (item.operations.length !== 1 || op.endpoint !== (video ? "/v1/videos" : "/v1/images/generations") ||
-      (op.execution_mode && op.execution_mode !== "async_task" && (video || op.execution_mode !== "sync"))) return;
+  const endpoints = { video: "/v1/videos", image: "/v1/images/generations", audio: "/v1/audios" };
+  if (item.operations.length !== 1 || op.endpoint !== endpoints[item.kind] ||
+      (op.execution_mode && op.execution_mode !== "async_task" && (item.kind !== "image" || op.execution_mode !== "sync"))) return;
+  if (item.kind === "audio" && (op.create_request === false || (op.name && op.name !== "audio_generation"))) return;
   const cap = op.fixed_capabilities;
   if (!cap || !Object.hasOwn(FEES, cap.billing_unit) || (previous && previous.kind !== item.kind)) return;
   if (cap.billing_unit !== "million_tokens" && (!Number.isFinite(price.model_price) || price.model_price <= 0)) return;
   if ((previous && previous.billing.billing_unit !== cap.billing_unit) ||
-      (video ? cap.billing_unit === "image" : !["image", "request"].includes(cap.billing_unit))) return;
+      (item.kind === "image" ? !["image", "request"].includes(cap.billing_unit) : cap.billing_unit === "image")) return;
   const parameters = {};
   for (const field of op.parameters) {
     if (field.name === "model") continue;
@@ -4805,6 +4992,7 @@ function upstreamMediaProfile(item, price, previous) {
     if (field.name === "n" && (!Number.isInteger(field.max) || field.max < 1 || field.max > 128)) return;
     parameters[field.name] = parameter;
   }
+  if (item.kind === "audio") return upstreamAudioProfile(item, price, parameters);
   const fixedOutput = {};
   if (!parameters.resolution && (cap.resolution || cap.allowed_resolutions?.length === 1)) {
     const value = cap.resolution || cap.allowed_resolutions[0];
@@ -4911,14 +5099,15 @@ function upstreamMediaProfile(item, price, previous) {
   return profile;
 }
 
-export function planLecAPISync(media, prices, ids) {
+export function planLecAPISync(media, prices, ids, publishedModels = Object.keys(MODEL_MAPPING)) {
   const available = new Set(ids);
+  const published = new Set(publishedModels);
   const quotes = new Map(prices.map(row => [row.model_name, row]));
   const rows = {}, skipped = [], seen = new Set();
   for (const item of media) {
     const wire = item.id;
     if (["__proto__", "constructor", "prototype"].includes(wire)) throw new Error("Invalid LecAPI ID");
-    if (!["video", "image"].includes(item.kind) || LEGACY_SEEDANCE_WIRE.test(wire)) continue;
+    if (!["video", "image", "audio"].includes(item.kind) || LEGACY_SEEDANCE_WIRE.test(wire)) continue;
     if (seen.has(wire)) throw new Error("Duplicate LecAPI model");
     seen.add(wire);
     if (!available.has(wire) || item.status !== "supported" || !item.availability?.routable || item.availability.visible === false) continue;
@@ -4947,8 +5136,13 @@ export function planLecAPISync(media, prices, ids) {
   }
   const count = Object.keys(rows).length;
   for (const wire of Object.values(MODEL_MAPPING)) {
-    if (rows[wire] || skipped.includes(wire)) continue;
-    if (available.has(wire) && !seen.has(wire)) { skipped.push(wire); continue; }
+    if (rows[wire]) continue;
+    if (available.has(wire) && !seen.has(wire)) skipped.push(wire);
+    if (skipped.includes(wire)) {
+      // Preserve a previously published quote, but don't activate a new audio
+      // model from the bundled defaults when its account quote is incomplete.
+      if (configuredModels[wire].kind !== "audio" || published.has(PUBLIC_MODEL_NAMES[wire]) || published.has(wire)) continue;
+    }
     rows[wire] = { ...configuredModels[wire], retired: true };
   }
   return { rows, skipped, count };
@@ -4968,7 +5162,13 @@ const MODEL_DEFAULTS = Object.fromEntries(
       const profile = MODELS[name];
       const displayName = profile.displayName ?? PUBLIC_DISPLAY_NAMES[publicModel] ?? profile.name ?? publicModel;
       const specs = profile.kind === "video" ? videoSpecs(name, profile) : [];
-      const defaults = { displayName, ...(specs.length ? { videoSpecs: specs } : {}), description: modelDescription(profile, specs), icon: profile.icon, tags: [...new Set(profile.tags)] };
+      const defaults = { displayName, ...(specs.length ? { videoSpecs: specs } : {}), description: modelDescription(profile), icon: profile.icon, tags: [...new Set(profile.tags)] };
+      if (profile.kind === "audio") {
+        defaults.tags = [...new Set(["audio-generation", ...defaults.tags])];
+        if (name.includes("seed-audio")) defaults.vendor = "ByteDance";
+        else if (name.includes("suno")) defaults.vendor = "Suno";
+        else if (name.includes("indextts")) defaults.vendor = "IndexTTS";
+      }
       if (profile.kind === "image") {
         const { resolution, image_size, images, action, n } = profile.parameters;
         const sizes = resolution?.values ?? image_size?.values ?? [null];
@@ -5013,13 +5213,13 @@ export const meta = {
   key: "lecapi",
   name: "LecAPI",
   icon: "text:LE",
-  version: modelConfigBook.version || "1.34.2",
+  version: modelConfigBook.version || "1.35.0",
   author: { name: "QuantumNous" },
   website: "https://api.lecapi.net/docs",
   baseUrl: "https://api.lecapi.net",
   description: {
-    en: "LecAPI image and video generation with model parameters, reference materials and published default pricing",
-    zh: "LecAPI 图片与视频生成，包含模型参数、参考素材要求及公开默认定价",
+    en: "LecAPI image, video and audio generation with model parameters, reference materials and published default pricing",
+    zh: "LecAPI 图片、视频与音频生成，包含模型参数、参考素材要求及公开默认定价",
   },
   requiredCapabilities: ["submit-no-retry@1", "media-duration@1"],
   upstreams: ["vendor", "new_api"],
@@ -5029,6 +5229,24 @@ export const meta = {
   usageSchema: VIDEO_USAGE_SCHEMA,
   usageProfiles: Object.entries(MODEL_MAPPING).map(([publicModel, name]) => {
       const profile = MODELS[name];
+      if (profile.kind === "audio") {
+        const billing = profile.billing;
+        const key = billing.billing_unit === "second" ? "seconds" : "requests";
+        const schema = { [key]: AUDIO_USAGE_SCHEMA[key] };
+        if (billing.reference_second_price) schema.reference_seconds = VIDEO_USAGE_SCHEMA.reference_seconds;
+        if (billing.with_video_second_price) schema.video_input = VIDEO_USAGE_SCHEMA.video_input;
+        if (billing.mode_prices) schema.mode = {
+          enum: profile.parameters.mode.values, description: { en: "Audio generation mode", zh: "音频生成模式" },
+          enumLabels: {
+            voice_text: { en: "Text dubbing", zh: "文本配音" },
+            voice_translation: { en: "Translated dubbing", zh: "翻译配音" },
+            music: { en: "Music", zh: "作曲" },
+            voice_video: { en: "Video dubbing", zh: "视频配音" },
+            sound_fx: { en: "Sound effects", zh: "音效" },
+          },
+        };
+        return { models: [publicModel], schema };
+      }
       const tokenPriced = profile.billing.billing_unit === "million_tokens";
       const schema = { ...(profile.kind === "image" ? IMAGE_USAGE_SCHEMA : tokenPriced ? TOKEN_VIDEO_USAGE_SCHEMA : VIDEO_USAGE_SCHEMA) };
       const resolution = profile.parameters.resolution;
@@ -5062,22 +5280,12 @@ export const meta = {
   protocols: [
     { name: "openai_video", models: VIDEO_NAMES },
     { name: "openai_image", models: IMAGE_NAMES },
-  ],
+  ].filter(claim => claim.models.length),
   routes: [
-    { method: "POST", path: "/lecapi/v1/videos", type: "submit", decode: "createVideo", render: "task" },
-    { method: "GET", path: "/lecapi/v1/videos/:task_id", type: "query", render: "task" },
-    {
-      method: "POST",
-      path: "/lecapi/v1/images/generations",
-      type: "submit",
-      decode: "createImage",
-      render: "task",
-      models: SYNC_IMAGE_NAMES,
-      retainResult: false,
-    },
-    { method: "POST", path: "/lecapi/v1/images/tasks", type: "submit", decode: "createImage", render: "task", models: ASYNC_IMAGE_NAMES },
-    { method: "GET", path: "/lecapi/v1/images/:task_id", type: "query", render: "task" },
-  ],
+    { method: "POST", path: "/v1/audios", type: "submit", action: "audio_generation", decode: "createAudio", render: "audioTask", models: AUDIO_NAMES },
+    { method: "GET", path: "/v1/audios/:task_id", type: "query", render: "audioTask" },
+    { method: "GET", path: "/v1/audios/:task_id/content", type: "query", render: "audioContent" },
+  ].filter(route => !route.models || route.models.length),
 };
 
 function modelProfile(ctx) {
@@ -5099,7 +5307,7 @@ function vendorModelName(name) {
 }
 
 function apiRoot(ctx) {
-  return ctx.baseUrl.replace(/\/+$/, "") + (ctx.upstream?.kind === "new_api" ? "/lecapi" : "");
+  return ctx.baseUrl.replace(/\/+$/, "");
 }
 
 function parameterScopes(input) {
@@ -5136,6 +5344,19 @@ function parameterValue(value, parameter, field) {
     if (value === "true") value = true;
     if (value === "false") value = false;
     if (typeof value !== "boolean") throw new Error(field + " must be a boolean");
+  } else if (parameter.type === "object" && field === "sound_configs") {
+    if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("sound_configs must be an object");
+    const settings = {
+      user_tempo: { type: "integer", min: 1, max: 400 },
+      user_key: { type: "string" },
+      user_loop: { type: "boolean" },
+    };
+    const config = {};
+    for (const key of Object.keys(value)) {
+      if (!Object.hasOwn(settings, key)) throw new Error("unsupported sound_configs field");
+      config[key] = parameterValue(value[key], settings[key], key);
+    }
+    return config;
   } else if (parameter.type === "array") {
     if (!Array.isArray(value)) value = [value];
     value = value.slice();
@@ -5211,6 +5432,61 @@ function materialValue(value, parameter, field) {
   return value;
 }
 
+function audioUsage(profile, body) {
+  const { vendorModel, billing } = profile;
+  const audios = body.audios?.length || 0, videos = body.videos?.length || 0, images = body.images?.length || 0;
+  if (vendorModel === "lec-tt-suno-music") {
+    const custom = body.title || body.tags;
+    if (body.gpt_description_prompt && custom) throw new Error("gpt_description_prompt cannot be combined with title or tags");
+    if (!body.prompt && !body.gpt_description_prompt && !body.task && !(custom && body.make_instrumental))
+      throw new Error("provide a prompt or a music description");
+    if ((!custom || body.task === "sound") && Array.from(body.prompt || "").length > 500) throw new Error("music description is too long");
+    if (body.sound_configs && body.task !== "sound") throw new Error("sound_configs requires task=sound");
+    const clip = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+    if (body.task === "cover" && !clip.test(body.cover_clip_id)) throw new Error("cover requires a clip UUID");
+    if (body.task === "mashup_condition" && (body.mashup_clip_ids?.length !== 2 || body.mashup_clip_ids.some(id => typeof id !== "string" || !clip.test(id))))
+      throw new Error("mashup requires two clip UUIDs");
+    if ((body.mashup_clip_ids && body.task !== "mashup_condition") || (body.cover_clip_id && body.task !== "cover"))
+      throw new Error("clip IDs do not match the requested task");
+  }
+  if (vendorModel === "lec-ad-indextts-2" && body.emotion_control !== "same_as_reference")
+    throw new Error("emotion_control must be same_as_reference");
+  if (vendorModel === "lec-gt-seed-audio-1-5") {
+    if (body.scenario === "text-reading" && (!body.voice_id || Array.from(body.prompt).length > 300 || audios || videos || images))
+      throw new Error("text-reading requires voice_id and up to 300 characters without references");
+    if (images && (audios || videos)) throw new Error("images cannot be combined with audio or video references");
+  }
+  if (vendorModel === "lec-mf-seed-audio-1-5") {
+    const mode = body.mode;
+    const needsAudio = ["voice_text", "voice_video", "sound_fx"].includes(mode);
+    const needsVideo = ["voice_translation", "voice_video", "sound_fx"].includes(mode);
+    if ((audios > 0) !== needsAudio || audios > 5 || videos !== Number(needsVideo)) throw new Error("reference materials do not match " + mode);
+    if (body.target_language && mode !== "voice_translation") throw new Error("target_language requires voice_translation");
+    if (body.duration !== undefined && (needsVideo || (mode === "voice_text" && (body.duration < 2 || body.duration > 120))))
+      throw new Error("duration is not supported for this mode or is outside its range");
+  }
+  const facts = {};
+  if (billing.billing_unit === "second") {
+    // Text-only speech has no requested duration. Estimate four characters
+    // per second until LecAPI reports the actual output length.
+    const duration = body.duration === -1 ? profile.parameters.duration.max : body.duration;
+    const estimate = duration ?? Math.ceil(Array.from(body.text || body.prompt || "").length / 4);
+    if (!Number.isSafeInteger(estimate) || estimate <= 0 || estimate > 3600) throw new Error("unsupported audio duration");
+    facts.seconds = Math.max(estimate, billing.minimum_billable_seconds ?? 1);
+  } else {
+    facts.requests = 1;
+  }
+  if (billing.mode_prices) facts.mode = body.mode;
+  if (billing.with_video_second_price) facts.video_input = videos ? "video" : "none";
+  if (billing.reference_second_price) {
+    if (videos > 1) throw new Error("only one video reference is supported");
+    const duration = videos ? utils.mediaDuration({ url: body.videos[0] }) : 0;
+    if (!Number.isFinite(duration) || (videos && duration <= 0) || duration > 3600) throw new Error("invalid reference video duration");
+    facts.reference_seconds = duration;
+  }
+  return facts;
+}
+
 // Building and reservation use this same final body. Nested quantities cannot
 // bypass validation, and channel mappings select the actual upstream rules.
 function submission(ctx, profile = modelProfile(ctx)) {
@@ -5253,7 +5529,7 @@ function submission(ctx, profile = modelProfile(ctx)) {
       }
       if (QUANTITIES.includes(field)) {
         const quantity = parameterValue(value, { type: "integer", min: 1, max: profile.kind === "image" ? profile.parameters.n?.max || 1 : 1 }, field);
-        if (profile.kind === "video") continue;
+        if (profile.kind !== "image") continue;
         if (requestedCount !== undefined && requestedCount !== quantity) throw new Error("conflicting image count parameters");
         requestedCount = quantity;
         if (profile.parameters.n) body.n = quantity;
@@ -5264,7 +5540,7 @@ function submission(ctx, profile = modelProfile(ctx)) {
       if (target === "first_frame" || target === "last_frame") {
         const nativeField = target === "first_frame" ? "start_image" : "end_image";
         if (profile.parameters[nativeField]) target = nativeField;
-        else if (profile.ordered_frame_images || profile.parameters.mode?.values.includes("frames2video")) {
+        else if (profile.ordered_frame_images || profile.parameters.mode?.values?.includes("frames2video")) {
           if (orderedFrames[target] !== undefined) throw new Error("duplicate " + target);
           orderedFrames[target] = materialValue(value, profile.parameters.images, target);
           continue;
@@ -5288,7 +5564,7 @@ function submission(ctx, profile = modelProfile(ctx)) {
         }
       }
       const parameter = profile.parameters[target];
-      if (!parameter) throw new Error(field + " is not supported by " + profile.publicModel);
+      if (!Object.hasOwn(profile.parameters, target)) throw new Error(field + " is not supported by " + profile.publicModel);
       if (MEDIA_FIELDS.includes(target)) {
         const items = parameter.type === "array" ? (Array.isArray(value) ? value : [value]) : [value];
         for (const item of items) (media[target] || (media[target] = [])).push(materialValue(item, parameter, target));
@@ -5339,10 +5615,13 @@ function submission(ctx, profile = modelProfile(ctx)) {
               : parameterValue(media[field], { type: "array", constraints: { max_items: 1 } }, field)[0];
       else if (parameter.required || parameter.constraints?.min_items) throw new Error(field + " is required");
     } else if (body[field] === undefined) {
+      // A missing scenario lets LecAPI select the appropriate voice mode.
+      if (capabilityModel === "lec-gt-seed-audio-1-5" && field === "scenario") continue;
       if (parameter.default !== undefined) body[field] = parameterValue(parameter.default, parameter, field);
       else if (parameter.required) throw new Error(field + " is required");
     }
   }
+  if (profile.kind === "audio") return { profile, body, facts: audioUsage(profile, body) };
   const imageCount = media.images?.length || 0,
     videoCount = media.videos?.length || 0,
     audioCount = media.audios?.length || 0;
@@ -5487,18 +5766,20 @@ export function buildSubmitRequest(ctx) {
     if (fixed?.resolution) delete request.body.resolution;
     if (fixed?.duration) delete request.body.duration;
   }
-  const path =
-    request.profile.kind === "image"
-      ? ctx.upstream?.kind === "new_api" && ASYNC_IMAGE_MODELS.includes(request.profile.vendorModel)
-        ? "/v1/images/tasks"
-        : "/v1/images/generations"
-      : "/v1/videos";
+  let path = "/v1/videos", action = "generate";
+  if (request.profile.kind === "audio") {
+    path = "/v1/audios";
+    action = "audio_generation";
+  } else if (request.profile.kind === "image") {
+    path = ctx.upstream?.kind === "new_api" && ASYNC_IMAGE_MODELS.includes(request.profile.vendorModel) ? "/v1/images/tasks" : "/v1/images/generations";
+    action = request.body.action || "imagine";
+  }
   return {
     url: apiRoot(ctx) + path,
     method: "POST",
     headers: { Authorization: "Bearer " + ctx.apiKey, "Content-Type": "application/json" },
     body: request.body,
-    action: request.profile.kind === "image" ? request.body.action || "imagine" : "generate",
+    action,
   };
 }
 
@@ -5506,6 +5787,7 @@ export function extractUsage(ctx) {
   const request = submission(ctx);
   if (ctx.usagePurpose === "billing_ratios")
     return request.profile.kind === "image" ? { requests: 1, image_count: request.outputCount } : { requests: 1 };
+  if (request.profile.kind === "audio") return request.facts;
   if (request.profile.kind === "image")
     return { requests: 1, image_count: request.outputCount, resolution: request.body.resolution || "unspecified", action: request.body.action || "imagine" };
   const facts = {
@@ -5570,21 +5852,42 @@ function imageEntries(value, allowRoot) {
   return entries;
 }
 
-function resultURL(value) {
+function resultURL(value, audio = false) {
   const body = responseObject(value);
   for (const candidate of [
     body.url,
     body.result_url,
-    body.video_url,
+    audio ? body.audio_url : body.video_url,
     body.download_url,
     body.metadata?.url,
+    audio ? body.metadata?.audio_url : body.video?.url,
     body.result?.url,
     body.output?.url,
-    body.video?.url,
   ]) {
     if (typeof candidate === "string" && /^https?:\/\/[^\s]+$/.test(candidate)) return candidate;
   }
   return "";
+}
+
+function audioDuration(body) {
+  const usage = body.usage ?? {}, metadata = body.metadata ?? {};
+  const duration = usage.output_audio_duration ?? usage.audio_duration ?? usage.audio_seconds ?? usage.duration_seconds ??
+    metadata.output_audio_duration ?? metadata.audio_duration ?? metadata.duration_seconds ?? metadata.duration ??
+    body.output_audio_duration ?? body.audio_duration ?? body.duration_seconds ?? body.seconds ?? body.duration;
+  if (typeof duration !== "number" && (typeof duration !== "string" || !/^\d+(?:\.\d+)?$/.test(duration))) return;
+  const seconds = Number(duration);
+  if (Number.isFinite(seconds) && seconds > 0 && seconds <= 3600) return seconds;
+}
+
+function hasAudioResult(body) {
+  if (body.object && body.object !== "audio") return false;
+  if (resultURL(body, true)) return true;
+  // A chained gateway can return an authenticated, relative artifact link.
+  // Downloads still use the configured upstream and its audio content route.
+  if (body.object === "audio" && typeof body.id === "string" && /^task_[A-Za-z0-9_-]+$/.test(body.id) &&
+      body.url === "/v1/tasks/" + body.id + "/artifacts/audio-1/content") return true;
+  const clips = body.metadata?.clips;
+  return Array.isArray(clips) && clips.some(clip => clip && typeof clip === "object" && !Array.isArray(clip) && resultURL(clip, true));
 }
 
 function signedURLTimestamp(value) {
@@ -5675,8 +5978,9 @@ export function parseTaskResult(ctx, response) {
   if (!status) return { status: "UNKNOWN", reason: "Unrecognized LecAPI task status" };
   if (status === "FAILURE" || body.success === false) return lecapiTaskFailure(response, body);
   if (status === "SUCCESS") {
-    const images = imageEntries(response, modelProfile(ctx).kind === "image");
-    if (!images.length && !resultURL(response)) return { status: "FAILURE", reason: "LecAPI completed without a deliverable" };
+    const kind = modelProfile(ctx).kind;
+    const delivered = kind === "audio" ? hasAudioResult(body) : imageEntries(response, kind === "image").length || resultURL(response);
+    if (!delivered) return { status: "FAILURE", reason: "LecAPI completed without a deliverable" };
     return { status: "SUCCESS", progress: "100%" };
   }
   const progress = Number(String(body.progress ?? "").replace(/%$/, ""));
@@ -5693,19 +5997,28 @@ export function parseSubmitResponse(ctx, response) {
     };
   const id = response.body.object === "lecapi.task" ? response.body.id : body.id || body.task_id || body.metadata?.task_id;
   const profile = modelProfile(ctx);
-  const images = imageEntries(response.body, profile.kind === "image");
+  const images = profile.kind === "audio" ? [] : imageEntries(response.body, profile.kind === "image");
   const hasUpstreamTaskId = typeof id === "string" && !!id.trim();
   const state = {
     kind: profile.kind,
-    queryable: hasUpstreamTaskId && (profile.kind === "video" || ASYNC_IMAGE_MODELS.includes(profile.vendorModel)),
+    queryable: hasUpstreamTaskId && (profile.kind !== "image" || ASYNC_IMAGE_MODELS.includes(profile.vendorModel)),
   };
+  if (profile.kind === "audio") {
+    state.audioModel = profile.vendorModel;
+    state.minimumSeconds = profile.billing.minimum_billable_seconds ?? 1;
+  }
   if (profile.billing.upscale_prices) state.settleOutputDuration = true;
   const rawStatus = response.body.object === "lecapi.task" ? response.body.status : body.status;
   if (["failed", "failure", "cancelled", "canceled"].includes(String(rawStatus || "").toLowerCase())) {
     const taskId = typeof id === "string" && id.trim() ? id : ctx.publicTaskId || utils.uuid();
     return { taskId: taskId, taskData: response.body, immediate: lecapiTaskFailure(response.body, body), state: state };
   }
+  if (profile.kind === "audio" && !hasUpstreamTaskId) throw new Error("LecAPI did not return an audio task ID");
   const terminalSuccess = ["completed", "succeeded", "success"].includes(String(rawStatus || "").toLowerCase());
+  // The host's video creation receipt can omit the result URL even when
+  // complete. Query it once through the standard retrieval endpoint.
+  if (terminalSuccess && hasUpstreamTaskId && ctx.upstream?.kind === "new_api" && profile.kind === "video" && !resultURL(body))
+    return { taskId: id, taskData: response.body, state };
   if (terminalSuccess || (images.length && !rawStatus)) {
     const taskId = typeof id === "string" && id.trim() ? id : ctx.publicTaskId || utils.uuid();
     const immediate = images.length ? { status: "SUCCESS", progress: "100%" } : parseTaskResult({ ...ctx, taskId: taskId }, response.body);
@@ -5716,11 +6029,13 @@ export function parseSubmitResponse(ctx, response) {
 }
 
 export function buildQueryRequest(ctx) {
-  // LecAPI exposes its asynchronous media task IDs through the video task API.
-  // A chained gateway uses this plugin's image/video native query wrapper.
-  const image = ctx.upstream?.kind === "new_api" && modelProfile(ctx).kind === "image";
+  // Asynchronous images use the video query API on LecAPI itself.
+  const kind = ctx.state?.kind || modelProfile(ctx).kind;
+  let path = "/v1/videos/";
+  if (kind === "audio") path = "/v1/audios/";
+  else if (kind === "image" && ctx.upstream?.kind === "new_api") path = "/v1/images/tasks/";
   return {
-    url: apiRoot(ctx) + (image ? "/v1/images/" : "/v1/videos/") + encodeURIComponent(ctx.taskId),
+    url: apiRoot(ctx) + path + encodeURIComponent(ctx.taskId),
     method: "GET",
     headers: { Authorization: "Bearer " + ctx.apiKey },
   };
@@ -5730,6 +6045,12 @@ export function extractUsageOnComplete(ctx, result, response) {
   if (result.status !== "SUCCESS") return {};
   const body = responseObject(response),
     profile = modelProfile(ctx);
+  if (profile.kind === "audio") {
+    if (profile.billing.billing_unit !== "second") return {};
+    const seconds = audioDuration(body);
+    if (seconds === undefined) return {};
+    return { seconds: Math.max(ctx.state?.minimumSeconds ?? profile.billing.minimum_billable_seconds ?? 1, Math.ceil(seconds)) };
+  }
   if (profile.kind === "image") {
     const entries = imageEntries(response, true);
     const count = Math.max(entries.filter((entry) => entry.url).length, entries.filter((entry) => entry.b64_json).length);
@@ -5767,6 +6088,13 @@ export function extractUsageOnSubmit(ctx, response) {
 export function listArtifacts(task) {
   if (task.status !== "SUCCESS") return [];
   const body = responseObject(task.data);
+  const audioModel = task.state?.audioModel || vendorModelName(body.model);
+  if (task.action === "audio_generation" || task.state?.kind === "audio" || MODELS[audioModel]?.kind === "audio") {
+    if (!hasAudioResult(body)) return [];
+    const suno = audioModel === "lec-tt-suno-music";
+    const mimeType = suno ? "audio/mp4" : audioModel === "lec-ad-indextts-2" ? "audio/wav" : "audio/mpeg";
+    return (suno ? [1, 2] : [1]).map(index => ({ key: "audio-" + index, type: "audio", mimeType }));
+  }
   const imageTask = ["imagine", "edits", "blend", "hd_upscale"].includes(task.action) || MODELS[vendorModelName(body.model)]?.kind === "image";
   const entries = imageEntries(task.data, imageTask);
   if (entries.length)
@@ -5782,12 +6110,21 @@ export function listArtifacts(task) {
 }
 
 export function buildContentRequest(ctx) {
+  const profile = modelProfile(ctx);
+  if (profile.kind === "audio") {
+    const suno = profile.vendorModel === "lec-tt-suno-music";
+    if (!ctx.upstreamTaskId || (ctx.artifactKey !== "audio-1" && !(suno && ctx.artifactKey === "audio-2"))) throw new Error("artifact_not_found");
+    // The authenticated content endpoint stays usable after the signed URL
+    // expires. Only the configured channel receives credentials.
+    const query = buildQueryRequest({ ...ctx, taskId: ctx.upstreamTaskId });
+    query.url += "/content" + (suno ? "?clip=" + ctx.artifactKey.slice(-1) : "");
+    return query;
+  }
   const image = /^image-(b64-)?([1-9]\d*)$/.exec(ctx.artifactKey);
   if (!image && ctx.artifactKey !== "video") throw new Error("artifact_not_found");
   let data = ctx.data;
   // Before state was persisted, synchronous images could inherit the gateway ID.
   // Legacy rows need a distinct provider ID or a matching stored task ID to refresh.
-  const profile = modelProfile(ctx);
   const storedResponse = data && typeof data === "object" && !Array.isArray(data) ? data : {};
   const storedTaskId =
     storedResponse.object === "lecapi.task"
@@ -5827,7 +6164,7 @@ export function buildContentRequest(ctx) {
   return { url: url, method: "GET", credentialless: true };
 }
 
-function decodeRequest(ctx, kind, nativeRoute) {
+function decodeRequest(ctx, kind) {
   if (!ctx.body || !["json", "multipart"].includes(ctx.body.kind)) throw new Error("JSON or multipart body required");
   let body;
   if (ctx.body.kind === "json") {
@@ -5856,7 +6193,7 @@ function decodeRequest(ctx, kind, nativeRoute) {
   if (vendorModel && MODELS[vendorModel].kind !== kind) throw new Error("model does not support this media endpoint");
   // Image response_format belongs to the host presenter. The vendor still
   // receives its documented default; the host converts URLs when requested.
-  if (!nativeRoute && kind === "image") delete body.response_format;
+  if (kind === "image") delete body.response_format;
   const origins = [];
   for (const scope of parameterScopes(body))
     for (const field of ["original_task_id", "source_task_id", "draft_task_id"]) {
@@ -5868,21 +6205,38 @@ function decodeRequest(ctx, kind, nativeRoute) {
   return { kind: "submit", model: model, requestBody: body, ...(origins.length ? { originTaskIds: origins } : {}) };
 }
 
-function nativeTask(ctx, task) {
-  const status =
-    { NOT_START: "queued", SUBMITTED: "queued", QUEUED: "queued", IN_PROGRESS: "in_progress", SUCCESS: "completed", FAILURE: "failed" }[task.status] ||
-    "unknown";
-  const model = ctx.model || task.properties?.origin_model_name;
-  const output = publicResponse(task.data || {});
-  if (typeof model === "string") output.model = PUBLIC_MODEL_NAMES[vendorModelName(model)] || model;
-  return {
-    object: "lecapi.task",
-    id: task.task_id,
-    status: status,
-    progress: task.progress,
-    output: output,
-    ...(task.fail_reason ? { error: { message: task.fail_reason } } : {}),
+const PUBLIC_STATUS = { NOT_START: "queued", SUBMITTED: "queued", QUEUED: "queued", IN_PROGRESS: "in_progress", SUCCESS: "completed", FAILURE: "failed" };
+
+function nativeAudioTask(ctx, task) {
+  const body = responseObject(task.data || {});
+  const model = ctx.body?.value?.model || body.model;
+  const wire = vendorModelName(model);
+  if ((wire && MODELS[wire].kind !== "audio") || (body.object && body.object !== "audio")) return { __status: 404 };
+  const reply = {
+    object: "audio", id: task.task_id, task_id: task.task_id,
+    model: PUBLIC_MODEL_NAMES[wire] || model,
+    status: PUBLIC_STATUS[task.status] || "unknown", progress: Number.parseInt(task.progress, 10) || 0,
+    created_at: task.created_at,
   };
+  if (task.fail_reason) reply.error = { message: task.fail_reason };
+  if (task.status !== "SUCCESS") return reply;
+  reply.completed_at = task.finished_at || body.completed_at;
+  const duration = audioDuration(body);
+  if (duration !== undefined) reply.duration = duration;
+  // Project only gateway URLs. The vendor's short-lived signed paths contain
+  // private task IDs, including in nested Suno clip objects.
+  const clips = body.metadata?.clips;
+  const count = ctx.artifacts?.["audio-2"] || wire === "lec-tt-suno-music" ? 2 : 1;
+  const tracks = [];
+  for (let index = 1; index <= count; index++) {
+    const key = "audio-" + index;
+    const url = ctx.artifacts?.[key]?.url || "/v1/tasks/" + encodeURIComponent(task.task_id) + "/artifacts/" + key + "/content";
+    const clip = clips?.[index - 1] ?? {};
+    tracks.push({ url, title: clip.title, duration: audioDuration(clip) });
+  }
+  reply.url = reply.result_url = tracks[0].url;
+  reply.metadata = { url: reply.url, ...(count > 1 ? { clips: tracks } : {}) };
+  return reply;
 }
 
 // Presenters translate only model identity fields. IDs, signed media URLs and
@@ -5901,14 +6255,26 @@ function publicResponse(value) {
 }
 
 export const native = {
-  createVideo: (ctx) => decodeRequest(ctx, "video", true),
-  createImage: (ctx) => decodeRequest(ctx, "image", true),
-  task: nativeTask,
+  createAudio: (ctx) => decodeRequest(ctx, "audio"),
+  audioTask: nativeAudioTask,
+  audioContent(ctx, task) {
+    const clips = ctx.query?.clip ?? ["1"];
+    if (clips.length !== 1 || !["1", "2"].includes(clips[0])) return { __status: 400 };
+    if (task.status !== "SUCCESS") return { __status: 404 };
+    const key = "audio-" + clips[0];
+    const artifact = ctx.artifacts?.[key];
+    if (artifact?.type === "audio" && artifact.url) return { __status: 302, __headers: { Location: artifact.url } };
+    // With no public base URL, keep the redirect on the authenticated gateway.
+    const body = responseObject(task.data || {});
+    const wire = vendorModelName(body.model);
+    if (body.object !== "audio" || !hasAudioResult(body) || (clips[0] === "2" && wire !== "lec-tt-suno-music")) return { __status: 404 };
+    return { __status: 302, __headers: { Location: "/v1/tasks/" + encodeURIComponent(task.task_id) + "/artifacts/" + key + "/content" } };
+  },
 };
 
-export const protocols = {
+const mediaProtocols = {
   openai_video: {
-    decodeRequest: (ctx) => decodeRequest(ctx, "video", false),
+    decodeRequest: (ctx) => decodeRequest(ctx, "video"),
     render: (ctx, task) => {
       const body = publicResponse(responseObject(task.data || {}));
       if (typeof ctx.model === "string") body.model = PUBLIC_MODEL_NAMES[vendorModelName(ctx.model)] || ctx.model;
@@ -5916,7 +6282,8 @@ export const protocols = {
     },
   },
   openai_image: {
-    decodeRequest: (ctx) => decodeRequest(ctx, "image", false),
+    decodeRequest: (ctx) => decodeRequest(ctx, "image"),
     render: (ctx, task) => ({ data: imageEntries(task.data, true), ...(task.data?.created ? { created: task.data.created } : {}) }),
   },
 };
+export const protocols = Object.fromEntries(meta.protocols.map(({ name }) => [name, mediaProtocols[name]]));

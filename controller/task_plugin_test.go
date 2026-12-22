@@ -22,6 +22,8 @@ import (
 	"github.com/QuantumNous/new-api/pkg/jsplugin"
 	perfmetrics "github.com/QuantumNous/new-api/pkg/perf_metrics"
 	"github.com/QuantumNous/new-api/plugins"
+	"github.com/QuantumNous/new-api/relay"
+	relayconstant "github.com/QuantumNous/new-api/relay/constant"
 	"github.com/QuantumNous/new-api/setting"
 	"github.com/QuantumNous/new-api/setting/billing_setting"
 	"github.com/QuantumNous/new-api/setting/config"
@@ -2475,6 +2477,121 @@ func TestLecAPISyncPricing(t *testing.T) {
 	assert.NotContains(t, plan.Rows, minimax)
 }
 
+func TestLecAPIAudioSyncPreservesConditionalRates(t *testing.T) {
+	setupTaskPluginControllerTest(t)
+	state, err := activeTaskModelConfig(t.Context(), "lecapi")
+	require.NoError(t, err)
+	const gt, mw, mf = "lec-gt-seed-audio-1-5", "lec-mw-seed-audio-1-5", "lec-mf-seed-audio-1-5"
+	ids := []string{gt, mw, mf}
+	prompt := gin.H{"name": "prompt", "type": "string", "required": true}
+	audios := gin.H{"name": "audios", "type": "array", "constraints": gin.H{"max_items": 5}}
+	videos := gin.H{"name": "videos", "type": "array", "constraints": gin.H{"max_items": 1}}
+	images := gin.H{"name": "images", "type": "array", "constraints": gin.H{"max_items": 1}}
+	modes := []string{"music", "voice_translation", "sound_fx", "voice_text", "voice_video"}
+	var media, prices []gin.H
+	for _, wire := range ids {
+		params := []gin.H{prompt, audios, videos}
+		cap := gin.H{"billing_unit": "request"}
+		quote := gin.H{"model_name": wire}
+		switch wire {
+		case gt:
+			params = append(params, images, gin.H{"name": "voice_id", "type": "string"}, gin.H{"name": "scenario", "type": "enum", "values": []string{"text-reading", "omni-dubbing"}})
+			cap["billing_unit"] = "second"
+			quote["model_price"] = 0.02
+			quote["price_tiers"] = []gin.H{
+				{"tier_type": "quality", "quality": "standard", "model_price": 0.02},
+				{"tier_type": "quality", "quality": "video_reference", "model_price": 0.08},
+			}
+		case mw:
+			params = append(params, images, gin.H{"name": "duration", "type": "integer", "min": 4, "max": 360})
+			quote["model_price"] = 2.0
+			quote["extra_billing"] = gin.H{"kind": "reference_video_surcharge", "rounding": "measured", "prices_by_resolution": gin.H{"default": 0.07}}
+		case mf:
+			params = append(params, gin.H{"name": "duration", "type": "integer", "min": 0, "max": 180},
+				gin.H{"name": "target_language", "type": "enum", "values": []string{"en", "zh"}},
+				gin.H{"name": "mode", "type": "enum", "default": "music", "values": modes})
+			quote["model_price"] = 0.4
+			var tiers []gin.H
+			for _, mode := range modes {
+				rate := 0.7
+				if mode == "voice_translation" || mode == "voice_text" {
+					rate = 0.4
+				}
+				tiers = append(tiers, gin.H{"tier_type": "quality", "quality": mode, "model_price": rate})
+			}
+			quote["price_tiers"] = tiers
+		}
+		media = append(media, gin.H{"id": wire, "kind": "audio", "status": "supported", "availability": gin.H{"routable": true},
+			"operations": []gin.H{{"endpoint": "/v1/audios", "parameters": params, "fixed_capabilities": cap}}})
+		prices = append(prices, quote)
+	}
+	var plan struct {
+		Rows    map[string]common.RawMessage
+		Skipped []string
+	}
+	require.NoError(t, state.Loaded.Engine.CallInto(t.Context(), &plan, "planLecAPISync", media, prices, ids))
+	var edits []taskModelConfigEdit
+	for _, wire := range ids {
+		require.Contains(t, plan.Rows, wire)
+		edits = append(edits, taskModelConfigEdit{Table: "models", ID: wire, Value: plan.Rows[wire]})
+	}
+	preview, _, err := prepareTaskModelConfig(t.Context(), state, edits)
+	require.NoError(t, err)
+	for _, tc := range []struct {
+		id    string
+		facts map[string]any
+		cost  float64
+	}{
+		{gt, gin.H{"video_input": "video", "seconds": 2}, 0.18},
+		{gt, gin.H{"video_input": "none", "seconds": 2}, 0.06},
+		{mw, gin.H{"requests": 1, "reference_seconds": 3.5}, 2.38},
+		{mf, gin.H{"requests": 1, "mode": "voice_translation"}, 0.5},
+		{mf, gin.H{"requests": 1, "mode": "music"}, 0.8},
+	} {
+		defaults := preview.State.Meta.ModelDefaults[strings.TrimPrefix(tc.id, "lec-")]
+		amount, _, err := billingexpr.RunExprWithRequest(defaults.BillingExpr, billingexpr.TokenParams{}, billingexpr.RequestInput{Usage: tc.facts})
+		require.NoError(t, err)
+		assert.InDelta(t, tc.cost, amount, 1e-9, tc.id)
+	}
+	prices[0]["price_tiers"] = prices[0]["price_tiers"].([]gin.H)[:1]
+	prices[1]["extra_billing"].(gin.H)["rounding"] = "unknown"
+	prices[2]["price_tiers"] = prices[2]["price_tiers"].([]gin.H)[:4]
+	plan.Rows = nil
+	require.NoError(t, preview.State.Loaded.Engine.CallInto(t.Context(), &plan, "planLecAPISync", media, prices, ids))
+	for _, wire := range ids {
+		assert.Contains(t, plan.Skipped, wire)
+		assert.NotContains(t, plan.Rows, wire)
+	}
+}
+
+func TestLecAPIAudioTaskUsesAudioQueryOnly(t *testing.T) {
+	task := setupGenericTaskTest(t)
+	task.Platform, task.Action = "lecapi", "audio_generation"
+	task.PrivateData.Execution = &model.TaskExecutionSnapshot{RequestPath: "/v1/audios"}
+	task.SetData(gin.H{"object": "audio", "model": "lec-tt-suno-music", "url": "https://provider.invalid/private.m4a"})
+	require.NoError(t, model.DB.Save(task).Error)
+
+	recorder := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(recorder)
+	c.Set("id", task.UserId)
+	c.Params = gin.Params{{Key: "task_id", Value: task.TaskID}}
+	c.Request = httptest.NewRequest(http.MethodGet, "/v1/videos/"+task.TaskID, nil)
+	failure := relay.RelayTaskFetch(c, relayconstant.RelayModeVideoFetchByID)
+	require.NotNil(t, failure)
+	assert.Equal(t, "task_not_exist", failure.Code)
+	assert.NotContains(t, recorder.Body.String(), "private.m4a")
+	c.Request = httptest.NewRequest(http.MethodGet, "/v1/videos/"+task.TaskID+"/content", nil)
+	VideoProxy(c)
+	assert.Equal(t, http.StatusNotFound, recorder.Code)
+
+	snapshot, path, err := buildDashboardTaskQueryResponse(c, task)
+	require.NoError(t, err)
+	require.NotNil(t, snapshot)
+	assert.Equal(t, "/v1/audios/"+task.TaskID, path)
+	assert.Contains(t, string(snapshot.Body), "audio-2")
+	assert.NotContains(t, string(snapshot.Body), "private.m4a")
+}
+
 func TestLecAPIMonitorRejectsRemoteHTTP(t *testing.T) {
 	channel := &model.Channel{BaseURL: common.GetPointer("http://example.com")}
 	_, err := newLecAPIClient(channel)
@@ -2494,6 +2611,8 @@ func TestLecAPIMonitorDatabaseMatrix(t *testing.T) {
 			require.NoError(t, err)
 			const wire = "lec-example-qn-2-5"
 			const public = "example-seedance-2-5"
+			const audioWire = "lec-example-speech"
+			const audio = "example-speech"
 			const existing = "lec-mg-qn-2-5"
 			previousPrices, err := common.Marshal(billing_setting.GetPluginBillingExprCopy())
 			require.NoError(t, err)
@@ -2544,6 +2663,24 @@ func TestLecAPIMonitorDatabaseMatrix(t *testing.T) {
 					return
 				}
 				var rows []gin.H
+				if step != 2 {
+					switch r.URL.Path {
+					case "/v1/models":
+						rows = append(rows, gin.H{"id": audioWire})
+					case "/api/media-models/catalog":
+						rows = append(rows, gin.H{
+							"id": audioWire, "kind": "audio", "display_name": "Example Speech", "status": "supported",
+							"availability": gin.H{"routable": true},
+							"operations": []gin.H{{
+								"name": "audio_generation", "endpoint": "/v1/audios", "execution_mode": "async_task",
+								"parameters":         []gin.H{{"name": "text", "type": "string", "required": true}},
+								"fixed_capabilities": gin.H{"billing_unit": "second"},
+							}},
+						})
+					case "/api/pricing":
+						rows = append(rows, gin.H{"model_name": audioWire, "model_price": 0.03 + float64(step)/100})
+					}
+				}
 				for _, id := range []string{existing, wire} {
 					if id == wire && step == 2 {
 						continue
@@ -2615,8 +2752,21 @@ func TestLecAPIMonitorDatabaseMatrix(t *testing.T) {
 			require.NoError(t, err)
 			require.True(t, state.Enabled)
 			assert.Contains(t, state.Added, public)
+			assert.Contains(t, state.Added, audio)
 			loaded, ok := jsplugin.DefaultRegistry.Get("lecapi")
 			require.True(t, ok)
+			assert.Contains(t, loaded.Meta.ModelDefaults[audio].BillingExpr, "0.04")
+			assert.NotContains(t, loaded.Meta.Models, "tt-suno-music", "no account quote for the bundled Suno model")
+			binding, ok := jsplugin.DefaultRegistry.Generation().LookupDeclaredRoute("POST", "/v1/audios")
+			require.True(t, ok)
+			assert.Contains(t, binding.Route.Models, audio)
+			var speech struct {
+				URL  string
+				Body map[string]any
+			}
+			require.NoError(t, loaded.Engine.CallInto(t.Context(), &speech, "buildSubmitRequest", gin.H{"model": audio, "baseUrl": server.URL, "requestBody": gin.H{"text": "Hello"}}))
+			assert.Equal(t, server.URL+"/v1/audios", speech.URL)
+			assert.Equal(t, map[string]any{"model": audioWire, "text": "Hello"}, speech.Body)
 			assert.Equal(t, "Seedance 2.5（EXAMPLE）", loaded.Meta.ModelDefaults[public].DisplayName)
 			assert.Contains(t, loaded.Meta.ModelDefaults[public].BillingExpr, "4.6")
 			var request struct{ Body map[string]any }
@@ -2626,6 +2776,19 @@ func TestLecAPIMonitorDatabaseMatrix(t *testing.T) {
 			updated, err := model.GetChannelById(ch.Id, false)
 			require.NoError(t, err)
 			assert.Contains(t, updated.GetModels(), public)
+			assert.Contains(t, updated.GetModels(), audio)
+			var catalog struct {
+				Data struct {
+					Models []lecAPICatalogRow
+				}
+			}
+			modelManagementRequest(t, GetLecAPIMonitor, "GET", "/monitor", nil, &catalog)
+			require.True(t, slices.ContainsFunc(catalog.Data.Models, func(row lecAPICatalogRow) bool {
+				return row.ID == audio && row.Upstream == audioWire && row.Kind == "audio" && row.Name == "Example Speech"
+			}))
+			model.GetPricing()
+			assert.Equal(t, []constant.EndpointType{constant.EndpointTypeAudioGeneration}, model.GetModelSupportEndpointTypes(audio))
+			assert.NotContains(t, model.GetModelSupportEndpointTypes(public), constant.EndpointTypeAudioGeneration)
 			assert.NotContains(t, updated.GetModels(), "sd25-720p-per-video-4")
 			before := loaded.Meta.Version
 			assert.Equal(t, int64(604800), state.Interval)
@@ -2758,15 +2921,20 @@ func TestLecAPIMonitorDatabaseMatrix(t *testing.T) {
 				case 1:
 					require.Empty(t, state.Problem)
 					assert.Contains(t, state.Updated, public)
+					assert.Contains(t, state.Updated, audio)
+					assert.Contains(t, loaded.Meta.ModelDefaults[audio].BillingExpr, "0.05")
 					assert.Contains(t, loaded.Meta.ModelDefaults[public].BillingExpr, "5.6")
 				case 2:
 					require.Empty(t, state.Problem)
 					assert.Contains(t, state.Removed, public)
+					assert.Contains(t, state.Removed, audio)
+					assert.NotContains(t, loaded.Meta.Models, audio)
 					assert.NotContains(t, state.metrics, public)
 					assert.NotContains(t, loaded.Meta.Models, public)
 					updated, err = model.GetChannelById(ch.Id, false)
 					require.NoError(t, err)
 					assert.NotContains(t, updated.GetModels(), public)
+					assert.NotContains(t, updated.GetModels(), audio)
 				}
 			}
 			unchanged, err := model.GetChannelById(other.Id, false)

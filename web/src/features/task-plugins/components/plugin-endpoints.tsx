@@ -86,7 +86,11 @@ function EndpointRow(props: {
  */
 function keyAddress(pluginKey: string | undefined, path: string) {
   const first = path.split('/')[1] ?? ''
-  if (!pluginKey || (first !== '' && pluginKey.startsWith(first))) {
+  if (
+    !pluginKey ||
+    pluginKey === 'lecapi' ||
+    (first !== '' && pluginKey.startsWith(first))
+  ) {
     return undefined
   }
   return `/${pluginKey}${path}`
@@ -159,7 +163,10 @@ export function PluginEndpoints(props: {
   const { t } = useTranslation()
   const [showKeyAddresses, setShowKeyAddresses] = useState(false)
   const claims = props.protocols ?? []
-  const routes = props.routes ?? []
+  // Saved versions may still declare paths retired by the gateway.
+  const routes = (props.routes ?? []).filter(
+    (route) => !/^\/lecapi(?:\/|$)/i.test(route.path)
+  )
   const vendorRoutes = routes.filter((route) =>
     keyAddress(props.pluginKey, route.path)
   )

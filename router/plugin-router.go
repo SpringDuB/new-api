@@ -441,6 +441,12 @@ func pluginRouteRecovery() gin.HandlerFunc {
 }
 
 func (d *pluginRouteDispatcher) dispatch(c *gin.Context) {
+	// Retired plugin paths must not fall through to the SPA or a frontend redirect.
+	if jsplugin.IsDisabledPluginPath(c.Request.URL.Path) {
+		controller.RelayNotFound(c)
+		c.Abort()
+		return
+	}
 	generation := d.registry.Generation()
 	if generation == nil || generation.RuntimeHandler() == nil {
 		c.Next()

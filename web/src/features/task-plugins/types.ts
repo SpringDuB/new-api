@@ -267,7 +267,7 @@ export type LecAPIModel = {
   id: string
   upstream: string
   name: string
-  kind: 'video' | 'image'
+  kind: 'video' | 'image' | 'audio'
   override?: boolean
   rates: Array<{ label: string; unit: string; cost: number; sale: number }>
 }
