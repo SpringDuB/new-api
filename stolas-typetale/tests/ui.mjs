@@ -77,13 +77,14 @@ async function testPanel(kind) {
             params: { timeout: 900, poll_interval: 5, max_poll_attempts: 360 },
           })
         }
-        if (data.type === 'save_params')
+        if (data.type === 'save_params') {
           Object.assign(window.saved, data.params)
+        }
         if (data.type === 'plugin_action') {
           window.calls.push(data.action)
           const connected = data.action === 'connect'
           const result = { ok: true, connected }
-          if (connected)
+          if (connected) {
             Object.assign(result, {
               models: [
                 model,
@@ -97,6 +98,7 @@ async function testPanel(kind) {
               account_tag: 'test-binding',
               pending: [],
             })
+          }
           send({
             type: 'action',
             action: data.action,
@@ -117,8 +119,12 @@ async function testPanel(kind) {
   assert.equal(await frame.$eval('#settings', (el) => el.disabled), true)
   await frame.click('#connect')
   await frame.waitForSelector('#model:enabled')
-  await frame.click('#local')
-  assert.equal(await frame.$eval('#model', (el) => el.options.length), 2)
+  // The SDK reflows the panel when the connection hint disappears.
+  await frame.locator('#local').click()
+  assert.deepEqual(
+    await frame.$eval('#model', (el) => Array.from(el.options, (o) => o.value)),
+    ['', model.id]
+  )
   await frame.select('#model', model.id)
   await frame.select('#aspect_ratio', '9:16')
   if (video) await frame.select('#duration', '10')
@@ -143,10 +149,11 @@ async function testPanel(kind) {
       true
     )
   }
-  if (process.env.STOLAS_UI_SHOTS)
+  if (process.env.STOLAS_UI_SHOTS) {
     await page.screenshot({
       path: join(process.env.STOLAS_UI_SHOTS, kind + '.png'),
     })
+  }
   await frame.click('#language')
   await frame.waitForFunction(() => document.documentElement.lang === 'en')
   assert.equal(await frame.$eval('#aspect_ratio', (e) => e.value), '9:16')
