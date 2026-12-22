@@ -9,6 +9,8 @@
 
 ## 开始使用
 
+从主站「字字动画插件」下载合集后，按包内的 [安装与使用.md](安装与使用.md) 操作。合集已包含 `image_plugins` 和 `video_plugins` 两个目录，可一次解压到字字动画的 `_internal/user_resources/plugins/` 下。以下步骤也适用于单独安装。
+
 1. 将对应的 ZIP 解压到 `image_plugins` 或 `video_plugins` 下。ZIP 已含插件名文件夹，确保其中能直接看到 `main.py`。本次验证的 Windows 版用户插件根目录是字字动画安装目录下的 `_internal/user_resources/plugins/`。升级时保留现有 `config.json`。
 2. 完全退出并重启字字动画。打开作品，在「图片模型管理」或「视频模型管理」的「自定义插件」页选择对应插件。
 3. 点击「连接主站」，将主站生成的 `sk-` 开头的 API Key 粘贴到 Windows 安全窗口的**密码框**。请勿输入网站登录密码。首次验证会获取令牌模型列表和主站公开目录。若另一款插件已打开，点「刷新模型」。
@@ -46,7 +48,9 @@ $env:NODE_PATH = (Resolve-Path -LiteralPath '.\stolas-motion\node_modules').Path
 node .\stolas-typetale\tests\ui.mjs $runtime 'C:\Program Files\Google\Chrome\Application\chrome.exe'
 ```
 
-输出位于 `dist/`。Python 测试直接解压两款 ZIP，以模拟 HTTP 响应验证请求、素材排序、时长、去重、断点取回、失败与文件回写。Windows 凭据读写测试使用临时目标和虚构值，退出时删除测试凭据。UI 测试使用宿主 SDK 和模拟宿主消息进行交互。生成测试未使用真实付费令牌。
+两个单独安装包和一个合集输出到 `dist/`。发布新版本时更新 `build.py` 中的 `VERSION`，执行 `& $python -B .\stolas-typetale\build.py --release`。将 `web/public/stolas/typetale/` 下的版本化 ZIP 与 `web/src/features/typetale/release.json` 一起提交。主站直接分发已验证的合集，前端构建无需安装 Python。
+
+Python 测试对照两个单独安装包检查合集，并以模拟 HTTP 响应验证请求、素材排序、时长、去重、断点取回、失败与文件回写。Windows 凭据读写测试使用临时目标和虚构值，退出时删除测试凭据。UI 测试使用宿主 SDK 和模拟宿主消息进行交互。生成测试未使用真实付费令牌。
 
 ## 凭据和传输
 

@@ -35,6 +35,7 @@ export type { TopNavLink } from '@/components/layout/types'
  *   console: true,
  *   pricing: { enabled: true, requireAuth: false },
  *   rankings: { enabled: true, requireAuth: false },
+ *   typetale: true,
  *   docs: true,
  *   about: true
  * }
@@ -82,6 +83,10 @@ export function useTopNavLinks(): TopNavLink[] {
   if (pricing && typeof pricing === 'object' && pricing.enabled) {
     const requiresAuth = pricing.requireAuth && !isAuthed
     links.push({ title: t('Model library'), href: '/pricing', requiresAuth })
+  }
+
+  if (modules.typetale) {
+    links.push({ title: t('TypeTale plugins'), href: '/typetale' })
   }
 
   // Docs (supports external links)

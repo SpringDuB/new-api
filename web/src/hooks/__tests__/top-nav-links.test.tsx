@@ -33,6 +33,27 @@ afterEach(() => {
   useAuthStore.getState().auth.reset()
 })
 
+describe('TypeTale top navigation', () => {
+  it('shows the public download page for existing site configurations', () => {
+    useStatusMock.mockReturnValue({
+      status: { HeaderNavModules: JSON.stringify({ docs: false }) },
+    })
+    const { result } = renderHook(() => useTopNavLinks())
+    expect(result.current).toContainEqual({
+      title: 'TypeTale plugins',
+      href: '/typetale',
+    })
+  })
+
+  it('respects the site setting to hide the plugin link', () => {
+    useStatusMock.mockReturnValue({
+      status: { HeaderNavModules: JSON.stringify({ typetale: false }) },
+    })
+    const { result } = renderHook(() => useTopNavLinks())
+    expect(result.current.map((link) => link.href)).not.toContain('/typetale')
+  })
+})
+
 describe('documentation top navigation', () => {
   it.each([
     [undefined, '/docs'],
@@ -50,6 +71,7 @@ describe('documentation top navigation', () => {
             home: false,
             console: false,
             pricing: { enabled: false, requireAuth: false },
+            typetale: false,
             docs: true,
           }),
         },
@@ -75,6 +97,7 @@ describe('documentation top navigation', () => {
           home: false,
           console: false,
           pricing: { enabled: false, requireAuth: false },
+          typetale: false,
           docs: false,
         }),
       },

@@ -55,6 +55,7 @@ const headerNavSchema = z.object({
   pricingRequireAuth: z.boolean(),
   rankingsEnabled: z.boolean(),
   rankingsRequireAuth: z.boolean(),
+  typetale: z.boolean(),
   docs: z.boolean(),
   about: z.boolean(),
 })
@@ -89,6 +90,7 @@ const toFormValues = (config: HeaderNavModulesConfig): HeaderNavFormValues => ({
     config.rankings?.requireAuth === undefined
       ? HEADER_NAV_DEFAULT.rankings.requireAuth
       : Boolean(config.rankings.requireAuth),
+  typetale: config.typetale ?? HEADER_NAV_DEFAULT.typetale,
   docs:
     config.docs === undefined ? HEADER_NAV_DEFAULT.docs : Boolean(config.docs),
   about:
@@ -119,6 +121,7 @@ export function HeaderNavigationSection({
       ...config,
       home: values.home,
       console: values.console,
+      typetale: values.typetale,
       docs: values.docs,
       about: values.about,
       pricing: {
@@ -162,6 +165,11 @@ export function HeaderNavigationSection({
       key: 'console',
       title: t('Console'),
       description: t('User dashboard and quota controls.'),
+    },
+    {
+      key: 'typetale',
+      title: t('TypeTale plugins'),
+      description: t('Download the image and video plugins for TypeTale.'),
     },
     {
       key: 'docs',

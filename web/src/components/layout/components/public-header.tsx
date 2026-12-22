@@ -233,10 +233,10 @@ export function PublicHeader(props: PublicHeaderProps) {
   return (
     <>
       <header className='bg-background/95 border-border fixed inset-x-0 top-0 z-50 border-b backdrop-blur-sm'>
-        <div className={cn('mx-auto max-w-7xl px-4 md:px-10')}>
+        <div className='mx-auto max-w-7xl px-4 md:max-lg:px-10 xl:px-10'>
           <nav className='flex h-(--stolas-public-header-offset) items-center justify-between gap-2'>
             {/* Logo */}
-            <div className='@container/system-brand flex min-w-0 flex-1 items-center gap-1 lg:min-w-36'>
+            <div className='@container/system-brand flex min-w-0 flex-1 items-center gap-1 lg:min-w-32'>
               <Link
                 to={homeUrl}
                 className='group flex min-w-0 items-center gap-2.5'
@@ -299,7 +299,7 @@ export function PublicHeader(props: PublicHeaderProps) {
                       tabIndex={link.disabled ? -1 : undefined}
                       onClick={(event) => handleNavLinkClick(event, link)}
                       className={cn(
-                        'stolas-public-nav-link text-muted-foreground hover:text-foreground inline-flex min-w-0 items-center gap-2 rounded-lg px-3 py-1.5 text-sm font-medium transition-colors duration-200',
+                        'stolas-public-nav-link text-muted-foreground hover:text-foreground inline-flex items-center rounded-lg py-1.5 text-sm font-medium transition-colors duration-200',
                         link.disabled && 'pointer-events-none opacity-50'
                       )}
                     >
@@ -317,7 +317,7 @@ export function PublicHeader(props: PublicHeaderProps) {
                     aria-current={isActive ? 'page' : undefined}
                     onClick={(event) => handleNavLinkClick(event, link)}
                     className={cn(
-                      'stolas-public-nav-link inline-flex min-w-0 items-center gap-2 rounded-lg px-3 py-1.5 text-sm font-medium transition-colors duration-200',
+                      'stolas-public-nav-link inline-flex items-center rounded-lg py-1.5 text-sm font-medium transition-colors duration-200',
                       isActive
                         ? 'text-foreground'
                         : 'text-muted-foreground hover:text-foreground',
@@ -421,7 +421,7 @@ export function PublicHeader(props: PublicHeaderProps) {
             : 'pointer-events-none opacity-0'
         )}
       >
-        <div className='flex h-full flex-col justify-between px-8 pt-(--stolas-public-header-offset) pb-10'>
+        <div className='flex h-full flex-col justify-between gap-4 overflow-y-auto px-8 pt-(--stolas-public-header-offset) pb-10'>
           <nav className='flex flex-col gap-1'>
             {links.map((link, i) => {
               const isActive = pathname === link.href

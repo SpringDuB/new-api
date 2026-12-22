@@ -88,6 +88,27 @@ def unpack(kind, root):
     return module
 
 
+class BundleTest(unittest.TestCase):
+    def test_published_bundle_installs_both_standalone_plugins_and_guide(self):
+        manifest = json.loads((build.WEB / "src/features/typetale/release.json").read_text("utf-8"))
+        bundle = build.build_bundle()
+        self.assertEqual(manifest["version"], build.VERSION)
+        self.assertEqual(manifest["fileName"], bundle.name)
+        expected = {"安装与使用.md": (ROOT / "安装与使用.md").read_text("utf-8").encode()}
+        for kind in ("image", "video"):
+            with zipfile.ZipFile(build.build(kind)) as single:
+                for name in single.namelist():
+                    expected[f"{kind}_plugins/{name}"] = single.read(name)
+
+        for path in (bundle, build.WEB / "public/stolas/typetale" / manifest["fileName"]):
+            with self.subTest(path=path), zipfile.ZipFile(path) as package:
+                self.assertCountEqual(package.namelist(), expected)
+                self.assertIn("image_plugins/stolas_ai_image/main.py", package.namelist())
+                self.assertIn("video_plugins/stolas_ai_video/main.py", package.namelist())
+                for name, content in expected.items():
+                    self.assertEqual(package.read(name), content, name)
+
+
 class PluginTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

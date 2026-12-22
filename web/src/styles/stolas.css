@@ -671,6 +671,27 @@ For commercial licensing, please contact support@quantumnous.com
   flex-shrink: 0;
   color: currentColor;
 }
+.stolas-public-nav-link {
+  gap: 0.375rem;
+  padding-inline: 0.5rem;
+  white-space: nowrap;
+}
+
+/* Preserve the full labels for longer translations on small desktops. */
+@media (width < 80rem) {
+  .stolas-public-nav-link {
+    gap: 0.25rem;
+    padding-inline: 0.375rem;
+    font-size: 0.8125rem;
+  }
+}
+
+@media (width < 72rem) {
+  .stolas-public-nav-link .stolas-nav-symbol {
+    display: none;
+  }
+}
+
 .stolas-public-nav-link .stolas-nav-symbol {
   opacity: 0.7;
 }
