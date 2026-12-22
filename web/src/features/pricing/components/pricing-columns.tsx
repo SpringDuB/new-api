@@ -67,9 +67,14 @@ export function usePricingColumns(
             <div className='flex max-w-full min-w-0 items-center gap-2'>
               {modelIcon}
               <span className='truncate font-mono text-sm font-medium'>
-                {model.model_name}
+                {model.display_name || model.model_name}
               </span>
             </div>
+            {model.display_name && model.display_name !== model.model_name && (
+              <span className='text-muted-foreground max-w-full truncate font-mono text-xs'>
+                {model.model_name}
+              </span>
+            )}
             {model.square_display?.note && (
               <span
                 className={cn(

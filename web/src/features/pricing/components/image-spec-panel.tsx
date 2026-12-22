@@ -28,7 +28,7 @@ import {
   formatTaskUsageUnitPrice,
   type DynamicPriceOptions,
 } from '../lib/dynamic-price'
-import { groupSpecQuotes, resolutionHeight } from '../lib/model-helpers'
+import { groupSpecQuotes, selectImageSpecs } from '../lib/model-helpers'
 import type { CatalogImageSpec } from '../types'
 import { SpecOptions } from './spec-options'
 
@@ -42,19 +42,10 @@ export function ImageSpecPanel({
   const { t } = useTranslation()
   const [size, setSize] = useState<string>()
   const [action, setAction] = useState<string>()
-  const sizes = [
-    ...new Set(specs.map((s) => s.resolution ?? s.imageSize ?? '')),
-  ].sort((a, b) => resolutionHeight(a) - resolutionHeight(b))
-  const activeSize =
-    size !== undefined && sizes.includes(size) ? size : sizes[0]
-  const options = specs.filter(
-    (s) => (s.resolution ?? s.imageSize ?? '') === activeSize
-  )
-  const actions = [...new Set(options.map((s) => s.action ?? ''))]
-  const activeAction =
-    action !== undefined && actions.includes(action) ? action : actions[0]
+  const { sizes, activeSize, actions, activeAction, selected } =
+    selectImageSpecs(specs, size, action)
   const quotes = groupSpecQuotes(
-    options.filter((s) => (s.action ?? '') === activeAction),
+    selected,
     (s) => `${s.rate.unit}:${s.rate.amount}`
   )
   const labels: Record<string, string> = {
@@ -87,7 +78,7 @@ export function ImageSpecPanel({
               {index === 0 && sizes.some(Boolean) && (
                 <SpecOptions
                   label={
-                    options[0].imageSize
+                    selected[0].imageSize
                       ? t('Image size')
                       : t('Output resolution')
                   }

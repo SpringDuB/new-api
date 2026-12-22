@@ -28,6 +28,7 @@ import { LoadingState } from '@/components/loading-state'
 import { PageTransition } from '@/components/page-transition'
 import { Button } from '@/components/ui/button'
 import { getCatalogMetrics } from '@/features/performance-metrics/api'
+import { useMediaQuery } from '@/hooks/use-media-query'
 import { toIntlLocale } from '@/i18n/languages'
 import { ROLE } from '@/lib/roles'
 import { requireServerSuccess } from '@/lib/server-error-message'
@@ -58,6 +59,7 @@ const ModelSquareManager = lazy(
 
 export function Pricing() {
   const { t, i18n } = useTranslation()
+  const compact = useMediaQuery('(max-width: 899px)')
   const viewer = useAuthStore((state) => state.auth.user?.id)
   const canManage = useAuthStore(
     (state) => (state.auth.user?.role ?? 0) >= ROLE.ADMIN
@@ -85,7 +87,14 @@ export function Pricing() {
     familyFilter,
     setFamilyFilter,
     familyModels,
-    sidebarModels,
+    unitFilter,
+    setUnitFilter,
+    unitCounts,
+    priceCounts,
+    comparableOnly,
+    setComparableOnly,
+    appliedFilters,
+    removeFilter,
     categoryCounts,
     setCategoryFilter,
     searchInput,
@@ -103,8 +112,10 @@ export function Pricing() {
     filteredModels,
     hasActiveFilters,
     clearFilters,
+    clearAllFilters,
     clearSearch,
-  } = useFilters(models || [])
+    resultKey,
+  } = useFilters(models)
 
   const showActivity = viewMode === VIEW_MODES.CARD && filteredModels.length > 0
   const metrics = useQuery({
@@ -171,18 +182,13 @@ export function Pricing() {
     [usableGroup]
   )
 
-  const handleClearAll = useCallback(() => {
-    clearFilters()
-    clearSearch()
-  }, [clearFilters, clearSearch])
-
   const renderPricingContent = () => {
     if (filteredModels.length === 0) {
       return (
         <EmptyState
           searchQuery={searchInput}
-          hasActiveFilters={hasActiveFilters}
-          onClearFilters={handleClearAll}
+          hasActiveFilters={hasActiveFilters || categoryFilter !== 'all'}
+          onClearFilters={clearAllFilters}
         />
       )
     }
@@ -190,7 +196,7 @@ export function Pricing() {
     if (viewMode === VIEW_MODES.CARD) {
       return (
         <ModelCardGrid
-          key={`${categoryFilter}:${familyFilter}`}
+          key={resultKey}
           presentation='directory'
           activity={activity}
           models={filteredModels}
@@ -206,7 +212,8 @@ export function Pricing() {
 
     return (
       <PricingTable
-        key={`${categoryFilter}:${familyFilter}`}
+        sortBy={sortBy}
+        onSortChange={setSortBy}
         models={filteredModels}
         priceRate={priceRate}
         usdExchangeRate={usdExchangeRate}
@@ -227,6 +234,19 @@ export function Pricing() {
       </PublicLayout>
     )
   }
+
+  const sidebar = (
+    <PricingSidebar
+      familyFilter={familyFilter}
+      onFamilyChange={setFamilyFilter}
+      models={familyModels}
+      groupFilter={groupFilter}
+      onGroupChange={setGroupFilter}
+      groups={availableGroups}
+      showGroups
+      compact={compact}
+    />
+  )
 
   return (
     <PublicLayout showMainContainer={false}>
@@ -265,24 +285,19 @@ export function Pricing() {
         </header>
 
         <main className='stolas-catalog-layout'>
-          <aside
-            className='stolas-catalog-filter-rail'
-            aria-label={t('Filter')}
-          >
-            <h2 className='stolas-catalog-filter-title'>{t('Filter')}</h2>
-            <PricingSidebar
-              familyFilter={familyFilter}
-              onFamilyChange={setFamilyFilter}
-              familyModels={familyModels}
-              groupFilter={groupFilter}
-              onGroupChange={setGroupFilter}
-              groups={availableGroups}
-              models={sidebarModels}
-              showGroups
-            />
-          </aside>
+          {!compact && (
+            <aside
+              className='stolas-catalog-filter-rail'
+              aria-label={t('Filter')}
+            >
+              <h2 className='stolas-catalog-filter-title'>{t('Filter')}</h2>
+              {sidebar}
+            </aside>
+          )}
           <div className='stolas-catalog-results'>
             <PricingToolbar
+              resultKey={resultKey}
+              compactFilters={compact && sidebar}
               categoryFilter={categoryFilter}
               categoryCounts={categoryCounts}
               onCategoryChange={setCategoryFilter}
@@ -321,6 +336,14 @@ export function Pricing() {
                 )
               }
               filteredCount={filteredModels.length}
+              unitFilter={unitFilter}
+              unitCounts={unitCounts}
+              onUnitChange={setUnitFilter}
+              priceCounts={priceCounts}
+              comparableOnly={comparableOnly}
+              onComparableChange={setComparableOnly}
+              appliedFilters={appliedFilters}
+              onRemoveFilter={removeFilter}
               sortBy={sortBy}
               onSortChange={setSortBy}
               tokenUnit={tokenUnit}

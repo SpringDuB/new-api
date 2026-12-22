@@ -36,6 +36,7 @@ import { useAuthStore } from '@/stores/auth-store'
 
 import { Pricing } from '..'
 import { LoadingSkeleton } from '../components/loading-skeleton'
+import { pricingSearchSchema } from '../lib/pricing-search'
 
 const refreshCatalog = vi.hoisted(() => vi.fn().mockResolvedValue({}))
 
@@ -129,17 +130,19 @@ function renderCatalog(path = '/pricing/') {
   const route = createRoute({
     getParentRoute: () => root,
     path: '/pricing/',
+    validateSearch: pricingSearchSchema,
     component: Pricing,
   })
   const router = createRouter({
     routeTree: root.addChildren([route]),
     history: createMemoryHistory({ initialEntries: [path] }),
   })
-  return render(
+  const view = render(
     <QueryClientProvider client={queryClient}>
       <RouterProvider router={router} />
     </QueryClientProvider>
   )
+  return { ...view, router }
 }
 
 describe('model library layout', () => {
@@ -345,6 +348,469 @@ describe('model library layout', () => {
     expect(api.get).not.toHaveBeenCalled()
   })
 
+  it('reveals the start of the filtered catalog when the sidebar is used far down the page', async () => {
+    renderCatalog()
+    const user = userEvent.setup()
+    const panel = await screen.findByRole('region', { name: 'Filter' })
+    const bounds = vi.spyOn(panel, 'getBoundingClientRect')
+    const scroll = vi.spyOn(panel, 'scrollIntoView')
+    try {
+      bounds.mockReturnValue(new DOMRect(0, -1200, 600, 180))
+      await user.click(screen.getByRole('button', { name: /^Seedance 2\.5/ }))
+      expect(screen.getByRole('article')).toHaveAccessibleName(
+        'seedance-2-5-studio'
+      )
+      expect(scroll).toHaveBeenCalledWith(
+        expect.objectContaining({ block: 'start' })
+      )
+      scroll.mockClear()
+      bounds.mockReturnValue(new DOMRect(0, 240, 600, 180))
+      await user.click(screen.getByRole('button', { name: /^Seedance 2\.0/ }))
+      expect(screen.getByRole('article')).toHaveAccessibleName(
+        'seedance-2-0-fast'
+      )
+      expect(scroll).not.toHaveBeenCalled()
+    } finally {
+      bounds.mockRestore()
+      scroll.mockRestore()
+    }
+  })
+
+  it('shows the available category count and drops just the incompatible price comparison on selection', async () => {
+    const { router } = renderCatalog(
+      '/pricing/?group=default&sort=input-price-low&comparable=true'
+    )
+    const user = userEvent.setup()
+    expect(await screen.findByRole('article')).toHaveAccessibleName(
+      'studio-chat'
+    )
+    const videos = screen.getByRole('button', { name: /^Videos/ })
+    expect(videos).toHaveTextContent('2')
+    await user.click(videos)
+    expect(videos).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getAllByRole('article')).toHaveLength(2)
+    expect(router.state.location.search).toMatchObject({
+      category: 'video',
+      group: 'default',
+    })
+    expect(router.state.location.search.sort).toBeUndefined()
+    expect(router.state.location.search.comparable).toBeUndefined()
+  })
+
+  it('keeps category totals consistent and restores the whole search when All is pressed again', async () => {
+    const { router } = renderCatalog(
+      '/pricing/?search=2&family=series%3ASeedance%202.5&group=default&unit=request&sort=request-price-low&comparable=true'
+    )
+    const user = userEvent.setup()
+    const categories = within(
+      await screen.findByRole('navigation', { name: 'Model categories' })
+    )
+    expect(
+      categories.getByRole('button', { name: /^Videos/ })
+    ).toHaveTextContent('2')
+    expect(
+      categories.getByRole('button', { name: /^Images/ })
+    ).toHaveTextContent('1')
+    const all = categories.getByRole('button', {
+      name: /^All\s*3$/,
+      pressed: true,
+    })
+    expect(screen.getByRole('status', { name: 'Models' })).toHaveTextContent(
+      '1 of 3 models'
+    )
+    expect(screen.getByRole('article')).toHaveAccessibleName(
+      'seedance-2-5-studio'
+    )
+    await user.click(all)
+    expect(screen.getAllByRole('article')).toHaveLength(3)
+    expect(screen.getAllByRole('article')[0]).toHaveAccessibleName('image-2')
+    expect(router.state.location.search).toEqual({
+      search: '2',
+      group: 'default',
+      sort: 'request-price-low',
+    })
+  })
+
+  it('keeps the selected category total separate from series matches and clears only the series on removal', async () => {
+    renderCatalog('/pricing/?category=video&family=series%3ASeedance%202.5')
+    const user = userEvent.setup()
+    const count = await screen.findByRole('status', { name: 'Models' })
+    expect(count).toHaveTextContent('1 of 2 models')
+    expect(
+      screen.getByRole('button', { name: /^Videos\s*2$/, pressed: true })
+    ).toBeVisible()
+    await user.click(
+      screen.getByRole('button', { name: /Remove filter.*Seedance/ })
+    )
+    expect(count).toHaveTextContent(/^2 models$/)
+    expect(screen.getAllByRole('article')).toHaveLength(2)
+  })
+
+  it('retains compatible billing and search choices while leaving an incompatible series and unit behind', async () => {
+    const { router } = renderCatalog(
+      '/pricing/?category=video&family=series%3ASeedance%202.5&unit=request&sort=name-desc&search=2'
+    )
+    const user = userEvent.setup()
+    const images = await screen.findByRole('button', { name: /^Images/ })
+    expect(images).toHaveTextContent('1')
+    await user.click(images)
+    expect(screen.getByRole('article')).toHaveAccessibleName('image-2')
+    expect(router.state.location.search.family).toBeUndefined()
+    expect(router.state.location.search).toMatchObject({
+      unit: 'request',
+      search: '2',
+      sort: 'name-desc',
+    })
+    await user.click(screen.getByRole('button', { name: 'Clear search' }))
+    await user.click(
+      screen.getByRole('button', { name: /^Conversations\s*1$/ })
+    )
+    expect(screen.getByRole('article')).toHaveAccessibleName('studio-chat')
+    expect(router.state.location.search.unit).toBeUndefined()
+    expect(router.state.location.search.sort).toBe('name-desc')
+  })
+
+  it('switches directly between series, name and recommendation and reverses name order with the keyboard', async () => {
+    const { router } = renderCatalog()
+    const user = userEvent.setup()
+    const sort = within(await screen.findByRole('group', { name: 'Sort' }))
+    expect(
+      sort.getByRole('button', { name: 'Model series', pressed: true })
+    ).toBeVisible()
+    const name = sort.getByRole('button', { name: 'Model name' })
+    await user.click(name)
+    expect(name).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getAllByRole('article')[0]).toHaveAccessibleName('image-2')
+    await user.keyboard('{Enter}')
+    expect(router.state.location.search.sort).toBe('name-desc')
+    expect(screen.getAllByRole('article')[0]).toHaveAccessibleName(
+      'studio-chat'
+    )
+    await user.click(sort.getByRole('button', { name: 'Recommended order' }))
+    expect(router.state.location.search.sort).toBe('recommended')
+    expect(screen.getAllByRole('article')[0]).toHaveAccessibleName(
+      'seedance-2-5-studio'
+    )
+    await user.click(sort.getByRole('button', { name: 'Model series' }))
+    expect(router.state.location.search.sort).toBeUndefined()
+  })
+
+  it('synchronizes the model column order with the catalog toolbar in table view', async () => {
+    renderCatalog('/pricing/?view=table')
+    const user = userEvent.setup()
+    const table = within(await screen.findByRole('table'))
+    await user.click(screen.getByRole('combobox', { name: '' }))
+    await user.click(await screen.findByRole('option', { name: '50' }))
+    await user.click(table.getByRole('button', { name: 'Model' }))
+    await user.click(await screen.findByRole('menuitem', { name: 'Desc' }))
+    expect(screen.getByRole('combobox', { name: '' })).toHaveTextContent('50')
+    expect(table.getAllByRole('row')[1]).toHaveTextContent('studio-chat')
+    const byName = screen.getByRole('button', {
+      name: 'Model name',
+      pressed: true,
+    })
+    expect(byName).toHaveAccessibleDescription('Switch to ascending order')
+    await user.click(byName)
+    expect(table.getAllByRole('row')[1]).toHaveTextContent('image-2')
+  })
+
+  it('removes a series and a linked vendor separately without losing the category or price order', async () => {
+    renderCatalog(
+      '/pricing/?category=video&family=series%3ASeedance%202.5&vendor=Studio%20models&sort=request-price-low'
+    )
+    const user = userEvent.setup()
+    expect(await screen.findByRole('article')).toHaveAccessibleName(
+      'seedance-2-5-studio'
+    )
+    await user.click(
+      screen.getByRole('button', { name: /Remove filter.*Seedance 2\.5/ })
+    )
+    expect(screen.getByRole('article')).toHaveAccessibleName(
+      'seedance-2-5-studio'
+    )
+    const vendor = screen.getByRole('button', {
+      name: /Remove filter.*Studio models/,
+    })
+    vendor.focus()
+    await user.keyboard('{Enter}')
+    expect(screen.getAllByRole('article')).toHaveLength(2)
+    expect(screen.getAllByRole('article')[0]).toHaveAccessibleName(
+      'seedance-2-0-fast'
+    )
+    expect(
+      screen.getByRole('button', { name: 'Price per request', pressed: true })
+    ).toBeVisible()
+  })
+
+  it('shows how many quotes can be compared and keeps the unpriced model last in either direction', async () => {
+    renderCatalog('/pricing/?sort=request-price-high')
+    const user = userEvent.setup()
+    const cards = await screen.findAllByRole('article')
+    expect(cards).toHaveLength(4)
+    expect(cards[0]).toHaveAccessibleName('seedance-2-5-studio')
+    expect(cards.at(-1)).toHaveAccessibleName('studio-chat')
+    expect(screen.getByText('3 comparable prices')).toBeVisible()
+    await user.click(
+      screen.getByRole('button', { name: 'Switch to ascending order' })
+    )
+    expect(screen.getAllByRole('article')[0]).toHaveAccessibleName('image-2')
+    expect(screen.getAllByRole('article').at(-1)).toHaveAccessibleName(
+      'studio-chat'
+    )
+    await user.click(screen.getByRole('button', { name: /Per-request\s*3/ }))
+    expect(screen.queryByText('3 comparable prices')).not.toBeInTheDocument()
+  })
+
+  it('filters by the price selected in the sort menu and preserves an explicit opt-out when reversing', async () => {
+    const { router } = renderCatalog()
+    const user = userEvent.setup()
+    const sort = await screen.findByRole('combobox', {
+      name: 'Filter and sort by price',
+    })
+    await user.click(sort)
+    const request = screen.getByRole('option', { name: 'Price per request' })
+    expect(request).toHaveTextContent('3')
+    await user.click(request)
+    const only = screen.getByRole('checkbox', {
+      name: 'Comparable prices only',
+    })
+    expect(only).toBeChecked()
+    const units = within(screen.getByRole('group', { name: 'Billing unit' }))
+    expect(units.getByRole('button', { name: /Per-request/ })).toHaveAttribute(
+      'aria-pressed',
+      'true'
+    )
+    expect(screen.getAllByRole('article')).toHaveLength(3)
+    expect(screen.getAllByRole('article')[0]).toHaveAccessibleName('image-2')
+    expect(router.state.location.search).toMatchObject({
+      sort: 'request-price-low',
+      comparable: true,
+    })
+    await user.click(only)
+    expect(
+      units.getByRole('button', { name: 'All', pressed: true })
+    ).toBeVisible()
+    const reverse = screen.getByRole('button', {
+      name: 'Switch to descending order',
+    })
+    expect(reverse).toHaveTextContent('Low to high')
+    await user.click(reverse)
+    expect(reverse).toHaveTextContent('High to low')
+    expect(only).not.toBeChecked()
+    expect(screen.getAllByRole('article')).toHaveLength(4)
+    expect(screen.getAllByRole('article').at(-1)).toHaveAccessibleName(
+      'studio-chat'
+    )
+    await user.click(sort)
+    await user.click(screen.getByRole('option', { name: 'Input price' }))
+    expect(only).toBeChecked()
+    expect(screen.getByRole('article')).toHaveAccessibleName('studio-chat')
+    expect(
+      units.getByRole('button', { name: /Per-token/, pressed: true })
+    ).toBeVisible()
+    await user.click(units.getByRole('button', { name: 'All' }))
+    expect(screen.getAllByRole('article')).toHaveLength(4)
+    expect(only).not.toBeChecked()
+  })
+
+  it('places series and group selectors with search on narrow screens and filters the actual results', async () => {
+    const media = window.matchMedia
+    vi.stubGlobal('matchMedia', (query: string) => ({
+      ...media(query),
+      matches: query.includes('max-width'),
+    }))
+    try {
+      renderCatalog()
+      const user = userEvent.setup()
+      const panel = within(
+        await screen.findByRole('region', { name: 'Filter' })
+      )
+      expect(
+        panel.getByRole('textbox', { name: 'Search models' })
+      ).toBeVisible()
+      const series = panel.getByRole('combobox', { name: 'Model series' })
+      await user.click(series)
+      await user.click(screen.getByRole('option', { name: /Seedance 2\.5/ }))
+      expect(screen.getByRole('article')).toHaveAccessibleName(
+        'seedance-2-5-studio'
+      )
+      expect(series).toHaveAttribute('aria-expanded', 'false')
+      expect(panel.getByRole('combobox', { name: 'Groups' })).toBeVisible()
+      await user.click(panel.getByRole('button', { name: 'Reset' }))
+      expect(screen.getAllByRole('article')).toHaveLength(4)
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('returns to series order when the new category has no quotes of the selected kind', async () => {
+    const { router } = renderCatalog('/pricing/?category=chat')
+    const user = userEvent.setup()
+    const sort = await screen.findByRole('combobox', {
+      name: 'Filter and sort by price',
+    })
+    await user.click(sort)
+    await user.click(screen.getByRole('option', { name: 'Input price' }))
+    expect(
+      screen.queryByRole('checkbox', { name: 'Comparable prices only' })
+    ).toBeNull()
+    expect(sort).toHaveTextContent('Input price')
+    await user.click(screen.getByRole('button', { name: /^Videos\s*2$/ }))
+    expect(
+      screen.getByRole('button', { name: 'Model series', pressed: true })
+    ).toBeVisible()
+    expect(screen.getAllByRole('article')[0]).toHaveAccessibleName(
+      'seedance-2-5-studio'
+    )
+    await waitFor(() =>
+      expect(router.state.location.search.sort).toBeUndefined()
+    )
+    expect(
+      screen.getByRole('button', { name: 'Price per request', pressed: false })
+    ).toBeVisible()
+    expect(sort).not.toBeInTheDocument()
+  })
+
+  it('restores the selected series and unit from a link and lets each be cleared independently', async () => {
+    const { router, unmount } = renderCatalog('/pricing/?category=video')
+    const user = userEvent.setup()
+    await user.click(
+      await screen.findByRole('button', { name: /^Seedance 2\.5/ })
+    )
+    await user.click(screen.getByRole('button', { name: /Per-request\s*1/ }))
+    const link = router.state.location.href
+    unmount()
+    renderCatalog(link)
+    expect(await screen.findByRole('article')).toHaveAccessibleName(
+      'seedance-2-5-studio'
+    )
+    await user.click(
+      screen.getByRole('button', { name: /Remove filter.*Seedance 2\.5/ })
+    )
+    expect(screen.getAllByRole('article')).toHaveLength(2)
+    const units = within(screen.getByRole('group', { name: 'Billing unit' }))
+    expect(
+      units.getByRole('button', { name: /Per-request\s*2/, pressed: true })
+    ).toBeVisible()
+    await user.click(units.getByRole('button', { name: 'All' }))
+    expect(
+      screen.getByRole('button', { name: /^Videos\s*2$/, pressed: true })
+    ).toBeVisible()
+  })
+
+  it('keeps the price direction and updates the link when switching billing units', async () => {
+    const { router } = renderCatalog(
+      '/pricing/?sort=input-price-high&unit=token'
+    )
+    const user = userEvent.setup()
+    await user.click(
+      await screen.findByRole('button', { name: /Per-request\s*3/ })
+    )
+    expect(
+      screen.getByRole('button', { name: 'Price per request', pressed: true })
+    ).toHaveTextContent('High to low')
+    expect(router.state.location.search).toMatchObject({
+      unit: 'request',
+      sort: 'request-price-high',
+    })
+    expect(
+      screen
+        .getAllByRole('article')
+        .map((card) => within(card).getByRole('heading').textContent)
+    ).toEqual(['seedance-2-5-studio', 'seedance-2-0-fast', 'image-2'])
+    await user.click(screen.getByRole('button', { name: /Per-token\s*1/ }))
+    expect(
+      screen.getByRole('combobox', { name: 'Filter and sort by price' })
+    ).toHaveTextContent('Input price')
+    expect(router.state.location.search).toMatchObject({
+      unit: 'token',
+      sort: 'input-price-high',
+    })
+  })
+
+  it('lets the user narrow a mixed price order to comparable quotes and restore it from the link', async () => {
+    const { router, unmount } = renderCatalog(
+      '/pricing/?sort=request-price-low'
+    )
+    const user = userEvent.setup()
+    const only = await screen.findByRole('checkbox', {
+      name: 'Comparable prices only',
+    })
+    expect(only).not.toBeChecked()
+    only.focus()
+    await user.keyboard(' ')
+    expect(only).toBeChecked()
+    expect(screen.getAllByRole('article')).toHaveLength(3)
+    expect(screen.queryByRole('article', { name: 'studio-chat' })).toBeNull()
+    expect(
+      screen.getByRole('button', { name: /^Conversations\s*1$/ })
+    ).toBeVisible()
+    expect(
+      within(screen.getByRole('group', { name: 'Model series' })).getByRole(
+        'button',
+        { name: /^All\s*3$/, pressed: true }
+      )
+    ).toBeVisible()
+    const link = router.state.location.href
+    unmount()
+    renderCatalog(link)
+    expect(
+      await screen.findByRole('checkbox', { name: 'Comparable prices only' })
+    ).toBeChecked()
+    expect(screen.getAllByRole('article')).toHaveLength(3)
+    await user.click(
+      screen.getByRole('button', { name: 'Switch to descending order' })
+    )
+    expect(screen.getAllByRole('article')[0]).toHaveAccessibleName(
+      'seedance-2-5-studio'
+    )
+    await user.click(screen.getByRole('button', { name: 'Model name' }))
+    expect(
+      screen.queryByRole('checkbox', { name: 'Comparable prices only' })
+    ).toBeNull()
+    expect(screen.getAllByRole('article')).toHaveLength(4)
+  })
+
+  it('keeps a zero-match price filter removable without losing the selected category', async () => {
+    renderCatalog(
+      '/pricing/?category=chat&sort=request-price-low&comparable=true'
+    )
+    const user = userEvent.setup()
+    const only = await screen.findByRole('checkbox', {
+      name: 'Comparable prices only',
+    })
+    expect(only).toBeChecked()
+    expect(
+      screen.getByRole('heading', { name: 'No models found' })
+    ).toBeVisible()
+    await user.click(only)
+    expect(screen.getByRole('article')).toHaveAccessibleName('studio-chat')
+    expect(
+      screen.getByRole('button', { name: 'Model series', pressed: true })
+    ).toBeVisible()
+    expect(
+      screen.getByRole('button', { name: /^Conversations\s*1$/ })
+    ).toHaveAttribute('aria-pressed', 'true')
+  })
+
+  it('keeps numeric searches usable on direct links and clears a group without clearing the search', async () => {
+    renderCatalog('/pricing/?search=2&group=default&sort=name-desc')
+    const user = userEvent.setup()
+    expect(
+      await screen.findByRole('textbox', { name: 'Search models' })
+    ).toHaveValue('2')
+    await user.click(
+      screen.getByRole('button', { name: /Remove filter.*default/ })
+    )
+    expect(screen.getAllByRole('article')).toHaveLength(3)
+    expect(screen.getByRole('textbox', { name: 'Search models' })).toHaveValue(
+      '2'
+    )
+    expect(
+      screen.getByRole('button', { name: 'Model name', pressed: true })
+    ).toHaveAccessibleDescription('Switch to ascending order')
+  })
+
   it('filters from the always-open sidebar and resets the group without clearing the model category', async () => {
     renderCatalog('/pricing/?category=video')
     const user = userEvent.setup()
@@ -374,6 +840,79 @@ describe('model library layout', () => {
         'article'
       )
     ).toHaveLength(2)
+  })
+
+  it('filters by billing unit and sorts only the matching cards in both directions with the keyboard', async () => {
+    renderCatalog()
+    const user = userEvent.setup()
+    const units = within(
+      await screen.findByRole('group', { name: 'Billing unit' })
+    )
+    const perRequest = units.getByRole('button', { name: /Per-request\s*3/ })
+    perRequest.focus()
+    await user.keyboard('{Enter}')
+    expect(perRequest).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getAllByRole('article')).toHaveLength(3)
+    expect(screen.queryByRole('article', { name: 'studio-chat' })).toBeNull()
+    const sort = screen.getByRole('button', {
+      name: 'Price per request',
+      pressed: false,
+    })
+    expect(
+      screen.queryByRole('combobox', { name: 'Filter and sort by price' })
+    ).toBeNull()
+    sort.focus()
+    await user.keyboard('{Enter}')
+    expect(sort).toHaveAttribute('aria-pressed', 'true')
+    expect(sort).toHaveTextContent('Low to high')
+    expect(screen.getAllByRole('article')[0]).toHaveAccessibleName('image-2')
+    expect(
+      screen.queryByRole('checkbox', { name: 'Comparable prices only' })
+    ).toBeNull()
+    expect(
+      units.getByRole('button', { name: /Per-request/, pressed: true })
+    ).toBeVisible()
+    expect(sort).toHaveFocus()
+    expect(sort).toHaveAccessibleDescription('Switch to descending order')
+    await user.keyboard(' ')
+    expect(screen.getAllByRole('article')[0]).toHaveAccessibleName(
+      'seedance-2-5-studio'
+    )
+    expect(sort).toHaveTextContent('High to low')
+    await user.click(screen.getByRole('button', { name: 'Reset' }))
+    expect(
+      screen.getByRole('button', { name: 'Model series', pressed: true })
+    ).toBeVisible()
+    expect(screen.getAllByRole('article')).toHaveLength(4)
+  })
+
+  it('keeps group, search and unit constraints when changing categories and clears them together on reset', async () => {
+    renderCatalog('/pricing/?group=premium&unit=request&search=studio')
+    const user = userEvent.setup()
+    const videos = await screen.findByRole('button', { name: /^Videos\s*1$/ })
+    await user.click(videos)
+    expect(screen.getByRole('button', { name: 'premium' })).toHaveAttribute(
+      'aria-pressed',
+      'true'
+    )
+    expect(screen.getByRole('article')).toHaveAccessibleName(
+      'seedance-2-5-studio'
+    )
+    await user.click(screen.getByRole('button', { name: 'Reset' }))
+    expect(screen.getByRole('textbox', { name: 'Search models' })).toHaveValue(
+      ''
+    )
+    expect(videos).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getAllByRole('article')).toHaveLength(2)
+  })
+
+  it('allows a category with zero matches to recover using clear all', async () => {
+    renderCatalog('/pricing/?category=other&unit=request')
+    const user = userEvent.setup()
+    await user.click(
+      await screen.findByRole('button', { name: 'Clear all filters' })
+    )
+    expect(await screen.findAllByRole('article')).toHaveLength(4)
   })
 
   it('lets keyboard category navigation and search recover from an empty directory', async () => {

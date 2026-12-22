@@ -61,7 +61,9 @@ export function ModelCategoryFilter(props: {
       <ToggleGroup
         value={[props.value]}
         onValueChange={(values) => {
-          const category = values[0]
+          // Pressing All again clears refinements within the current search.
+          const category =
+            values[0] ?? (props.value === 'all' ? 'all' : undefined)
           if (
             category === 'all' ||
             MODEL_CATEGORIES.some((value) => value === category)

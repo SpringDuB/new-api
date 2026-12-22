@@ -19,6 +19,14 @@ For commercial licensing, please contact support@quantumnous.com
 import { memo } from 'react'
 import { useTranslation } from 'react-i18next'
 
+import {
+  Select,
+  SelectContent,
+  SelectGroup,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select'
 import { ToggleGroup, ToggleGroupItem } from '@/components/ui/toggle-group'
 import { toIntlLocale } from '@/i18n/languages'
 import { formatNumber } from '@/lib/format'
@@ -26,7 +34,11 @@ import { getLobeIcon, getLobeIconNames } from '@/lib/lobe-icon'
 import { cn } from '@/lib/utils'
 
 import { FILTER_ALL } from '../constants'
-import { getModelFamilies, getModelFamilyKey } from '../lib/model-families'
+import {
+  getModelFamilies,
+  getModelFamilyKey,
+  UNASSIGNED_MODEL_FAMILY,
+} from '../lib/model-families'
 import type { PricingModel } from '../types'
 
 const AVAILABLE_ICON_BASES = new Set(
@@ -36,12 +48,12 @@ const AVAILABLE_ICON_BASES = new Set(
 export interface PricingSidebarProps {
   familyFilter: string
   onFamilyChange: (value: string) => void
-  familyModels?: PricingModel[]
   groupFilter: string
   onGroupChange: (value: string) => void
   groups: string[]
   models: PricingModel[]
   showGroups?: boolean
+  compact?: boolean
   className?: string
 }
 
@@ -50,7 +62,7 @@ export const PricingSidebar = memo(function PricingSidebar(
 ) {
   const { t, i18n } = useTranslation()
   const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
-  const models = props.familyModels ?? props.models
+  const models = props.models
   const familyIcons = new Map<string, string>()
   for (const model of models) {
     const family = getModelFamilyKey(model)
@@ -70,12 +82,82 @@ export const PricingSidebar = memo(function PricingSidebar(
   if (!families.some((family) => family.value === props.familyFilter)) {
     families.push({
       value: props.familyFilter,
-      label: props.familyFilter.replace(/^series:/, ''),
+      label:
+        props.familyFilter === UNASSIGNED_MODEL_FAMILY
+          ? t('Unassigned series')
+          : props.familyFilter.replace(/^series:/, ''),
       count: 0,
     })
   }
   const groups = [...new Set([FILTER_ALL, ...props.groups])]
   if (!groups.includes(props.groupFilter)) groups.push(props.groupFilter)
+
+  if (props.compact) {
+    const selectors = [
+      {
+        label: t('Model series'),
+        value: props.familyFilter,
+        change: props.onFamilyChange,
+        items: families.map((family) => ({
+          value: family.value,
+          label: `${family.label} · ${formatNumber(family.count, locale)}`,
+        })),
+      },
+    ]
+    if (props.showGroups) {
+      selectors.push({
+        label: t('Groups'),
+        value: props.groupFilter,
+        change: props.onGroupChange,
+        items: groups.map((group) => ({
+          value: group,
+          label: group === FILTER_ALL ? t('All Groups') : group,
+        })),
+      })
+    }
+    return (
+      <div className={cn('grid grid-cols-2 gap-2', props.className)}>
+        {selectors.map(({ label, value, change, items }) => (
+          <div key={label} className='grid min-w-0 gap-1'>
+            <span className='stolas-catalog-filter-label'>{label}</span>
+            <Select
+              items={items}
+              value={value}
+              onValueChange={(next) => {
+                if (next) change(next)
+              }}
+            >
+              <SelectTrigger
+                aria-label={label}
+                className='w-full min-w-0 data-[size=default]:h-9'
+              >
+                <SelectValue className='min-w-0 truncate' />
+              </SelectTrigger>
+              <SelectContent
+                align='start'
+                alignItemWithTrigger={false}
+                className='w-max max-w-[calc(100vw-2rem)] min-w-(--anchor-width)'
+              >
+                <SelectGroup>
+                  {items.map((item) => (
+                    <SelectItem
+                      key={item.value}
+                      value={item.value}
+                      className='min-h-9'
+                    >
+                      <span className='wrap-anywhere whitespace-normal'>
+                        {item.label}
+                      </span>
+                    </SelectItem>
+                  ))}
+                </SelectGroup>
+              </SelectContent>
+            </Select>
+          </div>
+        ))}
+      </div>
+    )
+  }
 
   return (
     <div className={cn('stolas-catalog-filter-fields', props.className)}>
@@ -85,9 +167,10 @@ export const PricingSidebar = memo(function PricingSidebar(
           aria-label={t('Model series')}
           value={[props.familyFilter]}
           onValueChange={(values) => {
-            if (values[0]) props.onFamilyChange(values[0])
+            props.onFamilyChange(values[0] ?? FILTER_ALL)
           }}
           spacing={2}
+          orientation='vertical'
           className='stolas-catalog-choices'
         >
           {families.map((family) => {
@@ -125,7 +208,7 @@ export const PricingSidebar = memo(function PricingSidebar(
             aria-label={t('Groups')}
             value={[props.groupFilter]}
             onValueChange={(values) => {
-              if (values[0]) props.onGroupChange(values[0])
+              props.onGroupChange(values[0] ?? FILTER_ALL)
             }}
             spacing={2}
             className='stolas-catalog-choices stolas-catalog-group-choices'

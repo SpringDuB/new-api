@@ -27,12 +27,19 @@ import {
   useDataTable,
 } from '@/components/data-table'
 
-import { DEFAULT_PRICING_PAGE_SIZE, DEFAULT_TOKEN_UNIT } from '../constants'
+import {
+  DEFAULT_PRICING_PAGE_SIZE,
+  DEFAULT_TOKEN_UNIT,
+  SORT_OPTIONS,
+  type SortOption,
+} from '../constants'
 import type { PricingModel, TokenUnit } from '../types'
 import { usePricingColumns } from './pricing-columns'
 
 export interface PricingTableProps {
   models: PricingModel[]
+  sortBy: SortOption
+  onSortChange: (value: SortOption) => void
   isLoading?: boolean
   priceRate?: number
   usdExchangeRate?: number
@@ -68,6 +75,11 @@ export function PricingTable(props: PricingTableProps) {
     selectedGroup,
   })
 
+  const sorting =
+    props.sortBy === SORT_OPTIONS.NAME ||
+    props.sortBy === SORT_OPTIONS.NAME_DESC
+      ? [{ id: 'model_name', desc: props.sortBy === SORT_OPTIONS.NAME_DESC }]
+      : []
   const { table } = useDataTable({
     data: models,
     columns,
@@ -75,6 +87,15 @@ export function PricingTable(props: PricingTableProps) {
     pagination,
     onPaginationChange: setPagination,
     manualPagination: false,
+    autoResetPageIndex: true,
+    manualSorting: true,
+    sorting,
+    onSortingChange: (update) => {
+      const next = typeof update === 'function' ? update(sorting) : update
+      props.onSortChange(
+        next[0]?.desc ? SORT_OPTIONS.NAME_DESC : SORT_OPTIONS.NAME
+      )
+    },
     withFilteredRowModel: false,
     withSortedRowModel: false,
     withFacetedRowModel: false,

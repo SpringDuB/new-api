@@ -29,7 +29,7 @@ import {
   formatTaskUsageUnitPrice,
   type DynamicPriceOptions,
 } from '../lib/dynamic-price'
-import { groupSpecQuotes, resolutionHeight } from '../lib/model-helpers'
+import { groupSpecQuotes, selectVideoSpecs } from '../lib/model-helpers'
 import type {
   CatalogVideoSpec,
   VideoInputCombination,
@@ -237,36 +237,9 @@ export function VideoSpecPanel({
   const { t, i18n } = useTranslation()
   const [resolution, setResolution] = useState<string>()
   const [duration, setDuration] = useState<string>()
-  const resolutions = [...new Set(specs.map((s) => s.resolution))].sort(
-    (a, b) => resolutionHeight(a) - resolutionHeight(b)
-  )
-  const defaultResolution =
-    specs.find((spec) => spec.preferred)?.resolution ?? resolutions[0]
-  const activeResolution =
-    resolution && resolutions.includes(resolution)
-      ? resolution
-      : defaultResolution
-  const rows = specs.filter((s) => s.resolution === activeResolution)
-  const durations = new Map<string, string>()
-  for (const row of rows) {
-    if (row.duration_tier && !durations.has(row.duration_tier)) {
-      durations.set(
-        row.duration_tier,
-        resolveLocalizedText(row.duration_label, i18n.language) ||
-          row.duration_tier
-      )
-    }
-  }
-  const activeDuration =
-    duration && durations.has(duration)
-      ? duration
-      : durations.keys().next().value
-  const quotes = groupSpecQuotes(
-    rows.filter(
-      (row) => !row.duration_tier || row.duration_tier === activeDuration
-    ),
-    videoQuoteKey
-  )
+  const { resolutions, activeResolution, durations, activeDuration, selected } =
+    selectVideoSpecs(specs, resolution, duration)
+  const quotes = groupSpecQuotes(selected, videoQuoteKey)
   const resolutionPrices = new Map<string, number>()
   for (const spec of specs) {
     const rates = [
@@ -291,7 +264,7 @@ export function VideoSpecPanel({
   const showResolutionPrices = new Set(resolutionPrices.values()).size > 1
   const durationLabel =
     !activeDuration &&
-    videoDurationLabel(rows, durationNote, toIntlLocale(i18n.language))
+    videoDurationLabel(selected, durationNote, toIntlLocale(i18n.language))
   const controls = (
     <div className='flex flex-wrap items-center gap-x-4 gap-y-1.5'>
       <SpecOptions
@@ -332,7 +305,9 @@ export function VideoSpecPanel({
           values={[...durations.keys()]}
           active={activeDuration}
           onChange={setDuration}
-          display={(value) => durations.get(value) ?? value}
+          display={(value) =>
+            resolveLocalizedText(durations.get(value), i18n.language) || value
+          }
         />
       )}
     </div>

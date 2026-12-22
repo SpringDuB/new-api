@@ -34,10 +34,19 @@ import type { PricingModel } from '../types'
 
 function toolbarProps(): PricingToolbarProps {
   return {
+    resultKey: 'all',
     categoryFilter: 'all',
     categoryCounts: { all: 2, video: 1, image: 1, chat: 0, other: 0 },
     onCategoryChange: vi.fn(),
     filteredCount: 2,
+    unitFilter: 'all',
+    unitCounts: { request: 1, second: 0, image: 0, token: 1 },
+    onUnitChange: vi.fn(),
+    priceCounts: { input: 1, request: 1 },
+    comparableOnly: false,
+    onComparableChange: vi.fn(),
+    appliedFilters: [],
+    onRemoveFilter: vi.fn(),
     sortBy: 'name',
     tokenUnit: 'M',
     showRechargePrice: false,
@@ -64,14 +73,14 @@ function sidebarProps(): PricingSidebarProps {
 }
 
 describe('pricing controls', () => {
-  it('lets the category controls scroll away with the results', () => {
+  it('keeps the sort choices with the filters and display settings beside the results', () => {
     render(<PricingToolbar {...toolbarProps()} />)
     const toolbar = screen
       .getByRole('navigation', { name: 'Model categories' })
       .closest('.stolas-catalog-toolbar')
     expect(toolbar).not.toHaveClass('sticky')
-    expect(toolbar).not.toContainElement(
-      screen.getByRole('combobox', { name: 'Sort' })
+    expect(toolbar).toContainElement(
+      screen.getByRole('group', { name: 'Sort' })
     )
     expect(toolbar).not.toContainElement(
       screen.getByRole('button', { name: 'Display' })
@@ -170,19 +179,78 @@ describe('pricing controls', () => {
     expect(extractAllTags(models)).toEqual([label.toLowerCase()])
   })
 
-  it('offers series, recommendation and price sorting through the shared select', async () => {
+  it('exposes common sorts directly and lists only prices with comparable models', async () => {
     const props = toolbarProps()
     render(<PricingToolbar {...props} />)
     const user = userEvent.setup()
-    await user.click(screen.getByRole('combobox', { name: 'Sort' }))
+    const sort = within(screen.getByRole('group', { name: 'Sort' }))
     expect(
-      screen.getByRole('option', { name: 'Recommended order' })
+      sort.getByRole('button', { name: 'Recommended order' })
     ).toBeVisible()
-    expect(screen.getByRole('option', { name: 'Model series' })).toBeVisible()
-    await user.click(
-      screen.getByRole('option', { name: 'Input Price: Low to High' })
-    )
+    expect(sort.getByRole('button', { name: 'Model series' })).toBeVisible()
+    const price = sort.getByRole('combobox', {
+      name: 'Filter and sort by price',
+    })
+    price.focus()
+    await user.keyboard('{Enter}')
+    expect(price).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getAllByRole('option')).toHaveLength(2)
+    await user.click(screen.getByRole('option', { name: 'Input price' }))
     expect(props.onSortChange).toHaveBeenCalledWith('input-price-low')
+    expect(price).toHaveAttribute('aria-expanded', 'false')
+  })
+
+  it('keeps an empty unit selected and lets the user remove it without showing unrelated price sorts', async () => {
+    const props = toolbarProps()
+    const user = userEvent.setup()
+    render(<PricingToolbar {...props} unitFilter='second' priceCounts={{}} />)
+    const units = within(screen.getByRole('group', { name: 'Billing unit' }))
+    expect(
+      units.getByRole('button', { name: /Per second\s*0/ })
+    ).toHaveAttribute('aria-pressed', 'true')
+    await user.click(units.getByRole('button', { name: 'All' }))
+    expect(props.onUnitChange).toHaveBeenCalledWith('all')
+    expect(
+      screen.queryByRole('combobox', { name: 'Filter and sort by price' })
+    ).toBeNull()
+  })
+
+  it('distinguishes a token comparison from a filter for all token prices', () => {
+    render(
+      <PricingToolbar
+        {...toolbarProps()}
+        sortBy='input-price-low'
+        comparableOnly
+        filteredCount={1}
+        unitCounts={{ request: 1, second: 0, image: 0, token: 3 }}
+      />
+    )
+    const units = within(screen.getByRole('group', { name: 'Billing unit' }))
+    expect(
+      units.getByRole('button', { name: /Per-token\s*3/ })
+    ).toHaveAttribute('aria-pressed', 'false')
+    const filters = within(screen.getByRole('region', { name: 'Filter' }))
+    expect(
+      filters.getByRole('checkbox', { name: 'Comparable prices only' })
+    ).toBeChecked()
+    expect(filters.getByText('1 comparable price')).toBeVisible()
+  })
+
+  it('offers compact series and group selectors on small screens and keeps long selected names readable', async () => {
+    const props = sidebarProps()
+    const user = userEvent.setup()
+    const longName = 'Studio '.repeat(8).trim()
+    render(
+      <PricingSidebar {...props} compact familyFilter={`series:${longName}`} />
+    )
+    const series = screen.getByRole('combobox', { name: 'Model series' })
+    expect(series).toHaveTextContent(longName)
+    expect(series).toHaveAttribute('aria-expanded', 'false')
+    const group = screen.getByRole('combobox', { name: 'Groups' })
+    await user.click(group)
+    expect(group).toHaveAttribute('aria-expanded', 'true')
+    await user.click(screen.getByRole('option', { name: 'premium' }))
+    expect(props.onGroupChange).toHaveBeenCalledWith('premium')
   })
 
   it('opens display settings separately and preserves the selected token unit', async () => {

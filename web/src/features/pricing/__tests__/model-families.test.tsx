@@ -81,10 +81,9 @@ function FamilyCatalog(props: { models: PricingModel[] }) {
       <PricingSidebar
         familyFilter={filters.familyFilter}
         onFamilyChange={filters.setFamilyFilter}
-        familyModels={filters.familyModels}
         groupFilter={filters.groupFilter}
         onGroupChange={filters.setGroupFilter}
-        models={filters.sidebarModels}
+        models={filters.familyModels}
         groups={[]}
       />
       <Button onClick={filters.clearFilters}>Reset</Button>

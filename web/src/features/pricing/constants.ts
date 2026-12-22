@@ -29,32 +29,95 @@ export const SORT_OPTIONS = {
   FAMILY: 'family',
   RECOMMENDED: 'recommended',
   NAME: 'name',
+  NAME_DESC: 'name-desc',
   INPUT_PRICE_LOW: 'input-price-low',
   INPUT_PRICE_HIGH: 'input-price-high',
   OUTPUT_PRICE_LOW: 'output-price-low',
   OUTPUT_PRICE_HIGH: 'output-price-high',
   REQUEST_PRICE_LOW: 'request-price-low',
   REQUEST_PRICE_HIGH: 'request-price-high',
+  SECOND_PRICE_LOW: 'second-price-low',
+  SECOND_PRICE_HIGH: 'second-price-high',
+  IMAGE_PRICE_LOW: 'image-price-low',
+  IMAGE_PRICE_HIGH: 'image-price-high',
+  TOKEN_PRICE_LOW: 'token-price-low',
+  TOKEN_PRICE_HIGH: 'token-price-high',
 } as const
 
 export type SortOption = (typeof SORT_OPTIONS)[keyof typeof SORT_OPTIONS]
 
-export function getSortLabels(t: TFunction): Record<SortOption, string> {
+export const BILLING_UNITS = ['request', 'second', 'image', 'token'] as const
+export type BillingUnit = (typeof BILLING_UNITS)[number]
+export type UnitFilter = BillingUnit | 'all'
+
+export const PRICE_SORTS = [
+  {
+    kind: 'request',
+    asc: SORT_OPTIONS.REQUEST_PRICE_LOW,
+    desc: SORT_OPTIONS.REQUEST_PRICE_HIGH,
+  },
+  {
+    kind: 'second',
+    asc: SORT_OPTIONS.SECOND_PRICE_LOW,
+    desc: SORT_OPTIONS.SECOND_PRICE_HIGH,
+  },
+  {
+    kind: 'image',
+    asc: SORT_OPTIONS.IMAGE_PRICE_LOW,
+    desc: SORT_OPTIONS.IMAGE_PRICE_HIGH,
+  },
+  {
+    kind: 'token',
+    asc: SORT_OPTIONS.TOKEN_PRICE_LOW,
+    desc: SORT_OPTIONS.TOKEN_PRICE_HIGH,
+  },
+  {
+    kind: 'input',
+    asc: SORT_OPTIONS.INPUT_PRICE_LOW,
+    desc: SORT_OPTIONS.INPUT_PRICE_HIGH,
+  },
+  {
+    kind: 'output',
+    asc: SORT_OPTIONS.OUTPUT_PRICE_LOW,
+    desc: SORT_OPTIONS.OUTPUT_PRICE_HIGH,
+  },
+] as const
+export type PriceKind = (typeof PRICE_SORTS)[number]['kind']
+
+export function getPriceSort(sort?: string) {
+  return PRICE_SORTS.find(({ asc, desc }) => sort === asc || sort === desc)
+}
+
+export function priceUnit(kind: PriceKind): BillingUnit {
+  return kind === 'input' || kind === 'output' ? 'token' : kind
+}
+
+export function getSortLabels(t: TFunction) {
   return {
     [SORT_OPTIONS.FAMILY]: t('Model series'),
     [SORT_OPTIONS.RECOMMENDED]: t('Recommended order'),
-    [SORT_OPTIONS.NAME]: t('Name'),
-    [SORT_OPTIONS.INPUT_PRICE_LOW]: t('Input Price: Low to High'),
-    [SORT_OPTIONS.INPUT_PRICE_HIGH]: t('Input Price: High to Low'),
-    [SORT_OPTIONS.OUTPUT_PRICE_LOW]: t('Output Price: Low to High'),
-    [SORT_OPTIONS.OUTPUT_PRICE_HIGH]: t('Output Price: High to Low'),
-    [SORT_OPTIONS.REQUEST_PRICE_LOW]: t('Per-request Price: Low to High'),
-    [SORT_OPTIONS.REQUEST_PRICE_HIGH]: t('Per-request Price: High to Low'),
+    [SORT_OPTIONS.NAME]: t('Model name'),
+    [SORT_OPTIONS.INPUT_PRICE_LOW]: t('Input price'),
+    [SORT_OPTIONS.OUTPUT_PRICE_LOW]: t('Output price'),
+    [SORT_OPTIONS.REQUEST_PRICE_LOW]: t('Price per request'),
+    [SORT_OPTIONS.SECOND_PRICE_LOW]: t('Price per second'),
+    [SORT_OPTIONS.IMAGE_PRICE_LOW]: t('Price per image'),
+    [SORT_OPTIONS.TOKEN_PRICE_LOW]: t('Price per million tokens'),
   }
 }
 
 /** Filter values */
 export const FILTER_ALL = 'all'
+
+export const CATALOG_FILTER_KEYS = [
+  'family',
+  'group',
+  'vendor',
+  'quotaType',
+  'endpointType',
+  'tag',
+] as const
+export type CatalogFilterKey = (typeof CATALOG_FILTER_KEYS)[number]
 
 /** Quota type options */
 export const QUOTA_TYPES = {

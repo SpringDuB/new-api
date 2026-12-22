@@ -17,25 +17,35 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import {
+  getPriceSort,
   SORT_OPTIONS,
   FILTER_ALL,
   QUOTA_TYPES,
   QUOTA_TYPE_VALUES,
   ENDPOINT_TYPES,
   type QuotaTypeOption,
-  type SortOption,
+  type BillingUnit,
+  type PriceKind,
 } from '../constants'
 import type { PricingModel } from '../types'
 import { compileBillingExpression } from './billing-expression/parser'
 import { visitExpression } from './billing-expression/types'
 import {
-  getCardExamplePrice,
   getDynamicPricingSummary,
   hasTaskUsageSchema,
   isUnconfiguredTaskUsageModel,
 } from './dynamic-price'
-import { getModelFamilies, getModelFamilyKey } from './model-families'
-import { isTokenBasedModel } from './model-helpers'
+import {
+  getModelFamilies,
+  getModelFamily,
+  getModelFamilyKey,
+} from './model-families'
+import {
+  getDisplayGroupRatio,
+  isTokenBasedModel,
+  selectImageSpecs,
+  selectVideoSpecs,
+} from './model-helpers'
 import { calculateTokenPrice } from './price'
 
 // ----------------------------------------------------------------------------
@@ -49,13 +59,14 @@ export function filterBySearch(
   models: PricingModel[],
   query: string
 ): PricingModel[] {
-  if (!query) return models
+  const lowerQuery = query.trim().toLowerCase()
+  if (!lowerQuery) return models
 
-  const lowerQuery = query.toLowerCase()
   return models.filter(
     (m) =>
       m.model_name?.toLowerCase().includes(lowerQuery) ||
       m.display_name?.toLowerCase().includes(lowerQuery) ||
+      getModelFamily(m)?.toLowerCase().includes(lowerQuery) ||
       m.description?.toLowerCase().includes(lowerQuery) ||
       (Array.isArray(m.tags) ? m.tags.join(',') : m.tags)
         ?.toLowerCase()
@@ -143,76 +154,112 @@ export function filterByEndpointType(
   )
 }
 
-type SortPriceKind = 'input' | 'output' | 'request'
+type CatalogPrices = Partial<Record<PriceKind, number>>
 
-const PRICE_SORTS: Partial<
-  Record<SortOption, { kind: SortPriceKind; dir: 1 | -1 }>
-> = {
-  [SORT_OPTIONS.INPUT_PRICE_LOW]: { kind: 'input', dir: 1 },
-  [SORT_OPTIONS.INPUT_PRICE_HIGH]: { kind: 'input', dir: -1 },
-  [SORT_OPTIONS.OUTPUT_PRICE_LOW]: { kind: 'output', dir: 1 },
-  [SORT_OPTIONS.OUTPUT_PRICE_HIGH]: { kind: 'output', dir: -1 },
-  [SORT_OPTIONS.REQUEST_PRICE_LOW]: { kind: 'request', dir: 1 },
-  [SORT_OPTIONS.REQUEST_PRICE_HIGH]: { kind: 'request', dir: -1 },
-}
-
-/**
- * Base USD price shown on the model card: input/output per 1M tokens, request
- * per call (task models use their first usage example). Undefined when the
- * model has no price of that kind.
- */
-function getSortPrice(
-  model: PricingModel,
-  kind: SortPriceKind
-): number | undefined {
-  if (kind === 'request') {
-    const example = getCardExamplePrice(model, { tokenUnit: 'M' })
-    if (example) return example.total
+/** Compare the main default quote on each card. A task example is a total,
+ * not a per-call rate, and reference surcharges are separate from output. */
+export function getCatalogPrices(model: PricingModel): CatalogPrices {
+  const prices: CatalogPrices = {}
+  function include(kind: PriceKind, amount: number | undefined) {
+    if (amount === undefined || !Number.isFinite(amount) || amount < 0) return
+    prices[kind] = Math.min(prices[kind] ?? Infinity, amount)
   }
-  const summary = getDynamicPricingSummary(model, { tokenUnit: 'M' })
-  if (kind === 'request') {
-    if (summary) {
-      return summary.entries.find(
-        (entry) => entry.field === 'fixedPrice' || entry.field === 'modelPrice'
-      )?.value
+
+  if (model.video_specs?.length) {
+    const { selected } = selectVideoSpecs(model.video_specs)
+    for (const row of selected) {
+      const rate = row.without_reference?.[0] ?? row.with_reference?.[0]
+      if (rate?.unit === 'request' || rate?.unit === 'second') {
+        include(rate.unit, rate.amount)
+      } else if (rate?.unit === 'video_tokens') {
+        include('token', rate.amount)
+      }
     }
-    return isTokenBasedModel(model) ? undefined : model.model_price
+    return prices
   }
+  if (model.image_specs?.length) {
+    for (const { rate } of selectImageSpecs(model.image_specs).selected) {
+      include(rate.unit, rate.amount)
+    }
+    return prices
+  }
+
+  const summary = getDynamicPricingSummary(model, { tokenUnit: 'M' })
   if (summary) {
-    const field = kind === 'input' ? 'inputPrice' : 'outputPrice'
-    return summary.entries.find(
-      (entry) => entry.field === field && entry.unit === 'token'
-    )?.value
+    for (const entry of summary.primaryEntries) {
+      const price = entry.minValue ?? entry.value
+      // Counted outputs have a field-specific unit. Additional reference
+      // material is a surcharge, even when it is also metered in seconds.
+      if (entry.field === 'reference_seconds') continue
+      if (entry.unit === 'count') {
+        if (entry.field === 'requests') include('request', price)
+        if (entry.field === 'image_count') include('image', price)
+      } else if (entry.unit === 'token') {
+        if (entry.field === 'inputPrice') include('input', price)
+        else if (entry.field === 'outputPrice') include('output', price)
+        else if (entry.labelKind === 'schema') include('token', price)
+      } else if (
+        entry.unit === 'request' ||
+        entry.unit === 'image' ||
+        entry.unit === 'second'
+      ) {
+        include(entry.unit, price)
+      }
+    }
+    return prices
   }
-  if (!isTokenBasedModel(model) || isUnconfiguredTaskUsageModel(model)) {
-    return undefined
+
+  if (isUnconfiguredTaskUsageModel(model)) return prices
+  if (isTokenBasedModel(model)) {
+    include('input', calculateTokenPrice(model, 'input', 1))
+    include('output', calculateTokenPrice(model, 'output', 1))
+  } else {
+    include('request', model.model_price)
   }
-  return calculateTokenPrice(model, kind, 1)
+  return prices
 }
 
-/**
- * Sort models by specified option
- */
+export function hasBillingUnit(
+  prices: CatalogPrices,
+  unit: BillingUnit
+): boolean {
+  if (unit === 'token') {
+    return (
+      prices.input !== undefined ||
+      prices.output !== undefined ||
+      prices.token !== undefined
+    )
+  }
+  return prices[unit] !== undefined
+}
+
 export function sortModels(
   models: PricingModel[],
-  sortBy: string
+  sortBy: string,
+  group?: string,
+  prices?: ReadonlyMap<PricingModel, CatalogPrices>
 ): PricingModel[] {
   const sorted = [...models]
-
-  const priceSort = PRICE_SORTS[sortBy as SortOption]
+  const priceSort = getPriceSort(sortBy)
   if (priceSort) {
-    // Extracting the price parses the billing expression, so compute once
-    const price = new Map(
-      sorted.map((m) => [m, getSortPrice(m, priceSort.kind)])
-    )
-    // Models without this kind of price stay last in both directions
+    const direction = sortBy === priceSort.desc ? -1 : 1
+    const quotes = new Map<PricingModel, number>()
+    for (const model of models) {
+      const price = (prices?.get(model) ?? getCatalogPrices(model))[
+        priceSort.kind
+      ]
+      if (price === undefined) continue
+      const value = price * getDisplayGroupRatio(model, group)
+      if (Number.isFinite(value)) quotes.set(model, value)
+    }
+    // A missing quote must stay last in either direction.
     sorted.sort((a, b) => {
-      const priceA = price.get(a)
-      const priceB = price.get(b)
+      const priceA = quotes.get(a)
+      const priceB = quotes.get(b)
       if (priceA === undefined || priceB === undefined) {
         return Number(priceA === undefined) - Number(priceB === undefined)
       }
-      return priceSort.dir * (priceA - priceB)
+      return direction * (priceA - priceB)
     })
     return sorted
   }
@@ -232,10 +279,22 @@ export function sortModels(
       )
     }
     case SORT_OPTIONS.NAME:
-      sorted.sort((a, b) =>
-        (a.model_name || '').localeCompare(b.model_name || '')
+    case SORT_OPTIONS.NAME_DESC: {
+      const direction = sortBy === SORT_OPTIONS.NAME_DESC ? -1 : 1
+      const collator = new Intl.Collator(undefined, {
+        numeric: true,
+        sensitivity: 'base',
+      })
+      sorted.sort(
+        (a, b) =>
+          direction *
+          (collator.compare(
+            a.display_name || a.model_name,
+            b.display_name || b.model_name
+          ) || collator.compare(a.model_name, b.model_name))
       )
       break
+    }
   }
 
   return sorted
@@ -253,7 +312,7 @@ export function filterAndSortModels(
     quotaType: string
     endpointType: string
     tag: string
-    sortBy: string
+    sortBy?: string
   }
 ): PricingModel[] {
   let result = filterBySearch(models, filters.search)
@@ -262,9 +321,9 @@ export function filterAndSortModels(
   result = filterByQuotaType(result, filters.quotaType)
   result = filterByEndpointType(result, filters.endpointType)
   result = filterByTag(result, filters.tag)
-  result = sortModels(result, filters.sortBy)
-
-  return result
+  return filters.sortBy
+    ? sortModels(result, filters.sortBy, filters.group)
+    : result
 }
 
 /**

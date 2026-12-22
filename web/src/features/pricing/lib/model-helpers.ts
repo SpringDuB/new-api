@@ -17,7 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { EXCLUDED_GROUPS, FILTER_ALL, QUOTA_TYPE_VALUES } from '../constants'
-import type { PricingModel } from '../types'
+import type { CatalogImageSpec, CatalogVideoSpec, PricingModel } from '../types'
 
 // ----------------------------------------------------------------------------
 // Model Helper Utilities
@@ -117,6 +117,56 @@ export function resolutionHeight(value: string): number {
       : Number.MAX_SAFE_INTEGER
   }
   return Number(match[1]) * (match[2].toLowerCase() === 'k' ? 540 : 1)
+}
+
+/** The catalog order and the initial card must use the same specification. */
+export function selectVideoSpecs(
+  specs: CatalogVideoSpec[],
+  resolution?: string,
+  duration?: string
+) {
+  const resolutions = [...new Set(specs.map((s) => s.resolution))].sort(
+    (a, b) => resolutionHeight(a) - resolutionHeight(b)
+  )
+  const activeResolution =
+    resolution && resolutions.includes(resolution)
+      ? resolution
+      : (specs.find((spec) => spec.preferred)?.resolution ?? resolutions[0])
+  const rows = specs.filter((s) => s.resolution === activeResolution)
+  const durations = new Map<string, CatalogVideoSpec['duration_label']>()
+  for (const row of rows) {
+    if (row.duration_tier && !durations.has(row.duration_tier)) {
+      durations.set(row.duration_tier, row.duration_label)
+    }
+  }
+  const activeDuration =
+    duration && durations.has(duration)
+      ? duration
+      : durations.keys().next().value
+  const selected = rows.filter(
+    (row) => !row.duration_tier || row.duration_tier === activeDuration
+  )
+  return { resolutions, activeResolution, durations, activeDuration, selected }
+}
+
+export function selectImageSpecs(
+  specs: CatalogImageSpec[],
+  size?: string,
+  action?: string
+) {
+  const sizes = [
+    ...new Set(specs.map((s) => s.resolution ?? s.imageSize ?? '')),
+  ].sort((a, b) => resolutionHeight(a) - resolutionHeight(b))
+  const activeSize =
+    size !== undefined && sizes.includes(size) ? size : sizes[0]
+  const options = specs.filter(
+    (s) => (s.resolution ?? s.imageSize ?? '') === activeSize
+  )
+  const actions = [...new Set(options.map((s) => s.action ?? ''))]
+  const activeAction =
+    action !== undefined && actions.includes(action) ? action : actions[0]
+  const selected = options.filter((s) => (s.action ?? '') === activeAction)
+  return { sizes, activeSize, actions, activeAction, selected }
 }
 
 /** Collect catalog rows with the same customer-facing price terms. */

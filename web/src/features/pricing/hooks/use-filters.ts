@@ -17,20 +17,33 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import { useNavigate, useSearch } from '@tanstack/react-router'
-import { useMemo, useCallback, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 
 import { useDebounce } from '@/hooks/use-debounce'
 
 import {
-  FILTER_ALL,
-  SORT_OPTIONS,
-  QUOTA_TYPES,
-  ENDPOINT_TYPES,
+  BILLING_UNITS,
+  CATALOG_FILTER_KEYS,
   DEFAULT_TOKEN_UNIT,
+  FILTER_ALL,
+  getPriceSort,
+  PRICE_SORTS,
+  priceUnit,
+  SORT_OPTIONS,
   VIEW_MODES,
+  type BillingUnit,
+  type CatalogFilterKey,
+  type PriceKind,
+  type SortOption,
+  type UnitFilter,
   type ViewMode,
 } from '../constants'
-import { filterAndSortModels, extractAllTags } from '../lib/filters'
+import {
+  filterAndSortModels,
+  getCatalogPrices,
+  hasBillingUnit,
+  sortModels,
+} from '../lib/filters'
 import {
   countModelCategories,
   getModelCategory,
@@ -39,306 +52,310 @@ import {
 import { ALL_MODEL_FAMILIES, getModelFamilyKey } from '../lib/model-families'
 import type { PricingModel, TokenUnit } from '../types'
 
-type FilterState = {
-  category?: ModelCategoryFilter
-  search?: string
-  sort?: string
-  vendor?: string
-  group?: string
-  quotaType?: string
-  endpointType?: string
-  tag?: string
-  tokenUnit?: TokenUnit
-  view?: ViewMode
-  rechargePrice?: boolean
-}
-
-function normalizeViewMode(value: unknown): ViewMode {
-  if (value === VIEW_MODES.TABLE) {
-    return VIEW_MODES.TABLE
+// Keep the direction when changing the unit of a price comparison. Token
+// models can quote generation, input or output separately.
+function sortForUnit(
+  sort: SortOption,
+  unit: UnitFilter,
+  counts: Partial<Record<PriceKind, number>>
+): SortOption {
+  const current = getPriceSort(sort)
+  if (!current || unit === FILTER_ALL || priceUnit(current.kind) === unit) {
+    return sort
   }
-  return VIEW_MODES.CARD
+  const candidates = PRICE_SORTS.filter(({ kind }) => priceUnit(kind) === unit)
+  const next = candidates.find(({ kind }) => counts[kind]) ?? candidates[0]
+  return sort === current.desc ? next.desc : next.asc
 }
 
 export function useFilters(models: PricingModel[]) {
   const search = useSearch({ from: '/pricing/' })
   const navigate = useNavigate({ from: '/pricing/' })
-  const [filterState, setFilterState] = useState<FilterState>(() => ({
-    category: search.category,
-    search: search.search,
-    sort: search.sort,
-    group: search.group,
-    tokenUnit: search.tokenUnit,
-    view: search.view,
-    rechargePrice: search.rechargePrice,
-  }))
+  const updateFilters = useCallback(
+    (updates: Partial<typeof search>) =>
+      navigate({
+        search: (previous) => ({ ...previous, ...updates }),
+        replace: true,
+        resetScroll: false,
+      }),
+    [navigate]
+  )
 
-  if (filterState.category !== search.category) {
-    setFilterState({
-      ...filterState,
-      category: search.category,
+  // Only in-progress typing is local. Links and browser navigation restore the
+  // same committed filters, including when the category hasn't changed.
+  const [draft, setDraft] = useState<string>()
+  const debouncedDraft = useDebounce(draft, 200)
+  const searchInput = draft ?? search.search ?? ''
+  useEffect(() => {
+    if (draft === undefined || draft !== debouncedDraft) return
+    void updateFilters({ search: draft || undefined }).then(() => {
+      setDraft((current) => (current === draft ? undefined : current))
+    })
+  }, [draft, debouncedDraft, updateFilters])
+
+  const categoryFilter = search.category ?? FILTER_ALL
+  const familyFilter = search.family || ALL_MODEL_FAMILIES
+  const groupFilter = search.group || FILTER_ALL
+  const unitFilter: UnitFilter = search.unit ?? FILTER_ALL
+  const viewMode =
+    search.view === VIEW_MODES.TABLE ? VIEW_MODES.TABLE : VIEW_MODES.CARD
+  const tokenUnit: TokenUnit =
+    search.tokenUnit === 'K' ? 'K' : DEFAULT_TOKEN_UNIT
+  const showRechargePrice = search.rechargePrice === true
+
+  const prices = useMemo(
+    () => new Map(models.map((model) => [model, getCatalogPrices(model)])),
+    [models]
+  )
+  const matchingModels = useMemo(
+    () =>
+      filterAndSortModels(models, {
+        search: search.search ?? '',
+        group: groupFilter,
+        vendor: search.vendor || FILTER_ALL,
+        quotaType: search.quotaType || FILTER_ALL,
+        endpointType: search.endpointType || FILTER_ALL,
+        tag: search.tag || FILTER_ALL,
+      }),
+    [
+      models,
+      search.search,
+      groupFilter,
+      search.vendor,
+      search.quotaType,
+      search.endpointType,
+      search.tag,
+    ]
+  )
+
+  // Category totals describe the same search and group, before refinements.
+  const categoryCounts = useMemo(
+    () => countModelCategories(matchingModels),
+    [matchingModels]
+  )
+  const { candidates, unitCounts, priceCounts, matchingCount } = useMemo(() => {
+    let matchingCount = 0
+    const unitCounts: Record<BillingUnit, number> = {
+      request: 0,
+      second: 0,
+      image: 0,
+      token: 0,
+    }
+    const priceCounts: Partial<Record<PriceKind, number>> = {}
+    const candidates = matchingModels.map((model) => {
+      const category = getModelCategory(model)
+      const quote = prices.get(model) ?? {}
+      const inCategory =
+        categoryFilter === FILTER_ALL || categoryFilter === category
+      const inFamily =
+        familyFilter === ALL_MODEL_FAMILIES ||
+        familyFilter === getModelFamilyKey(model)
+      if (inCategory && inFamily) {
+        matchingCount++
+        for (const unit of BILLING_UNITS) {
+          if (hasBillingUnit(quote, unit)) unitCounts[unit]++
+        }
+        for (const { kind } of PRICE_SORTS) {
+          if (quote[kind] !== undefined) {
+            priceCounts[kind] = (priceCounts[kind] ?? 0) + 1
+          }
+        }
+      }
+      return { model, category, quote, inCategory, inFamily }
+    })
+    return { candidates, unitCounts, priceCounts, matchingCount }
+  }, [matchingModels, prices, categoryFilter, familyFilter])
+
+  const requestedSort = sortForUnit(
+    search.sort ?? SORT_OPTIONS.FAMILY,
+    unitFilter,
+    priceCounts
+  )
+  const priceKind = getPriceSort(requestedSort)?.kind
+  const comparableKind = search.comparable ? priceKind : undefined
+  const { familyModels, results } = useMemo(() => {
+    const familyModels: PricingModel[] = []
+    const results: PricingModel[] = []
+    for (const item of candidates) {
+      if (!item.inCategory) continue
+      if (
+        unitFilter !== FILTER_ALL &&
+        !hasBillingUnit(item.quote, unitFilter)
+      ) {
+        continue
+      }
+      if (comparableKind && item.quote[comparableKind] === undefined) continue
+      familyModels.push(item.model)
+      if (item.inFamily) results.push(item.model)
+    }
+    return { familyModels, results }
+  }, [candidates, unitFilter, comparableKind])
+
+  const setCategoryFilter = (category: ModelCategoryFilter) => {
+    if (category === FILTER_ALL) {
+      return updateFilters({
+        category: undefined,
+        family: undefined,
+        unit: undefined,
+        comparable: undefined,
+      })
+    }
+
+    // Keep compatible choices when switching categories. A shared link or a
+    // search with no matches must never silently lose its selected filters.
+    const changes: Partial<typeof search> = { category }
+    let scope = candidates.filter((item) => item.category === category)
+    if (!scope.length) return updateFilters(changes)
+    const family = scope.filter((item) => item.inFamily)
+    if (family.length) scope = family
+    else changes.family = undefined
+    if (unitFilter !== FILTER_ALL) {
+      const unit = scope.filter((item) =>
+        hasBillingUnit(item.quote, unitFilter)
+      )
+      if (unit.length) scope = unit
+      else changes.unit = undefined
+    }
+    if (
+      priceKind &&
+      !scope.some((item) => item.quote[priceKind] !== undefined)
+    ) {
+      changes.sort = undefined
+      changes.comparable = undefined
+    }
+    return updateFilters(changes)
+  }
+
+  // Keep an explicit comparison filter removable even when it has no matches.
+  // A sort alone should never leave a nonempty list ordered by a missing price.
+  const sortBy =
+    results.length && priceKind && !priceCounts[priceKind]
+      ? SORT_OPTIONS.FAMILY
+      : requestedSort
+  useEffect(() => {
+    if (!results.length || !search.sort || search.sort === sortBy) return
+    void updateFilters({
+      sort: sortBy === SORT_OPTIONS.FAMILY ? undefined : sortBy,
+    })
+  }, [results.length, search.sort, sortBy, updateFilters])
+
+  const filteredModels = useMemo(
+    () => sortModels(results, sortBy, groupFilter, prices),
+    [results, sortBy, groupFilter, prices]
+  )
+
+  const appliedFilters = CATALOG_FILTER_KEYS.flatMap((key) => {
+    const value = search[key]
+    return value && value !== FILTER_ALL ? [{ key, value }] : []
+  })
+  const hasActiveFilters = Boolean(
+    searchInput || search.sort || search.unit || appliedFilters.length
+  )
+
+  const clearFilters = (allCategories = false) => {
+    setDraft(undefined)
+    void updateFilters({
+      category: allCategories ? undefined : search.category,
+      search: undefined,
+      sort: undefined,
+      unit: undefined,
+      comparable: undefined,
+      family: undefined,
+      group: undefined,
       vendor: undefined,
-      group: search.group,
       quotaType: undefined,
       endpointType: undefined,
       tag: undefined,
     })
   }
 
-  const searchInput = filterState.search || ''
-  const debouncedSearchInput = useDebounce(searchInput, 200)
-  const sortBy = filterState.sort || SORT_OPTIONS.FAMILY
-  const vendorFilter = filterState.vendor || FILTER_ALL
-  const groupFilter = filterState.group || FILTER_ALL
-  const quotaTypeFilter = filterState.quotaType || QUOTA_TYPES.ALL
-  const endpointTypeFilter = filterState.endpointType || ENDPOINT_TYPES.ALL
-  const tagFilter = filterState.tag || FILTER_ALL
-  const categoryFilter = search.category || FILTER_ALL
-  const familyFilter = search.family || ALL_MODEL_FAMILIES
-  const tokenUnit: TokenUnit =
-    filterState.tokenUnit === 'K' ? 'K' : DEFAULT_TOKEN_UNIT
-  const viewMode = normalizeViewMode(filterState.view)
-  const showRechargePrice = filterState.rechargePrice === true
-
-  const updateFilters = useCallback((updates: Record<string, unknown>) => {
-    setFilterState((prev) => {
-      const next: Record<string, unknown> = { ...prev, ...updates }
-      for (const key of Object.keys(next)) {
-        if (next[key] === undefined || next[key] === null) {
-          delete next[key]
-        }
-      }
-      return next as FilterState
-    })
-  }, [])
-
-  const setSearchInput = useCallback(
-    (v: string) => updateFilters({ search: v || undefined }),
-    [updateFilters]
-  )
-  const setSortBy = useCallback(
-    (v: string) =>
-      updateFilters({ sort: v === SORT_OPTIONS.FAMILY ? undefined : v }),
-    [updateFilters]
-  )
-  const setVendorFilter = useCallback(
-    (v: string) => updateFilters({ vendor: v === FILTER_ALL ? undefined : v }),
-    [updateFilters]
-  )
-  const setGroupFilter = useCallback(
-    (v: string) => updateFilters({ group: v === FILTER_ALL ? undefined : v }),
-    [updateFilters]
-  )
-  const setQuotaTypeFilter = useCallback(
-    (v: string) =>
-      updateFilters({ quotaType: v === QUOTA_TYPES.ALL ? undefined : v }),
-    [updateFilters]
-  )
-  const setEndpointTypeFilter = useCallback(
-    (v: string) =>
-      updateFilters({
-        endpointType: v === ENDPOINT_TYPES.ALL ? undefined : v,
-      }),
-    [updateFilters]
-  )
-  const setTagFilter = useCallback(
-    (v: string) => updateFilters({ tag: v === FILTER_ALL ? undefined : v }),
-    [updateFilters]
-  )
-  const setCategoryFilter = useCallback(
-    (category: ModelCategoryFilter) => {
-      updateFilters({
-        vendor: undefined,
-        group: undefined,
-        quotaType: undefined,
-        endpointType: undefined,
-        tag: undefined,
-      })
-      void navigate({
-        search: (previous) => ({
-          ...previous,
-          category: category === FILTER_ALL ? undefined : category,
-          family: undefined,
-          group: undefined,
-          vendor: undefined,
-          quotaType: undefined,
-          endpointType: undefined,
-          tag: undefined,
-        }),
-        replace: true,
-      })
-    },
-    [navigate, updateFilters]
-  )
-  const setFamilyFilter = useCallback(
-    (family: string) => {
-      void navigate({
-        search: (previous) => ({
-          ...previous,
-          family: family === ALL_MODEL_FAMILIES ? undefined : family,
-        }),
-        replace: true,
-      })
-    },
-    [navigate]
-  )
-  const setTokenUnit = useCallback(
-    (v: TokenUnit) =>
-      updateFilters({ tokenUnit: v === DEFAULT_TOKEN_UNIT ? undefined : v }),
-    [updateFilters]
-  )
-  const setViewMode = useCallback(
-    (v: ViewMode) =>
-      updateFilters({ view: v === VIEW_MODES.CARD ? undefined : v }),
-    [updateFilters]
-  )
-  const setShowRechargePrice = useCallback(
-    (v: boolean) => updateFilters({ rechargePrice: v || undefined }),
-    [updateFilters]
-  )
-
-  const sidebarModels = useMemo(
-    () =>
-      categoryFilter === FILTER_ALL
-        ? models
-        : models.filter((model) => getModelCategory(model) === categoryFilter),
-    [models, categoryFilter]
-  )
-  const availableTags = useMemo(
-    () => extractAllTags(sidebarModels),
-    [sidebarModels]
-  )
-
-  const matchingModels = useMemo(() => {
-    if (!models || models.length === 0) return []
-
-    return filterAndSortModels(models, {
-      search: debouncedSearchInput,
-      vendor: vendorFilter,
-      group: groupFilter,
-      quotaType: quotaTypeFilter,
-      endpointType: endpointTypeFilter,
-      tag: tagFilter,
-      sortBy,
-    })
-  }, [
-    models,
-    debouncedSearchInput,
-    vendorFilter,
-    groupFilter,
-    quotaTypeFilter,
-    endpointTypeFilter,
-    tagFilter,
-    sortBy,
-  ])
-
-  const categoryCounts = useMemo(
-    () => countModelCategories(matchingModels),
-    [matchingModels]
-  )
-  const familyModels = useMemo(
-    () =>
-      categoryFilter === FILTER_ALL
-        ? matchingModels
-        : matchingModels.filter(
-            (model) => getModelCategory(model) === categoryFilter
-          ),
-    [matchingModels, categoryFilter]
-  )
-  const filteredModels = useMemo(
-    () =>
-      familyFilter === ALL_MODEL_FAMILIES
-        ? familyModels
-        : familyModels.filter(
-            (model) => getModelFamilyKey(model) === familyFilter
-          ),
-    [familyModels, familyFilter]
-  )
-
-  const hasActiveFilters = useMemo(
-    () =>
-      vendorFilter !== FILTER_ALL ||
-      groupFilter !== FILTER_ALL ||
-      quotaTypeFilter !== QUOTA_TYPES.ALL ||
-      endpointTypeFilter !== ENDPOINT_TYPES.ALL ||
-      tagFilter !== FILTER_ALL ||
-      familyFilter !== ALL_MODEL_FAMILIES,
-    [
-      vendorFilter,
-      groupFilter,
-      quotaTypeFilter,
-      endpointTypeFilter,
-      tagFilter,
-      familyFilter,
-    ]
-  )
-
-  const activeFilterCount = useMemo(
-    () =>
-      (vendorFilter !== FILTER_ALL ? 1 : 0) +
-      (groupFilter !== FILTER_ALL ? 1 : 0) +
-      (quotaTypeFilter !== QUOTA_TYPES.ALL ? 1 : 0) +
-      (endpointTypeFilter !== ENDPOINT_TYPES.ALL ? 1 : 0) +
-      (tagFilter !== FILTER_ALL ? 1 : 0) +
-      (familyFilter !== ALL_MODEL_FAMILIES ? 1 : 0),
-    [
-      vendorFilter,
-      groupFilter,
-      quotaTypeFilter,
-      endpointTypeFilter,
-      tagFilter,
-      familyFilter,
-    ]
-  )
-
-  const clearFilters = useCallback(() => {
-    updateFilters({
-      vendor: undefined,
-      group: undefined,
-      quotaType: undefined,
-      endpointType: undefined,
-      tag: undefined,
-    })
-    setFamilyFilter(ALL_MODEL_FAMILIES)
-  }, [setFamilyFilter, updateFilters])
-
-  const clearSearch = useCallback(() => {
-    updateFilters({ search: undefined })
-  }, [updateFilters])
-
   return {
-    familyFilter,
-    setFamilyFilter,
-    familyModels,
-    sidebarModels,
     categoryFilter,
     categoryCounts,
-    setCategoryFilter,
+    familyFilter,
+    familyModels,
+    unitFilter,
+    unitCounts,
+    comparableOnly: Boolean(comparableKind),
+    setComparableOnly: (value: boolean) =>
+      updateFilters({ comparable: value || undefined }),
+    groupFilter,
     searchInput,
     sortBy,
-    vendorFilter,
-    groupFilter,
-    quotaTypeFilter,
-    endpointTypeFilter,
-    tagFilter,
+    priceCounts,
+    appliedFilters,
+    removeFilter: (key: CatalogFilterKey) =>
+      updateFilters({ [key]: undefined }),
     tokenUnit,
     viewMode,
     showRechargePrice,
-    setSearchInput,
-    setSortBy,
-    setVendorFilter,
-    setGroupFilter,
-    setQuotaTypeFilter,
-    setEndpointTypeFilter,
-    setTagFilter,
-    setTokenUnit,
-    setViewMode,
-    setShowRechargePrice,
     filteredModels,
     hasActiveFilters,
-    activeFilterCount,
-    availableTags,
-    clearFilters,
-    clearSearch,
+    resultKey: JSON.stringify([
+      categoryFilter,
+      familyFilter,
+      groupFilter,
+      unitFilter,
+      comparableKind,
+      search.search,
+      sortBy,
+      search.vendor,
+      search.quotaType,
+      search.tag,
+      search.endpointType,
+    ]),
+    setSearchInput: setDraft,
+    clearSearch: () => {
+      setDraft(undefined)
+      void updateFilters({ search: undefined })
+    },
+    clearFilters: () => clearFilters(),
+    clearAllFilters: () => clearFilters(true),
+    setCategoryFilter,
+    setFamilyFilter: useCallback(
+      (family: string) =>
+        updateFilters({
+          family: family === ALL_MODEL_FAMILIES ? undefined : family,
+        }),
+      [updateFilters]
+    ),
+    setGroupFilter: useCallback(
+      (group: string) =>
+        updateFilters({ group: group === FILTER_ALL ? undefined : group }),
+      [updateFilters]
+    ),
+    setUnitFilter: (unit: UnitFilter) =>
+      updateFilters({
+        unit: unit === FILTER_ALL ? undefined : unit,
+        sort:
+          sortBy === SORT_OPTIONS.FAMILY
+            ? undefined
+            : sortForUnit(sortBy, unit, priceCounts),
+        comparable: undefined,
+      }),
+    setSortBy: (sort: SortOption) => {
+      const nextKind = getPriceSort(sort)?.kind
+      // Picking a different price selects its quotes. Reversing the same
+      // comparison keeps the user's choice to include other models.
+      const scopeCount =
+        unitFilter === FILTER_ALL ? matchingCount : unitCounts[unitFilter]
+      const comparable =
+        nextKind &&
+        (nextKind === priceKind
+          ? search.comparable
+          : (priceCounts[nextKind] ?? 0) < scopeCount)
+      return updateFilters({
+        sort: sort === SORT_OPTIONS.FAMILY ? undefined : sort,
+        comparable: comparable ? true : undefined,
+      })
+    },
+    setTokenUnit: (unit: TokenUnit) =>
+      updateFilters({
+        tokenUnit: unit === DEFAULT_TOKEN_UNIT ? undefined : unit,
+      }),
+    setViewMode: (view: ViewMode) =>
+      updateFilters({ view: view === VIEW_MODES.CARD ? undefined : view }),
+    setShowRechargePrice: (value: boolean) =>
+      updateFilters({ rechargePrice: value || undefined }),
   }
 }
