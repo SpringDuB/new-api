@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="zh-CN" data-kind="{{KIND}}">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>{{NAME}}</title>
+  <link rel="stylesheet" href="PLUGIN_SDK_CSS">
+  <style>{{CSS}}</style>
+</head>
+<body>
+<main class="shell">
+  <header class="hero">
+    {{MARK}}
+    <div><h1>Stolas AI</h1><span id="kind"></span></div>
+    <button id="language" type="button" lang="en" disabled>EN</button>
+  </header>
+  <section class="panel" id="account">
+    <div class="bar">
+      <strong class="domain">stolas.cc</strong>
+      <span id="state" class="status"></span>
+    </div>
+    <p id="help" data-t="Enter your API key in the Windows password field. Both plugins share this credential."></p>
+    <div class="actions">
+      <button type="button" id="connect" class="primary" disabled data-t="Connect to Stolas"></button>
+      <button type="button" id="refresh" disabled data-t="Refresh"></button>
+      <button type="button" id="disconnect" hidden data-t="Disconnect"></button>
+    </div>
+  </section>
+  <p id="notice" role="status" aria-live="polite" hidden></p>
+  <fieldset class="panel" id="settings" disabled>
+    <div class="bar">
+      <label for="model" data-t="Model"></label>
+      <label class="check"><input type="checkbox" id="local"><span data-t="Local images"></span></label>
+    </div>
+    <input type="search" id="search" data-placeholder="Filter by name or ID" aria-label="Filter by name or ID">
+    <select id="model"></select>
+    <div id="selected" hidden>
+      <code id="modelId"></code>
+      <div class="grid">
+        <div><label for="resolution" data-t="Resolution"></label><select id="resolution"></select></div>
+        <div><label for="aspect_ratio" data-t="Aspect ratio"></label><select id="aspect_ratio"></select></div>
+        <div data-medium="video"><label for="duration" data-t="Duration"></label><select id="duration"></select></div>
+        <div data-medium="image" id="qualityField"><label for="quality" data-t="Quality"></label><select id="quality"></select></div>
+      </div>
+      <div id="capability" class="note">
+        <strong id="inputModes"></strong>
+        <p id="limits"></p>
+      </div>
+      <p data-medium="video" id="sceneHint" data-t="Scene duration rounds up to whole seconds. Unsupported lengths stop before submission."></p>
+      <p id="summary" aria-live="polite"></p>
+    </div>
+  </fieldset>
+  <details id="jobs" class="panel">
+    <summary><span data-t="Pending jobs"></span><span id="jobCount">0</span></summary>
+    <p data-t="Retrieve saves the file in the original project. Use TypeTale’s result recovery to add it to the shot."></p>
+    <button id="pending" type="button" disabled data-t="Check pending jobs"></button>
+    <div id="records"></div>
+  </details>
+  <details class="panel">
+    <summary data-t="Advanced settings"></summary>
+    <fieldset id="advanced" disabled>
+      <div data-medium="image">
+        <label for="image_mode" data-t="Text to image"></label>
+        <select id="image_mode">
+          <option value="sync" data-t="Direct response"></option>
+          <option value="async" data-t="Queue on Stolas"></option>
+        </select>
+        <p data-t="Image edits always use a direct response. Only queued jobs can be retrieved by ID."></p>
+      </div>
+      <div class="grid">
+        <div><label for="timeout" data-t="Timeout (s)"></label><input id="timeout" type="number" required min="30" max="7200"></div>
+        <div><label for="poll_interval" data-t="Poll every (s)"></label><input id="poll_interval" type="number" required min="2" max="60"></div>
+        <div><label for="max_poll_attempts" data-t="Max checks"></label><input id="max_poll_attempts" type="number" required min="1" max="3600"></div>
+      </div>
+    </fieldset>
+  </details>
+  <footer data-t="Generate from the shot. Stolas charges your API key for generation."></footer>
+</main>
+<script>
+  window.addEventListener('message', function(event) {
+    if (event.source !== window.parent) event.stopImmediatePropagation()
+  })
+</script>
+<script src="PLUGIN_SDK_JS"></script>
+<script>{{I18N}}</script>
+<script id="resources" type="application/json">{{LOCALES}}</script>
+<script>{{APP}}</script>
+</body>
+</html>
