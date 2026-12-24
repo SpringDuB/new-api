@@ -20,7 +20,7 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-// StoredArtifactRef identifies a private object without persisting signed URLs.
+// StoredArtifactRef identifies a stored object without persisting delivery URLs.
 type StoredArtifactRef struct {
 	Backend     string
 	Endpoint    string
@@ -43,6 +43,83 @@ type TaskArtifactStore interface {
 }
 
 var ErrTaskArtifactStoreDisabled = errors.New("task artifact store is disabled")
+
+var ErrTaskMediaExpired = errors.New("task media expired")
+
+const taskMediaRetention = 15 * 24 * time.Hour
+
+// Retention starts at completion, never at the last download or repair.
+// Older successful tasks may only have a submission timestamp. Synchronous
+// images can be signed before insertion and have no timestamps yet.
+func mediaRetentionDeadline(task *model.Task) time.Time {
+	if task == nil {
+		return time.Time{}
+	}
+	start := task.FinishTime
+	if start <= 0 && task.Status == model.TaskStatusSuccess {
+		start = max(task.SubmitTime, task.CreatedAt)
+	}
+	if start <= 0 {
+		return time.Time{}
+	}
+	return time.Unix(start, 0).Add(taskMediaRetention)
+}
+
+func taskMediaExpiredAt(task *model.Task, now time.Time) bool {
+	deadline := mediaRetentionDeadline(task)
+	return !deadline.IsZero() && !now.Before(deadline)
+}
+
+func TaskUsesR2(task *model.Task) bool {
+	if task != nil {
+		if archive := task.PrivateData.ArtifactArchive; archive != nil {
+			if archive.Status == model.TaskArchiveExpired {
+				return true
+			}
+			// Completed archives without a manifest predate R2. Changing the
+			// writer must not shorten retention on historical OSS objects.
+			hasOSS := false
+			for _, item := range archive.Artifacts {
+				switch item.Backend {
+				case system_setting.TaskArtifactStoreModeR2:
+					return true
+				case system_setting.TaskArtifactStoreModeOSS:
+					hasOSS = true
+				}
+			}
+			if hasOSS || archive.Status == model.TaskArchiveCompleted {
+				return false
+			}
+		}
+	}
+	return system_setting.LoadTaskArtifactStoreConfig().Mode == system_setting.TaskArtifactStoreModeR2
+}
+
+func TaskMediaDeadline(task *model.Task) time.Time {
+	if !TaskUsesR2(task) {
+		return time.Time{}
+	}
+	return mediaRetentionDeadline(task)
+}
+
+func TaskMediaExpired(task *model.Task) bool {
+	if task == nil || task.Status != model.TaskStatusSuccess {
+		return false
+	}
+	if a := task.PrivateData.ArtifactArchive; a != nil && a.Status == model.TaskArchiveExpired {
+		return true
+	}
+	if !taskMediaExpiredAt(task, time.Now()) {
+		return false
+	}
+	media := IsGeneratedMediaTask(task.Action) || task.Action == constant.TaskActionAudioGeneration || len(task.PrivateData.ImageArtifacts) > 0
+	if a := task.PrivateData.ArtifactArchive; a != nil {
+		media = media || slices.ContainsFunc(a.Artifacts, func(item model.TaskArchivedArtifact) bool {
+			return item.Type == "image" || item.Type == "video" || item.Type == "audio"
+		})
+	}
+	return media && TaskUsesR2(task)
+}
 
 var ErrTaskVideoDelivery = errors.New("video delivery failed")
 var ErrTaskImageDelivery = errors.New("image delivery failed")
@@ -87,7 +164,7 @@ type TaskVideoDelivery struct {
 
 // PublicURL keeps approved Ark TOS links visible on routes that expose upstream URLs.
 func (delivery TaskVideoDelivery) PublicURL(task *model.Task) string {
-	if task.Platform == constant.TaskPlatformVideoSpecials {
+	if task.Platform == constant.TaskPlatformVideoSpecials || delivery.Ref != nil && delivery.Ref.Backend == "r2" {
 		return delivery.URL
 	}
 	for _, source := range delivery.SourceURLs {
@@ -137,10 +214,10 @@ func BuildPublicVideoTask(ctx context.Context, task *model.Task) (PublicVideoTas
 	if task.Status == model.TaskStatusFailure {
 		response.Error = PublicVideoTaskError(task)
 	}
-	if task.Status != model.TaskStatusSuccess {
+	if task.Status != model.TaskStatusSuccess || TaskMediaExpired(task) {
 		return response, nil
 	}
-	if task.Platform == constant.TaskPlatformVideoSpecials && !TaskUsesOSSDelivery(task) {
+	if task.Platform == constant.TaskPlatformVideoSpecials && !TaskUsesStoredDelivery(task) {
 		// Clients get the video through the authenticated content endpoint.
 		return response, nil
 	}
@@ -162,25 +239,40 @@ func BuildPublicVideoTask(ctx context.Context, task *model.Task) (PublicVideoTas
 	return response, nil
 }
 
-// ResolveTaskImageDelivery returns stored URLs keyed by the task's projected
-// image artifacts. The download stays inside the host, as with video delivery.
-var ResolveTaskImageDelivery func(context.Context, *model.Task) (map[string]string, error)
+// Preserve the provider's order in receipts, including image-10 and later.
+var ResolveTaskImageDelivery func(context.Context, *model.Task) (TaskImages, error)
+
+// ResolveTaskArtifactURL signs an individual image or audio track selected
+// from the validated projection. A failed sibling cannot block its delivery.
+var ResolveTaskArtifactURL func(context.Context, *model.Task, types.TaskArtifact) (string, error)
 
 type PublicImageTask struct {
-	ID     string         `json:"id"`
-	TaskID string         `json:"task_id"`
-	Status string         `json:"status"`
-	Model  string         `json:"model"`
-	Data   []TaskImageURL `json:"data,omitempty"`
+	ID     string     `json:"id"`
+	TaskID string     `json:"task_id"`
+	Status string     `json:"status"`
+	Model  string     `json:"model"`
+	Data   TaskImages `json:"data,omitempty"`
 }
 
+type TaskImages []TaskImageURL
+
 type TaskImageURL struct {
+	Key string `json:"-"`
 	URL string `json:"url"`
+}
+
+func (images TaskImages) URLFor(key string) string {
+	for _, image := range images {
+		if image.Key == key {
+			return image.URL
+		}
+	}
+	return ""
 }
 
 func BuildPublicImageTask(ctx context.Context, task *model.Task) (PublicImageTask, error) {
 	response := PublicImageTask{ID: task.TaskID, TaskID: task.TaskID, Status: string(task.Status), Model: task.Properties.OriginModelName}
-	if task.Status != model.TaskStatusSuccess {
+	if task.Status != model.TaskStatusSuccess || TaskMediaExpired(task) {
 		return response, nil
 	}
 	if ResolveTaskImageDelivery == nil {
@@ -190,14 +282,7 @@ func BuildPublicImageTask(ctx context.Context, task *model.Task) (PublicImageTas
 	if err != nil || len(urls) == 0 {
 		return response, ErrTaskImageDelivery
 	}
-	keys := make([]string, 0, len(urls))
-	for key := range urls {
-		keys = append(keys, key)
-	}
-	slices.Sort(keys)
-	for _, key := range keys {
-		response.Data = append(response.Data, TaskImageURL{URL: urls[key]})
-	}
+	response.Data = urls
 	return response, nil
 }
 
@@ -244,7 +329,7 @@ func AcquireTaskArtifactTransfer(ctx context.Context) (func(), error) {
 }
 
 func ScheduleTaskArtifactArchive(task *model.Task) {
-	if task == nil || task.ID <= 0 || task.Status != model.TaskStatusSuccess || task.PrivateData.ArtifactArchive != nil || ArchiveTaskArtifacts == nil {
+	if task == nil || task.ID <= 0 || task.Status != model.TaskStatusSuccess || task.PrivateData.ArtifactArchive != nil || ArchiveTaskArtifacts == nil || TaskMediaExpired(task) {
 		return
 	}
 	store := GetTaskArtifactStore()
@@ -394,7 +479,9 @@ func archiveClaimedVideo(ctx context.Context, task *model.Task, store TaskArtifa
 		archive := *task.PrivateData.ArtifactArchive
 		archive.Attempt, archive.UpdatedAt = ownership.Attempt, time.Now().Unix()
 		archive.Status, archive.RetryAt = model.TaskArchiveCompleted, 0
-		if !success {
+		if ownership.Status == model.TaskArchiveExpired {
+			archive.Status = model.TaskArchiveExpired
+		} else if !success {
 			archive.Status = model.TaskArchiveFailed
 			archive.RetryAt = archive.UpdatedAt + int64(15<<min(archive.Attempt-1, 6))
 		}
@@ -404,13 +491,24 @@ func archiveClaimedVideo(ctx context.Context, task *model.Task, store TaskArtifa
 			logger.LogTaskArtifactFailure(writeCtx, task.TaskID, "archive_state", 0)
 		}
 	}()
+	if TaskMediaExpired(task) {
+		ownership.Status = model.TaskArchiveExpired
+		return
+	}
 	success = ArchiveTaskArtifacts(transfer, task, store) == nil
 }
 
 // GetTaskArtifactReadStore uses current credentials with the immutable storage
 // identity recorded during archival. Disabling new writes leaves reads intact.
 func GetTaskArtifactReadStore(task *model.Task, artifactKey string) (TaskArtifactStore, error) {
+	if TaskMediaExpired(task) {
+		return nil, ErrTaskMediaExpired
+	}
 	config := system_setting.LoadTaskArtifactStoreConfig()
+	if config.Mode == system_setting.TaskArtifactStoreModeR2 && (task == nil || task.PrivateData.ArtifactArchive == nil ||
+		len(task.PrivateData.ArtifactArchive.Artifacts) == 0 && task.PrivateData.ArtifactArchive.Status != model.TaskArchiveCompleted) {
+		return newR2ArtifactStore(config.R2, true)
+	}
 	var stored *model.TaskArchivedArtifact
 	if task != nil && task.PrivateData.ArtifactArchive != nil && len(task.PrivateData.ArtifactArchive.Artifacts) > 0 {
 		for i := range task.PrivateData.ArtifactArchive.Artifacts {
@@ -420,8 +518,16 @@ func GetTaskArtifactReadStore(task *model.Task, artifactKey string) (TaskArtifac
 				break
 			}
 		}
-		if stored == nil || stored.Backend != "oss" {
+		if stored == nil || !stored.InObjectStore() {
 			return nil, errors.New("stored artifact is unavailable")
+		}
+		if stored.Backend == system_setting.TaskArtifactStoreModeR2 {
+			config.R2.Prefix = stored.Prefix
+			key, err := artifactObjectKey(stored.Prefix, task, artifactKey)
+			if err != nil || stored.ObjectKey != key || stored.Endpoint != config.R2.Endpoint() || stored.Bucket != config.R2.Bucket {
+				return nil, errors.New("invalid stored artifact ownership")
+			}
+			return newR2ArtifactStore(config.R2, true)
 		}
 		config.OSSEndpoint, config.OSSRegion = stored.Endpoint, stored.Region
 		config.OSSBucket, config.OSSPrefix = stored.Bucket, stored.Prefix
@@ -435,7 +541,7 @@ func GetTaskArtifactReadStore(task *model.Task, artifactKey string) (TaskArtifac
 		return nil, err
 	}
 	reader := store.(*ossArtifactStore)
-	key, err := reader.objectKey(task, artifactKey)
+	key, err := artifactObjectKey(config.OSSPrefix, task, artifactKey)
 	if err != nil || stored != nil && stored.ObjectKey != key {
 		return nil, errors.New("invalid stored artifact ownership")
 	}
@@ -445,6 +551,9 @@ func GetTaskArtifactReadStore(task *model.Task, artifactKey string) (TaskArtifac
 
 // Interrupted workers cannot leave the dashboard displaying progress forever.
 func TaskArtifactArchiveStatus(task *model.Task) string {
+	if TaskMediaExpired(task) {
+		return model.TaskArchiveExpired
+	}
 	archive := task.PrivateData.ArtifactArchive
 	if archive == nil {
 		return ""
@@ -453,10 +562,16 @@ func TaskArtifactArchiveStatus(task *model.Task) string {
 		return model.TaskArchivePending
 	}
 	staleAfter := int64((TaskArtifactTransferTimeout() + time.Minute) / time.Second)
-	if (archive.Status == model.TaskArchivePending || archive.Status == model.TaskArchiveRunning) && time.Now().Unix()-archive.UpdatedAt > staleAfter {
-		return model.TaskArchiveFailed
+	status := archive.Status
+	if (status == model.TaskArchivePending || status == model.TaskArchiveRunning) && time.Now().Unix()-archive.UpdatedAt > staleAfter {
+		status = model.TaskArchiveFailed
 	}
-	return archive.Status
+	if status == model.TaskArchiveFailed && slices.ContainsFunc(archive.Artifacts, func(item model.TaskArchivedArtifact) bool {
+		return item.InObjectStore() || item.Direct && item.Type == "video"
+	}) {
+		return model.TaskArchivePartial
+	}
+	return status
 }
 
 type TaskArtifactURLProvider interface {
@@ -467,26 +582,28 @@ func init() {
 	_ = system_setting.LoadTaskArtifactStoreConfig()
 }
 
-// TaskArtifactOSSRequired remains true when OSS is selected but unavailable.
-func TaskArtifactOSSRequired() bool {
-	return system_setting.LoadTaskArtifactStoreConfig().Mode == system_setting.TaskArtifactStoreModeOSS
+// Private delivery must remain required even if the selected store is unavailable.
+func TaskArtifactStorageRequired() bool {
+	mode := system_setting.LoadTaskArtifactStoreConfig().Mode
+	return mode == system_setting.TaskArtifactStoreModeOSS || mode == system_setting.TaskArtifactStoreModeR2
 }
 
-// TaskUsesOSSDelivery follows the configured mode for new results and preserves
+// TaskUsesStoredDelivery follows the configured mode for new results and preserves
 // reads of private videos that have already been archived.
-func TaskUsesOSSDelivery(task *model.Task) bool {
-	if task.Platform == constant.TaskPlatformVideoSpecials && task.PrivateData.ArtifactArchive != nil &&
-		slices.ContainsFunc(task.PrivateData.ArtifactArchive.Artifacts, func(artifact model.TaskArchivedArtifact) bool {
-			return artifact.Type == "video" && artifact.Backend == "oss"
+func TaskUsesStoredDelivery(task *model.Task) bool {
+	if archive := task.PrivateData.ArtifactArchive; archive != nil {
+		if archive.Status == model.TaskArchiveExpired || slices.ContainsFunc(archive.Artifacts, func(artifact model.TaskArchivedArtifact) bool {
+			return artifact.Backend == "r2" || task.Platform == constant.TaskPlatformVideoSpecials && artifact.Type == "video" && artifact.Backend == "oss"
 		}) {
-		return true
+			return true
+		}
 	}
-	return TaskArtifactOSSRequired()
+	return TaskArtifactStorageRequired()
 }
 
 // TaskUsesPublicVideoReceipt keeps private task metadata behind the gateway in either mode.
 func TaskUsesPublicVideoReceipt(task *model.Task) bool {
-	return task.Platform == constant.TaskPlatformVideoSpecials || TaskUsesOSSDelivery(task)
+	return task.Platform == constant.TaskPlatformVideoSpecials || TaskUsesStoredDelivery(task)
 }
 
 // GetTaskArtifactStore applies the current administrator storage configuration.
@@ -499,10 +616,37 @@ func GetTaskArtifactStore() TaskArtifactStore {
 	}
 	taskArtifactStoreConfig = config
 	taskArtifactStore = &disabledArtifactStore{}
-	if config.Mode == system_setting.TaskArtifactStoreModeOSS && system_setting.ValidateTaskArtifactStoreConfig(config) == nil {
+	if config.Mode == system_setting.TaskArtifactStoreModeR2 {
+		if store, err := newR2ArtifactStore(config.R2, false); err == nil {
+			taskArtifactStore = store
+		}
+	} else if config.Mode == system_setting.TaskArtifactStoreModeOSS && system_setting.ValidateTaskArtifactStoreConfig(config) == nil {
 		if store, err := newOSSArtifactStore(config, nil); err == nil {
 			taskArtifactStore = store
 		}
 	}
 	return taskArtifactStore
+}
+
+// Test the submitted profile without changing the process-wide writer.
+func ProbeTaskArtifactStore(ctx context.Context, config system_setting.TaskArtifactStoreConfig) error {
+	if err := system_setting.ValidateTaskArtifactStoreConfig(config); err != nil {
+		return err
+	}
+	switch config.Mode {
+	case system_setting.TaskArtifactStoreModeR2:
+		store, err := newR2ArtifactStore(config.R2, false)
+		if err != nil {
+			return err
+		}
+		return store.Probe(ctx)
+	case system_setting.TaskArtifactStoreModeOSS:
+		store, err := newOSSArtifactStore(config, nil)
+		if err != nil {
+			return err
+		}
+		return store.(*ossArtifactStore).Probe(ctx)
+	default:
+		return ErrTaskArtifactStoreDisabled
+	}
 }

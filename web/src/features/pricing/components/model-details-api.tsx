@@ -34,7 +34,6 @@ import {
 } from '../lib/ark-video'
 import { getModelCategory } from '../lib/model-categories'
 import {
-  getDocumentedParameters,
   getDocumentedRequestBody,
   resolveCatalogApiBaseUrl,
 } from '../lib/model-documentation'
@@ -71,7 +70,7 @@ const LANGUAGES: Record<Language, string> = {
 function sampleKind(path: string, model: PricingModel): SampleKind | null {
   const category = getModelCategory(model)
   if (path.endsWith('/chat/completions')) {
-    return ['video', 'image'].includes(category) ? null : 'chat'
+    return ['video', 'image', 'audio'].includes(category) ? null : 'chat'
   }
   if (path.endsWith('/responses')) return 'responses'
   if (path.endsWith('/messages')) return 'anthropic'
@@ -100,7 +99,7 @@ function requestBody(
     const example = getDocumentedRequestBody(model, 'video')
     return example && arkVideoRequest(example)
   }
-  if (kind === 'image' || kind === 'video') {
+  if (kind === 'image' || kind === 'video' || kind === 'audio') {
     return getDocumentedRequestBody(model, kind)
   }
   if (kind === 'gemini') {
@@ -109,22 +108,6 @@ function requestBody(
     }
   }
   const body: Record<string, unknown> = { model: model.model_name }
-  if (kind === 'audio') {
-    const fields = getDocumentedParameters(model).filter((p) => !p.unsupported)
-    if (fields.some((field) => field.name === 'text')) {
-      body.text = 'Welcome to Stolas.'
-    } else if (fields.some((field) => field.name === 'prompt')) {
-      body.prompt =
-        'A warm voice says "Welcome to spring" over a gentle acoustic guitar melody.'
-    } else {
-      return undefined
-    }
-    if (
-      fields.some((field) => field.name === 'reference_audio' && field.required)
-    ) {
-      body.reference_audio = 'https://example.com/voice.mp3'
-    }
-  }
   if (kind === 'chat' || kind === 'anthropic') {
     body.messages = [{ role: 'user', content: 'Explain how a rainbow forms.' }]
   }
@@ -298,6 +281,15 @@ export function ModelDetailsApi(props: {
     )
   }
   const code = buildSample(language, endpoint, baseUrl, props.model, payload)
+  let downloadNote = t('Download the completed video using the same API key.')
+  if (endpoint.kind === 'audio') {
+    downloadNote =
+      props.model.model_name.replace(/^lec-/, '') === 'tt-suno-music'
+        ? t(
+            'Download the audio using the same API key. For two tracks, append ?clip=1 or ?clip=2.'
+          )
+        : t('Follow the redirect to download the audio file.')
+  }
   return (
     <section className='stolas-model-api space-y-5'>
       <div className='flex flex-wrap items-center gap-2 rounded-lg border px-3 py-2.5'>
@@ -380,11 +372,7 @@ export function ModelDetailsApi(props: {
                   GET {endpoint.path}/{'{task_id}'}/content
                 </code>
                 <p className='text-muted-foreground mt-1 text-xs'>
-                  {endpoint.kind === 'audio'
-                    ? t(
-                        'Download the audio using the same API key. For two tracks, append ?clip=1 or ?clip=2.'
-                      )
-                    : t('Download the completed video using the same API key.')}
+                  {downloadNote}
                 </p>
               </li>
             )}

@@ -16,28 +16,17 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 
 For commercial licensing, please contact support@quantumnous.com
 */
-import { ExternalLink, Copy, Music } from 'lucide-react'
+import { ExternalLink, Copy } from 'lucide-react'
 import { useState, useRef, useEffect } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
 
-import { Dialog } from '@/components/dialog'
 import { StatusBadge } from '@/components/status-badge'
 import { Button } from '@/components/ui/button'
-import { IconBadge } from '@/components/ui/icon-badge'
-import { ScrollArea } from '@/components/ui/scroll-area'
-import { Spinner } from '@/components/ui/spinner'
 
 import type { AudioClip } from '../../types'
 
 export type { AudioClip }
-
-interface AudioPreviewDialogProps {
-  open: boolean
-  onOpenChange: (open: boolean) => void
-  clips: AudioClip[]
-  loading?: boolean
-}
 
 function formatDuration(seconds?: number): string {
   if (!seconds || seconds <= 0) return '--:--'
@@ -135,51 +124,12 @@ function AudioClipCard({ clip }: { clip: AudioClip }) {
   )
 }
 
-export function AudioPreviewDialog(props: AudioPreviewDialogProps) {
-  const { t } = useTranslation()
-  const clips = Array.isArray(props.clips) ? props.clips : []
-
-  let body = (
-    <ScrollArea className='max-h-[60vh]'>
-      <div className='space-y-3 pr-2'>
-        {clips.map((clip, idx) => (
-          <AudioClipCard key={clip.clip_id || clip.id || idx} clip={clip} />
-        ))}
-      </div>
-    </ScrollArea>
-  )
-  if (props.loading) {
-    body = (
-      <div className='flex justify-center py-4' aria-label={t('Loading...')}>
-        <Spinner />
-      </div>
-    )
-  } else if (clips.length === 0) {
-    body = (
-      <p className='text-muted-foreground py-4 text-center text-sm'>
-        {t('None')}
-      </p>
-    )
-  }
-
+export function AudioClipList(props: { clips: AudioClip[] }) {
   return (
-    <Dialog
-      open={props.open}
-      onOpenChange={props.onOpenChange}
-      title={
-        <>
-          <IconBadge tone='chart-4' size='sm'>
-            <Music />
-          </IconBadge>
-          {t('Audio Preview')}
-        </>
-      }
-      contentClassName='sm:max-w-lg'
-      titleClassName='flex items-center gap-2'
-      contentHeight='auto'
-      bodyClassName='space-y-4'
-    >
-      {body}
-    </Dialog>
+    <div className='space-y-3'>
+      {props.clips.map((clip, index) => (
+        <AudioClipCard key={clip.clip_id || clip.id || index} clip={clip} />
+      ))}
+    </div>
   )
 }

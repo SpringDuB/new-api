@@ -165,7 +165,7 @@ func TestModelSquareDisplayDatabaseMatrix(t *testing.T) {
 			assert.Empty(t, publicResponse.Display.Order, "a public catalog with no accessible models must not expose saved model names")
 			assert.Empty(t, publicResponse.Display.Models)
 			assert.Empty(t, publicResponse.Categories)
-			for _, category := range []string{"", "video", "image", "chat", "other"} {
+			for _, category := range []string{"", "video", "image", "audio", "chat", "other"} {
 				settings := model.ModelSquareDisplay{Models: map[string]model.ModelSquareDecoration{"visible-model": {Category: category}}}
 				modelManagementRequest(t, UpdateModelSquareDisplay, http.MethodPut, "/api/models/display", settings, &response)
 				require.True(t, response.Success)

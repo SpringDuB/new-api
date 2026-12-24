@@ -51,42 +51,24 @@ func OpenaiImageHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.
 }
 
 // openaiImageResponseCount counts billable images in an OpenAI-format image
-// response body. An object-shaped data is one image when it carries url or
-// b64_json. For arrays the count is the larger of the url-bearing and the
+// response body. After expanding grouped outputs into individual payloads,
+// the count is the larger of the url-bearing and the
 // b64_json-bearing entry counts: a standard response uses one response_format
 // so this equals the entry count, an upstream that splits one image into a url
 // entry and a b64_json entry bills once, and entries without any image payload
 // bill nothing. A zero result leaves the requested quantity in place because
 // UpdateImageCount ignores non-positive counts.
 func openaiImageResponseCount(responseBody []byte) int64 {
-	data := ojson.GetBytesNoCopy(responseBody, "data")
-	if data.IsObject() {
-		if openaiImageDataHasField(data, "url") || openaiImageDataHasField(data, "b64_json") {
-			return 1
-		}
-		return 0
-	}
-	if !data.IsArray() {
-		return 0
-	}
 	var urls, b64s int64
-	data.ForEach(func(_, item ojson.Result) bool {
-		if openaiImageDataHasField(item, "url") {
+	for item := range service.OpenAIImagePayloads(service.OpenAIImageOutput(responseBody)) {
+		if item.URL.Str != "" {
 			urls++
 		}
-		if openaiImageDataHasField(item, "b64_json") {
+		if item.Base64.Str != "" {
 			b64s++
 		}
-		return true
-	})
+	}
 	return max(urls, b64s)
-}
-
-// openaiImageDataHasField reports whether an image data entry carries a
-// non-empty string value for field.
-func openaiImageDataHasField(item ojson.Result, field string) bool {
-	value := item.Get(field)
-	return value.Type == ojson.String && value.Raw != `""`
 }
 
 // normalizeOpenAIUsage maps the OpenAI Images usage shape (input_tokens /
@@ -300,16 +282,8 @@ func openaiImageJSONAsStreamHandler(c *gin.Context, info *relaycommon.RelayInfo,
 		}
 	}
 
-	// ojson.Result.Array returns the element list for an array and a single
-	// element for an object-shaped data. The results share memory with
-	// responseBody, which stays unchanged here, so the fields are forwarded
-	// without copying. Entries without url or b64_json carry no image and are
-	// not forwarded.
 	emitted := 0
-	for _, image := range ojson.GetBytesNoCopy(responseBody, "data").Array() {
-		if !openaiImageDataHasField(image, "url") && !openaiImageDataHasField(image, "b64_json") {
-			continue
-		}
+	for image := range service.OpenAIImagePayloads(service.OpenAIImageOutput(responseBody)) {
 		payload := ojson.NewDocString(`{"type":"image_generation.completed"}`)
 		if err := payload.Set("created_at", created); err != nil {
 			return nil, types.NewOpenAIError(err, types.ErrorCodeBadResponseBody, http.StatusInternalServerError)
@@ -321,12 +295,14 @@ func openaiImageJSONAsStreamHandler(c *gin.Context, info *relaycommon.RelayInfo,
 		}
 		// The event keeps its field order with b64_json last. The Doc writes
 		// the event once, so the large blob is copied only into the output.
-		for _, field := range []string{"url", "revised_prompt", "b64_json"} {
-			value := image.Get(field)
-			if value.Type != ojson.String || value.Raw == `""` {
+		for _, field := range []struct {
+			name  string
+			value ojson.Result
+		}{{"url", image.URL}, {"revised_prompt", image.RevisedPrompt}, {"b64_json", image.Base64}} {
+			if field.value.Str == "" {
 				continue
 			}
-			if err := payload.SetRaw(field, value.Raw); err != nil {
+			if err := payload.SetRaw(field.name, field.value.Raw); err != nil {
 				return nil, types.NewOpenAIError(err, types.ErrorCodeBadResponseBody, http.StatusInternalServerError)
 			}
 		}

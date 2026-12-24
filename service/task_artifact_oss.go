@@ -123,7 +123,7 @@ func taskArtifactOSSProbeError(ctx context.Context, operation string, err error)
 	})
 }
 
-func (s *ossArtifactStore) objectKey(task *model.Task, artifactKey string) (string, error) {
+func artifactObjectKey(prefix string, task *model.Task, artifactKey string) (string, error) {
 	if task == nil || task.TaskID == "" || task.UserId <= 0 || artifactKey == "" || len(artifactKey) > 128 || strings.ContainsAny(artifactKey, "/\\\x00\r\n") || artifactKey == "." || artifactKey == ".." {
 		return "", errors.New("invalid stored artifact identity")
 	}
@@ -135,11 +135,11 @@ func (s *ossArtifactStore) objectKey(task *model.Task, artifactKey string) (stri
 		id = 0
 	}
 	identity := sha256.Sum256([]byte(fmt.Sprintf("%d:%d:%s", task.UserId, id, task.TaskID)))
-	return path.Join(s.config.OSSPrefix, fmt.Sprintf("%x", identity), artifactKey), nil
+	return path.Join(prefix, fmt.Sprintf("%x", identity), artifactKey), nil
 }
 
 func (s *ossArtifactStore) Resolve(task *model.Task, artifactKey string) (*StoredArtifactRef, error) {
-	key, err := s.objectKey(task, artifactKey)
+	key, err := artifactObjectKey(s.config.OSSPrefix, task, artifactKey)
 	if err != nil {
 		return nil, err
 	}
@@ -162,26 +162,19 @@ func (s *ossArtifactStore) Persist(ctx context.Context, task *model.Task, artifa
 	}
 	ctx, cancel := context.WithTimeout(ctx, TaskArtifactTransferTimeout())
 	defer cancel()
-	key, err := s.objectKey(task, artifact.Key)
+	key, err := artifactObjectKey(s.config.OSSPrefix, task, artifact.Key)
 	if err != nil {
 		return nil, err
 	}
 	if ref, err := s.Resolve(task, artifact.Key); err != nil || ref != nil {
 		return ref, err
 	}
-	file, err := os.CreateTemp("", "new-api-task-artifact-*")
+	file, size, err := spoolArtifact(content, s.config.OSSMaxBytes)
 	if err != nil {
-		return nil, errors.New("artifact spool unavailable")
+		return nil, err
 	}
 	defer os.Remove(file.Name())
 	defer file.Close()
-	size, err := io.Copy(file, io.LimitReader(content, s.config.OSSMaxBytes+1))
-	if err != nil || size == 0 || size > s.config.OSSMaxBytes {
-		return nil, errors.New("artifact download incomplete or exceeds storage limit")
-	}
-	if _, err = file.Seek(0, io.SeekStart); err != nil {
-		return nil, errors.New("artifact spool unavailable")
-	}
 	mimeType := artifact.MimeType
 	if mimeType == "" {
 		mimeType = "application/octet-stream"
@@ -201,7 +194,7 @@ func (s *ossArtifactStore) SignedURL(ctx context.Context, task *model.Task, ref 
 	if ref == nil || ref.Backend != "oss" || ref.Bucket != s.config.OSSBucket {
 		return "", errors.New("invalid stored artifact")
 	}
-	key, err := s.objectKey(task, ref.ArtifactKey)
+	key, err := artifactObjectKey(s.config.OSSPrefix, task, ref.ArtifactKey)
 	if err != nil || ref.ObjectKey != key {
 		return "", errors.New("invalid stored artifact ownership")
 	}
@@ -211,7 +204,14 @@ func (s *ossArtifactStore) SignedURL(ctx context.Context, task *model.Task, ref 
 	} else if method != http.MethodGet {
 		return "", errors.New("unsupported artifact method")
 	}
-	result, err := s.client.Presign(ctx, request, oss.PresignExpires(time.Duration(s.config.OSSPresignTTLSeconds)*time.Second))
+	ttl := time.Duration(s.config.OSSPresignTTLSeconds) * time.Second
+	if deadline := TaskMediaDeadline(task); !deadline.IsZero() {
+		ttl = min(ttl, time.Until(deadline).Truncate(time.Second))
+		if ttl <= 0 {
+			return "", ErrTaskMediaExpired
+		}
+	}
+	result, err := s.client.Presign(ctx, request, oss.PresignExpires(ttl))
 	if err != nil {
 		return "", errors.New("OSS URL signing failed")
 	}
@@ -219,7 +219,11 @@ func (s *ossArtifactStore) SignedURL(ctx context.Context, task *model.Task, ref 
 }
 
 func (s *ossArtifactStore) Serve(c *gin.Context, task *model.Task, ref *StoredArtifactRef) error {
-	url, err := s.SignedURL(c.Request.Context(), task, ref, c.Request.Method)
+	return redirectTaskArtifact(c, s, task, ref)
+}
+
+func redirectTaskArtifact(c *gin.Context, signer TaskArtifactURLProvider, task *model.Task, ref *StoredArtifactRef) error {
+	url, err := signer.SignedURL(c.Request.Context(), task, ref, c.Request.Method)
 	if err != nil {
 		return err
 	}
@@ -229,4 +233,20 @@ func (s *ossArtifactStore) Serve(c *gin.Context, task *model.Task, ref *StoredAr
 	c.Status(http.StatusTemporaryRedirect)
 	c.Writer.WriteHeaderNow()
 	return nil
+}
+
+func spoolArtifact(content io.Reader, limit int64) (*os.File, int64, error) {
+	file, err := os.CreateTemp("", "new-api-task-artifact-*")
+	if err != nil {
+		return nil, 0, errors.New("artifact spool unavailable")
+	}
+	size, err := io.Copy(file, io.LimitReader(content, limit+1))
+	if err == nil && size > 0 && size <= limit {
+		if _, err = file.Seek(0, io.SeekStart); err == nil {
+			return file, size, nil
+		}
+	}
+	file.Close()
+	os.Remove(file.Name())
+	return nil, 0, errors.New("artifact download incomplete or exceeds storage limit")
 }

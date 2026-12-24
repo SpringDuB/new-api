@@ -33,6 +33,7 @@ import type { Endpoint, RequestField, ReferenceSection } from './reference-data'
 const imageModel = 'gpt-image-1'
 const imageUrlModel = 'doubao-seedream-4-5-251128'
 const taskId = 'task_example'
+const secondTrack = `/v1/tasks/${taskId}/artifacts/audio-2/content`
 const editPrompt = 'Add a small boat to the lake.'
 const sourceUrl = 'https://example.com/source.png'
 const base64Image = { data: [{ b64_json: '<base64 image data>' }] }
@@ -102,7 +103,17 @@ function imageStreamResponse(operation: 'generation' | 'edit') {
   ].join('\n\n')
 }
 
-export function getMediaReferenceSections(t: TFunction): ReferenceSection[] {
+export function getMediaReferenceSections(
+  t: TFunction,
+  audioModel = 'tt-suno-music'
+): ReferenceSection[] {
+  const audioId = audioModel.replace(/^lec-/, '')
+  const twoTracks = audioId === 'tt-suno-music'
+  const firstTrack = `/v1/tasks/${taskId}/artifacts/${twoTracks ? 'audio-1' : 'audio'}/content`
+  let download = 'audio'
+  if (twoTracks) download = 'audio-1.m4a'
+  if (audioId === 'ad-indextts-2') download = 'audio.wav'
+  if (audioId.endsWith('-seed-audio-1-5')) download = 'audio.mp3'
   const requiredOnly = t('Required fields only')
   const imageSettings = t('With size and quality')
   const streaming = t('Streaming previews')
@@ -411,6 +422,121 @@ export function getMediaReferenceSections(t: TFunction): ReferenceSection[] {
               },
             },
           ],
+        },
+      ],
+    },
+    {
+      id: 'audio',
+      title: t('Audio'),
+      endpoints: [
+        {
+          id: 'audio-create',
+          title: t('Create an audio task'),
+          summary: t(
+            'Submit an asynchronous audio job to a compatible model and channel.'
+          ),
+          method: 'POST',
+          path: '/v1/audios',
+          auth: 'bearer',
+          catalog: 'audio',
+          fields: [model],
+          response: {
+            object: 'audio',
+            id: taskId,
+            task_id: taskId,
+            status: 'queued',
+            progress: 0,
+          },
+          responseNote: t(
+            'Save the returned task ID and poll the audio status endpoint until it completes.'
+          ),
+          relatedIds: ['audio-status', 'audio-content'],
+        },
+        {
+          id: 'audio-status',
+          title: t('Check audio status'),
+          summary: t(
+            'Retrieve an audio task using the ID returned when it was created.'
+          ),
+          method: 'GET',
+          path: '/v1/audios/{task_id}',
+          examplePath: `/v1/audios/${taskId}`,
+          auth: 'bearer',
+          fields: [taskIdField],
+          response: {
+            object: 'audio',
+            id: taskId,
+            task_id: taskId,
+            model: audioModel,
+            status: 'completed',
+            progress: 100,
+            url: firstTrack,
+            result_url: firstTrack,
+            metadata: {
+              url: firstTrack,
+              clips: twoTracks
+                ? [
+                    { url: firstTrack, duration: 162 },
+                    { url: secondTrack, duration: 184 },
+                  ]
+                : undefined,
+            },
+          },
+          responseNote: t(
+            'Poll while queued or in_progress. Download the audio after the task completes, and inspect error.message after a failure.'
+          ),
+          relatedIds: ['audio-create', 'audio-content'],
+        },
+        {
+          id: 'audio-content',
+          title: t('Download generated audio'),
+          summary: t('Download audio after its generation task completes.'),
+          method: 'GET',
+          path: '/v1/audios/{task_id}/content',
+          examplePath: `/v1/audios/${taskId}/content`,
+          auth: 'bearer',
+          fields: twoTracks
+            ? [
+                taskIdField,
+                {
+                  name: 'clip',
+                  type: 'string',
+                  required: false,
+                  description: t(
+                    'For a Suno task with two tracks, add ?clip=1 or ?clip=2 to select a clip.'
+                  ),
+                },
+              ]
+            : [taskIdField],
+          download,
+          response: `HTTP/1.1 302 Found\nLocation: ${firstTrack}`,
+          examples: twoTracks
+            ? [
+                {
+                  id: 'first',
+                  title: t('First track'),
+                  description: t(
+                    'Download audio after its generation task completes.'
+                  ),
+                  request: { download },
+                },
+                {
+                  id: 'second',
+                  title: t('Second track'),
+                  description: t(
+                    'Use the second URL in metadata.clips or request clip=2.'
+                  ),
+                  request: { query: '?clip=2', download: 'audio-2.m4a' },
+                  response: `HTTP/1.1 302 Found\nLocation: ${secondTrack}`,
+                },
+              ]
+            : undefined,
+          responseNote: twoTracks
+            ? t(
+                'Follow the redirect to download the file. Without clip, the first track is returned.'
+              )
+            : t('Follow the redirect to download the audio file.'),
+          relatedIds: ['audio-status', 'audio-create'],
         },
       ],
     },
@@ -885,6 +1011,92 @@ export function getMediaReferenceSections(t: TFunction): ReferenceSection[] {
   ]
 }
 
+function audioExampleDescription(
+  t: TFunction,
+  modelName: string,
+  request: Record<string, unknown>
+) {
+  switch (modelName.replace(/^lec-/, '')) {
+    case 'tt-suno-music':
+      if (request.gpt_description_prompt) {
+        return t(
+          'Describe the song in gpt_description_prompt (up to 500 characters). Omit prompt for this mode.'
+        )
+      }
+      if (request.task === 'sound' && request.sound_configs) {
+        return t(
+          'Set task to sound and describe the effect in prompt (up to 500 characters). In sound_configs, user_tempo accepts 1–400 BPM, user_key sets the key and user_loop toggles looping.'
+        )
+      }
+      if (!request.task && request.prompt) {
+        return t(
+          'Set title or tags for custom lyrics. Enter up to 5000 characters in prompt.'
+        )
+      }
+      break
+    case 'ad-indextts-2':
+      if (request.emo_random === true) {
+        return t(
+          'Set emo_random to true for random emotion. Omit the manual weights.'
+        )
+      }
+      if (request.emo_random === false) {
+        return t(
+          'Set emo_random to false and adjust each emotion weight from 0 to 1.'
+        )
+      }
+      if (request.emotion_audio) {
+        return t(
+          'Use emotion_audio for a separate emotion sample. Otherwise the voice sample supplies the emotion. Enabling emo_random ignores the manual weights.'
+        )
+      }
+      if (request.reference_audio) {
+        return t(
+          'Put the script in text and the voice sample in reference_audio. Use a public HTTPS URL for each recording.'
+        )
+      }
+      break
+    case 'gt-seed-audio-1-5':
+      if (request.scenario === 'text-reading') {
+        return t(
+          'Use a valid voice_id and up to 300 characters of text in prompt. Omit all media references.'
+        )
+      }
+      if (request.scenario === 'omni-dubbing') {
+        return t(
+          'For omni-dubbing, voice_id is optional. Use a reference image alone or combine audio and video. Replace sample URLs with public HTTPS links.'
+        )
+      }
+      break
+    case 'mf-seed-audio-1-5':
+      if (request.mode === 'voice_text') {
+        return t(
+          'Provide the script in prompt and a voice sample in audios. Optional duration is 2–120 seconds.'
+        )
+      }
+      if (request.mode === 'voice_translation') {
+        return t(
+          'Supply a video in videos and optionally set target_language. Omit audios and duration.'
+        )
+      }
+      if (request.mode === 'voice_video' || request.mode === 'sound_fx') {
+        return t(
+          'Both audios and videos are required. Use public HTTPS links and omit duration.'
+        )
+      }
+      if (request.mode === 'music' || !request.mode) {
+        return t(
+          'For music, omit media references. Optional duration is 0–180 seconds.'
+        )
+      }
+      break
+    case 'mw-seed-audio-1-5':
+      return t(
+        'Enter narration or dialogue in prompt. Optional duration is 4–360 seconds. Use public HTTPS links for references.'
+      )
+  }
+}
+
 /** Bind the example and field table to the same public model card. */
 export function getCatalogReference(
   t: TFunction,
@@ -896,10 +1108,11 @@ export function getCatalogReference(
   const native = endpoint.catalog === 'ark-video'
   const requests = getDocumentedRequestExamples(
     model,
-    endpoint.catalog === 'image' ? 'image' : 'video',
+    endpoint.catalog === 'ark-video' ? 'video' : endpoint.catalog,
     parameters
   )
   const examples: Endpoint['examples'] = []
+  const conditional = new Set<string>()
   if (requests) {
     const titles = {
       basic: t('Basic request'),
@@ -909,6 +1122,35 @@ export function getCatalogReference(
       audios: t('Reference audio'),
       frames: t('Reference frames'),
       subjects: t('Subject names'),
+      sound: t('Sound effects'),
+      dubbing: t('Video dubbing'),
+      weights: t('Emotion weights'),
+      random: t('Random emotion'),
+    }
+    if (endpoint.catalog === 'audio') {
+      if (requests.basic.gpt_description_prompt) {
+        titles.basic = t('Song description')
+        conditional.add('gpt_description_prompt')
+        conditional.add('prompt')
+      }
+      if (requests.settings?.prompt && requests.basic.gpt_description_prompt) {
+        titles.settings = t('Custom lyrics')
+      }
+      if (requests.settings?.scenario === 'text-reading') {
+        titles.settings = t('Text reading')
+        conditional.add('voice_id')
+      }
+      if (requests.settings?.emotion_audio) {
+        titles.settings = t('Emotion reference')
+      }
+      if (requests.audios?.mode === 'voice_text') {
+        titles.audios = t('Text dubbing')
+        conditional.add('audios')
+      }
+      if (requests.videos?.mode === 'voice_translation') {
+        titles.videos = t('Video translation')
+        conditional.add('videos')
+      }
     }
     for (const key of Object.keys(requests) as (keyof typeof requests)[]) {
       const json = requests[key]
@@ -927,17 +1169,22 @@ export function getCatalogReference(
             continue
           }
         }
+        const hint =
+          endpoint.catalog === 'audio'
+            ? audioExampleDescription(t, model.model_name, json)
+            : undefined
         examples.push({
           id: key,
           title: titles[key],
           description:
-            key === 'basic'
+            hint ??
+            (key === 'basic'
               ? t(
                   'Start here. Replace any example URLs or task IDs with your own.'
                 )
               : t(
                   'Use these fields together. Replace any example URLs or task IDs with your own.'
-                ),
+                )),
           request: { payload: { json: arkPayload ?? json } },
         })
       }
@@ -993,8 +1240,9 @@ export function getCatalogReference(
               if (p.unsupported) required = 'unsupported'
               else if (
                 !p.required &&
-                ['images', 'videos', 'audios'].includes(p.name) &&
-                requests?.basic[p.name]
+                (conditional.has(p.name) ||
+                  (['images', 'videos', 'audios'].includes(p.name) &&
+                    requests?.basic[p.name]))
               ) {
                 required = 'conditional'
               }
@@ -1008,7 +1256,8 @@ export function getCatalogReference(
         ]
       : undefined,
     response:
-      endpoint.catalog === 'video' && typeof endpoint.response !== 'string'
+      (endpoint.catalog === 'video' || endpoint.catalog === 'audio') &&
+      typeof endpoint.response !== 'string'
         ? { ...endpoint.response, model: model.model_name }
         : endpoint.response,
   }

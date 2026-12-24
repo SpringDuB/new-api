@@ -165,6 +165,34 @@ func TestImageLogRecognizesGeneratedImagesAcrossFormatsWithoutLoggingVisionInput
 	}
 }
 
+func TestImageLogBatchKeepsOutputSlots(t *testing.T) {
+	const first = "https://cdn.example/one.png"
+	const second = "https://cdn.example/two.png"
+	for _, tc := range []struct {
+		name string
+		body string
+		want []string
+	}{
+		{"top level URL array", `{"url":["` + first + `","caption",{"url":"` + second + `"}],"input":{"url":["https://input.example/ref.png"]}}`, []string{first, second}},
+		{"standard data takes priority over URL arrays", `{"data":[{"url":"` + first + `"}],"url":["` + first + `","` + second + `"],"image_url":{"url":["` + second + `"]}}`, []string{first}},
+		{"nested image URL array", `{"choices":[{"message":{"images":[{"image_url":{"url":["` + first + `","` + second + `"]}}]}}]}`, []string{first, second}},
+		{"multiple URLs in one image field", `{"data":[{"image_url":["` + first + `",{"url":"` + second + `"}]}],"input":{"image_url":"https://cdn.example/input.png"}}`, []string{first, second}},
+		{"URL list inside an output", `{"data":{"url":["` + first + `","text",{"url":"` + second + `"}]}}`, []string{first, second}},
+		{"grouped base64 skips empty slots", `{"data":{"b64_json":["YQ==",null,"","Yg=="]}}`, []string{"data:image/png;base64,YQ==", "data:image/png;base64,Yg=="}},
+		{"separate completion events", `{"events":[{"type":"image_generation.completed","url":"` + first + `"},{"type":"image_generation.completed","url":"` + first + `"}]}`, []string{first, first}},
+		{"repeated final snapshot", `{"events":[{"type":"response.output_item.done","item":{"type":"image_generation_call","result":"YQ=="}},{"type":"response.completed","response":{"output":[{"type":"image_generation_call","result":"YQ=="},{"type":"image_generation_call","result":"YQ=="}]}}]}`, []string{"data:image/png;base64,YQ==", "data:image/png;base64,YQ=="}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			items := service.ExtractImageResponseArtifacts([]byte(tc.body), true)
+			require.Len(t, items, len(tc.want))
+			for i, source := range tc.want {
+				assert.Equal(t, "image-"+strconv.Itoa(i+1), items[i].Key)
+				assert.Equal(t, source, items[i].SourceURL)
+			}
+		})
+	}
+}
+
 func TestImageLogOversizedRequestsKeepImageIntentOnUpstreamFailure(t *testing.T) {
 	setupGenericTaskTest(t)
 	input, err := common.Marshal(strings.Repeat("x", service.MaxTaskClientRequestSnapshotBytes))

@@ -31,6 +31,7 @@ type canvasCatalogModel struct {
 	Capabilities            []string                        `json:"capabilities"`
 	Featured                bool                            `json:"featured,omitempty"`
 	Parameters              map[string]canvasMediaParameter `json:"parameters,omitempty"`
+	AudioOptions            map[string]canvasAudioOption    `json:"audio_options,omitempty"`
 	Price                   *canvasCatalogPrice             `json:"price,omitempty"`
 }
 
@@ -75,7 +76,8 @@ func CanvasModelCatalog(c *gin.Context) {
 		}
 		if !common.IsImageGenerationModel(name) &&
 			!slices.Contains(item.SupportedEndpointTypes, constant.EndpointTypeImageGeneration) &&
-			!slices.Contains(item.SupportedEndpointTypes, constant.EndpointTypeOpenAIVideo) {
+			!slices.Contains(item.SupportedEndpointTypes, constant.EndpointTypeOpenAIVideo) &&
+			!slices.Contains(item.SupportedEndpointTypes, constant.EndpointTypeAudioGeneration) {
 			continue
 		}
 		ids = append(ids, name)
@@ -109,6 +111,9 @@ func CanvasModelCatalog(c *gin.Context) {
 			ID: item.ModelName, DisplayName: item.DisplayName, Description: canvasCatalogDescription(item.Description), Tags: canvasCatalogTags(decoration), Icon: canvasModelIcon(family, item.Icon),
 			Family:       family,
 			Capabilities: capabilities, Parameters: parameters, Featured: decoration.Highlight,
+		}
+		if slices.Contains(capabilities, "audio") {
+			entry.AudioOptions = canvasDocumentedAudioOptions(item.Description)
 		}
 		_, entry.ParametersAuthoritative = parameters["reference_media"]
 		entry.Price = canvasPriceSummary(item, groups, plugins, entry.Parameters["resolution"].Values, slices.Contains(capabilities, "video"), tokenEstimate)
@@ -184,6 +189,7 @@ func canvasModelFamily(id, name, series string) string {
 		{"magi-2", "Magi-2"}, {"magi2", "Magi-2"},
 		{"happywan", "HappyWan"}, {"happy-wan", "HappyWan"},
 		{"happyhorse", "HappyHorse"}, {"happy-horse", "HappyHorse"},
+		{"seed-audio", "Seed Audio"}, {"indextts", "IndexTTS"}, {"suno", "Suno"},
 		{"midjourney", "Midjourney"}, {"video-upscale", "画质与人脸工具"}, {"face-processing", "画质与人脸工具"},
 	} {
 		if strings.Contains(label, "-"+family.key+"-") {
@@ -215,8 +221,17 @@ func canvasMediaCapabilities(generation *jsplugin.RoutingGeneration, name, descr
 	var params map[string]canvasMediaParameter
 	var tokenEstimate *jsplugin.VideoTokenEstimate
 	plugins := make(map[string]bool)
-	for _, media := range []struct{ kind, path string }{{"image", "/v1/images/generations"}, {"video", "/v1/videos"}} {
-		bindings := generation.LookupEndpointCandidates(http.MethodPost, media.path, lookup)
+	for _, media := range []struct{ kind, path string }{{"image", "/v1/images/generations"}, {"video", "/v1/videos"}, {"audio", "/v1/audios"}} {
+		var candidates []*jsplugin.LoadedPlugin
+		if media.kind == "audio" {
+			if plugin := model.AudioGenerationPlugin(generation, lookup); plugin != nil {
+				candidates = append(candidates, plugin)
+			}
+		} else {
+			for _, binding := range generation.LookupEndpointCandidates(http.MethodPost, media.path, lookup) {
+				candidates = append(candidates, binding.Plugin)
+			}
+		}
 		supported, allDocumented := false, true
 		for _, route := range routes {
 			if constant.IsAdvancedCustomChannel(route.Type) {
@@ -241,8 +256,8 @@ func canvasMediaCapabilities(generation *jsplugin.RoutingGeneration, name, descr
 				continue
 			}
 			pluginRoute := false
-			for _, binding := range bindings {
-				meta := binding.Plugin.Meta
+			for _, plugin := range candidates {
+				meta := plugin.Meta
 				if route.Type == constant.ChannelTypeNewAPI && !meta.SupportsUpstream(jsplugin.UpstreamKindNewAPI) {
 					continue
 				}
@@ -294,6 +309,9 @@ func canvasRouteContract(meta jsplugin.Meta, name, lookup, description, kind str
 	}
 	if !ok {
 		return nil, nil
+	}
+	if kind == "audio" {
+		return canvasDocumentedParameters(defaults.Description["en"], kind, 0), nil
 	}
 	if kind == "video" {
 		// Controls describe the public request before a channel maps it to a vendor SKU.

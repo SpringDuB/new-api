@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/MoeForge/moego/ojson"
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/logger"
@@ -24,7 +25,6 @@ import (
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/gin-gonic/gin"
-	"github.com/tidwall/gjson"
 )
 
 var errImageDelivery = service.ErrTaskImageDelivery
@@ -70,7 +70,7 @@ func (w *imageDeliveryWriter) Write(p []byte) (int, error) {
 }
 
 func relayStoredImages(c *gin.Context, info *relaycommon.RelayInfo) *types.NewAPIError {
-	if !service.TaskArtifactOSSRequired() {
+	if !service.TaskArtifactStorageRequired() {
 		return relay.ImageHelper(c, info, nil)
 	}
 	store := service.GetTaskArtifactStore()
@@ -156,25 +156,25 @@ func prepareStoredImages(c *gin.Context, task *model.Task, store service.TaskArt
 
 	response := storedImageResponse{Created: time.Now().Unix()}
 	archive := model.TaskArtifactArchive{Status: model.TaskArchiveCompleted, UpdatedAt: time.Now().Unix()}
-	var images []gjson.Result
+	var outputs []ojson.Result
 	if format.stream {
 		for _, event := range events {
-			value := gjson.ParseBytes(event)
+			value := ojson.GetBytesNoCopy(event, "@this")
 			switch value.Get("type").String() {
 			case "image_generation.completed", "image_edit.completed", "image_generation.partial_succeeded":
-				images = append(images, value)
+				outputs = append(outputs, value)
 			}
 		}
 	} else {
-		if !gjson.ValidBytes(body) || gjson.GetBytes(body, "error").Exists() && gjson.GetBytes(body, "error").Type != gjson.Null {
+		if !ojson.ValidBytes(body) || ojson.GetBytesNoCopy(body, "error").Type != ojson.Null {
 			return storedImageResponse{}, errImageDelivery
 		}
-		images = gjson.GetBytes(body, "data").Array()
-		if created := gjson.GetBytes(body, "created").Int(); created > 0 {
+		outputs = []ojson.Result{service.OpenAIImageOutput(body)}
+		if created := ojson.GetBytesNoCopy(body, "created").Int(); created > 0 {
 			response.Created = created
 		}
 		for _, key := range []string{"input_tokens", "output_tokens", "total_tokens"} {
-			if value := gjson.GetBytes(body, "usage."+key); value.Type == gjson.Number {
+			if value := ojson.GetBytesNoCopy(body, "usage."+key); value.Type == ojson.Number {
 				if response.Usage == nil {
 					response.Usage = make(map[string]int64)
 				}
@@ -182,21 +182,25 @@ func prepareStoredImages(c *gin.Context, task *model.Task, store service.TaskArt
 			}
 		}
 	}
-	payloads := make([]storedImage, 0, len(images))
+	var payloads []storedImage
 	var urlOnly, inlineOnly []int
-	for _, image := range images {
-		item := storedImage{URL: image.Get("url").String(), B64JSON: image.Get("b64_json").String()}
-		if item.URL == "" && item.B64JSON == "" {
-			continue
-		}
-		if !format.stream || format.jsonAsStream {
-			if item.B64JSON == "" {
-				urlOnly = append(urlOnly, len(payloads))
-			} else if item.URL == "" {
-				inlineOnly = append(inlineOnly, len(payloads))
+	const maxStoredImages = 64
+	for _, output := range outputs {
+		for image := range service.OpenAIImagePayloads(output) {
+			// Each stored image has at most two representations.
+			if len(payloads) >= 2*maxStoredImages {
+				return storedImageResponse{}, errImageDelivery
 			}
+			item := storedImage{URL: image.URL.Str, B64JSON: image.Base64.Str}
+			if !format.stream || format.jsonAsStream {
+				if item.B64JSON == "" {
+					urlOnly = append(urlOnly, len(payloads))
+				} else if item.URL == "" {
+					inlineOnly = append(inlineOnly, len(payloads))
+				}
+			}
+			payloads = append(payloads, item)
 		}
-		payloads = append(payloads, item)
 	}
 	// A compatible JSON provider may split the two representations of each
 	// image into separate rows. Pair them in order, without collapsing real SSE events.
@@ -207,10 +211,14 @@ func prepareStoredImages(c *gin.Context, task *model.Task, store service.TaskArt
 		payloads[first] = storedImage{URL: payloads[urlIndex].URL, B64JSON: payloads[inlineIndex].B64JSON}
 		payloads[second] = storedImage{}
 	}
-	if count := len(payloads) - pairs; count == 0 || count > 64 {
+	if count := len(payloads) - pairs; count == 0 || count > maxStoredImages {
 		return storedImageResponse{}, errImageDelivery
 	}
 	remainingBase64 := maxInlineImageBase64Bytes
+	// Immediate plugins have already settled and won't retain the upstream
+	// response. Preserve each verified object for the dashboard even when
+	// the synchronous API cannot deliver the whole batch.
+	keepPartial := task.ID > 0 && task.Status == model.TaskStatusSuccess && task.PrivateData.ResultDiscarded
 	for _, image := range payloads {
 		source := image.URL
 		if encoded := image.B64JSON; encoded != "" {
@@ -220,15 +228,14 @@ func prepareStoredImages(c *gin.Context, task *model.Task, store service.TaskArt
 		if source == "" {
 			continue
 		}
-		artifact := relaychannel.TaskArtifact{Key: fmt.Sprintf("delivery-image-%d", len(response.Data)+1), Type: "image"}
+		artifact := relaychannel.TaskArtifact{Key: fmt.Sprintf("delivery-image-%d", len(archive.Artifacts)+1), Type: "image"}
 		descriptor := &relaychannel.TaskContentRequest{URL: source, Method: http.MethodGet, Credentialless: true}
 		var result storedImage
 		var ref *service.StoredArtifactRef
 		var err error
-		if format.inlineBase64 {
-			if len(image.B64JSON) > remainingBase64 {
-				return storedImageResponse{}, errImageDelivery
-			}
+		if format.inlineBase64 && len(image.B64JSON) > remainingBase64 {
+			err = errImageDelivery
+		} else if format.inlineBase64 {
 			err = consumeGeneratedMedia(ctx, task, artifact, descriptor, func(artifact relaychannel.TaskArtifact, content io.Reader) error {
 				limit := int64(remainingBase64 / 4 * 3)
 				data, err := io.ReadAll(io.LimitReader(content, limit+1))
@@ -250,7 +257,12 @@ func prepareStoredImages(c *gin.Context, task *model.Task, store service.TaskArt
 		}
 		if err != nil || ref == nil {
 			logger.LogTaskArtifactFailure(ctx, task.TaskID, "image_delivery", 0)
-			return storedImageResponse{}, errImageDelivery
+			if !keepPartial {
+				return storedImageResponse{}, errImageDelivery
+			}
+			archive.Status = model.TaskArchiveFailed
+			archive.Artifacts = append(archive.Artifacts, taskArchivedArtifact(artifact, nil))
+			continue
 		}
 		if !format.inlineBase64 {
 			result.URL, err = signer.SignedURL(ctx, task, ref, http.MethodGet)
@@ -264,6 +276,9 @@ func prepareStoredImages(c *gin.Context, task *model.Task, store service.TaskArt
 	}
 	if task.Platform == "image" || task.Platform == constant.TaskPlatformAsyncImage || task.PrivateData.ResultDiscarded {
 		c.Set(imageDeliveryManifestContextKey, imageDeliveryManifest{taskID: task.TaskID, archive: archive})
+	}
+	if archive.Status == model.TaskArchiveFailed {
+		return storedImageResponse{}, errImageDelivery
 	}
 	return response, nil
 }
@@ -325,6 +340,34 @@ func consumeGeneratedMedia(ctx context.Context, task *model.Task, artifact relay
 			if !strings.HasPrefix(artifact.MimeType, "image/") {
 				return errImageDelivery
 			}
+			content = buffered
+		} else if artifact.Type == "audio" {
+			buffered := bufio.NewReader(content)
+			sample, err := buffered.Peek(512)
+			if len(sample) == 0 || err != nil && !errors.Is(err, io.EOF) {
+				return errors.New("upstream returned unreadable audio")
+			}
+			mediaType := artifact.MimeType
+			if response != nil {
+				header, _, _ := strings.Cut(response.Header.Get("Content-Type"), ";")
+				header = strings.ToLower(strings.TrimSpace(header))
+				if header != "" && header != "application/octet-stream" {
+					mediaType = header
+				}
+			}
+			if mediaType == "" || mediaType == "application/octet-stream" {
+				mediaType = http.DetectContentType(sample)
+			}
+			switch mediaType {
+			case "audio/mp3":
+				mediaType = "audio/mpeg"
+			case "audio/m4a":
+				mediaType = "audio/mp4"
+			case "audio/mpeg", "audio/mp4", "audio/ogg", "audio/wav", "audio/x-wav", "audio/webm", "audio/aac", "audio/flac", "audio/x-m4a":
+			default:
+				return errors.New("upstream did not return audio content")
+			}
+			artifact.MimeType = mediaType
 			content = buffered
 		} else {
 			var err error

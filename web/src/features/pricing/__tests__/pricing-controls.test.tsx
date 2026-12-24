@@ -36,7 +36,7 @@ function toolbarProps(): PricingToolbarProps {
   return {
     resultKey: 'all',
     categoryFilter: 'all',
-    categoryCounts: { all: 2, video: 1, image: 1, chat: 0, other: 0 },
+    categoryCounts: { all: 2, video: 1, image: 1, audio: 0, chat: 0, other: 0 },
     onCategoryChange: vi.fn(),
     filteredCount: 2,
     unitFilter: 'all',

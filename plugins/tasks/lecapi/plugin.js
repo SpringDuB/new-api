@@ -5213,7 +5213,7 @@ export const meta = {
   key: "lecapi",
   name: "LecAPI",
   icon: "text:LE",
-  version: modelConfigBook.version || "1.35.0",
+  version: modelConfigBook.version || "1.35.4",
   author: { name: "QuantumNous" },
   website: "https://api.lecapi.net/docs",
   baseUrl: "https://api.lecapi.net",
@@ -5467,12 +5467,15 @@ function audioUsage(profile, body) {
   }
   const facts = {};
   if (billing.billing_unit === "second") {
-    // Text-only speech has no requested duration. Estimate four characters
-    // per second until LecAPI reports the actual output length.
-    const duration = body.duration === -1 ? profile.parameters.duration.max : body.duration;
-    const estimate = duration ?? Math.ceil(Array.from(body.text || body.prompt || "").length / 4);
-    if (!Number.isSafeInteger(estimate) || estimate <= 0 || estimate > 3600) throw new Error("unsupported audio duration");
-    facts.seconds = Math.max(estimate, billing.minimum_billable_seconds ?? 1);
+    // Reserve five seconds for speech with no duration input. Only completion
+    // applies the minimum charge to the actual output for these models.
+    if (body.duration === undefined) {
+      facts.seconds = 5;
+    } else {
+      const duration = body.duration === -1 ? profile.parameters.duration.max : body.duration;
+      if (!Number.isSafeInteger(duration) || duration <= 0 || duration > 3600) throw new Error("unsupported audio duration");
+      facts.seconds = Math.max(duration, billing.minimum_billable_seconds ?? 1);
+    }
   } else {
     facts.requests = 1;
   }
@@ -5830,21 +5833,47 @@ function responseObject(value) {
   return value;
 }
 
-function imageEntries(value, allowRoot) {
-  const body = responseObject(value),
-    entries = [];
-  const data = body.data === undefined ? (body.images === undefined ? body.result?.data || body.result?.images : body.images) : body.data;
-  for (const entry of Array.isArray(data) ? data : data && typeof data === "object" ? [data] : []) {
-    if (typeof entry === "string" && /^https?:\/\/\S+$/.test(entry)) entries.push({ url: entry });
-    else if (entry && typeof entry === "object") {
-      const image = {};
-      if (typeof entry.url === "string" && entry.url.trim()) image.url = entry.url;
-      if (typeof entry.b64_json === "string" && entry.b64_json.trim()) image.b64_json = entry.b64_json;
-      if (typeof entry.revised_prompt === "string") image.revised_prompt = entry.revised_prompt;
-      if (image.url || image.b64_json) entries.push(image);
+// Only descend through image output fields. An image can carry both a URL
+// and inline bytes, and a group can supply a prompt for all its children.
+function collectImageEntries(data, entries, imageTask, prompt, depth) {
+  if (depth > 32) return;
+  for (const entry of Array.isArray(data) ? data : [data]) {
+    if (!entry) continue;
+    const image = {};
+    const revised = typeof entry.revised_prompt === "string" ? entry.revised_prompt : prompt;
+    if (revised !== undefined) image.revised_prompt = revised;
+    if (imageTask && Array.isArray(entry.b64_json)) {
+      const start = entries.length;
+      for (const encoded of entry.b64_json) {
+        if (typeof encoded !== "string" || !encoded.trim()) continue;
+        entries.push({ ...image, b64_json: encoded });
+      }
+      if (entries.length !== start) continue;
     }
+    const url = typeof entry === "string" ? entry : entry.url;
+    if (typeof url === "string" && /^(?:https?:\/\/|data:image\/[\w.+-]+;base64,)\S+$/.test(url)) image.url = url;
+    if (typeof entry.b64_json === "string" && entry.b64_json.trim()) image.b64_json = entry.b64_json;
+    if (image.url || image.b64_json) {
+      entries.push(image);
+      continue;
+    }
+    if (!imageTask || typeof entry !== "object") continue;
+    const group = Array.isArray(url) ? url : entry.image_url ?? entry.image_urls ?? entry.images;
+    if (group != null) collectImageEntries(group, entries, true, revised, depth + 1);
   }
-  if (!entries.length && (allowRoot || body.object === "image")) {
+}
+
+function imageEntries(value, allowRoot) {
+  const body = responseObject(value);
+  const entries = [];
+  const imageTask = allowRoot || body.object === "image";
+  let data = body.data ?? body.images ?? body.result?.data ?? body.result?.images;
+  if (data == null && imageTask) {
+    data = Array.isArray(body.b64_json) ? body : body.image_urls ?? body.result?.image_urls ?? body.image_url;
+    if (Array.isArray(body.url)) data ??= body.url;
+  }
+  collectImageEntries(data, entries, imageTask, undefined, 0);
+  if (!entries.length && imageTask) {
     const url = resultURL(value);
     if (url) entries.push({ url: url });
     else if (typeof body.b64_json === "string" && body.b64_json.trim()) entries.push({ b64_json: body.b64_json });
@@ -5871,23 +5900,47 @@ function resultURL(value, audio = false) {
 
 function audioDuration(body) {
   const usage = body.usage ?? {}, metadata = body.metadata ?? {};
-  const duration = usage.output_audio_duration ?? usage.audio_duration ?? usage.audio_seconds ?? usage.duration_seconds ??
-    metadata.output_audio_duration ?? metadata.audio_duration ?? metadata.duration_seconds ?? metadata.duration ??
-    body.output_audio_duration ?? body.audio_duration ?? body.duration_seconds ?? body.seconds ?? body.duration;
+  // Seed Audio's video envelope carries a placeholder in seconds, even on completion.
+  const duration = metadata.usage?.output_audio_duration ?? usage.output_audio_duration ?? metadata.output_audio_duration ??
+    body.output_audio_duration ?? body.billing?.output_seconds ?? usage.audio_duration ?? usage.audio_seconds ?? usage.duration_seconds ??
+    metadata.audio_duration ?? metadata.duration_seconds ?? metadata.duration ?? body.audio_duration ?? body.duration_seconds ??
+    body.duration ?? (body.object === "video" ? undefined : body.seconds);
   if (typeof duration !== "number" && (typeof duration !== "string" || !/^\d+(?:\.\d+)?$/.test(duration))) return;
   const seconds = Number(duration);
   if (Number.isFinite(seconds) && seconds > 0 && seconds <= 3600) return seconds;
 }
 
+function isAudioTask(body, wire = vendorModelName(body.model)) {
+  if (wire && MODELS[wire].kind !== "audio") return false;
+  if (!body.object || body.object === "audio") return true;
+  // LecAPI also wraps audio jobs in video objects. Queued receipts can omit action.
+  if (body.object !== "video") return false;
+  return body.action ? body.action === "audio_generation" : !!wire;
+}
+
+function audioClips(body) {
+  for (const clips of [body.metadata?.clips, body.clips, body.audios, body.data]) {
+    if (Array.isArray(clips) && clips.length) return clips;
+  }
+  return [];
+}
+
+function audioTrackCount(body, wire) {
+  const clips = audioClips(body);
+  // Older Suno receipts only contain the first URL but expose both clip routes.
+  return clips.length || (wire === "lec-tt-suno-music" ? 2 : 1);
+}
+
 function hasAudioResult(body) {
-  if (body.object && body.object !== "audio") return false;
+  if (!isAudioTask(body)) return false;
   if (resultURL(body, true)) return true;
   // A chained gateway can return an authenticated, relative artifact link.
   // Downloads still use the configured upstream and its audio content route.
   if (body.object === "audio" && typeof body.id === "string" && /^task_[A-Za-z0-9_-]+$/.test(body.id) &&
       body.url === "/v1/tasks/" + body.id + "/artifacts/audio-1/content") return true;
-  const clips = body.metadata?.clips;
-  return Array.isArray(clips) && clips.some(clip => clip && typeof clip === "object" && !Array.isArray(clip) && resultURL(clip, true));
+  return audioClips(body).some(clip => typeof clip === "string"
+    ? /^https?:\/\/\S+$/.test(clip)
+    : clip && typeof clip === "object" && !Array.isArray(clip) && resultURL(clip, true));
 }
 
 function signedURLTimestamp(value) {
@@ -5916,7 +5969,7 @@ function signedURLExpiration(value) {
     }
   }
 
-  for (const key of ["expires", "expire", "expiration", "expires_at", "expiresat", "expiry", "valid_until"]) {
+  for (const key of ["exp", "expires", "expire", "expiration", "expires_at", "expiresat", "expiry", "valid_until"]) {
     if (parameters[key] !== undefined) {
       const expiration = signedURLTimestamp(parameters[key]);
       if (expiration > 0) return expiration;
@@ -6047,8 +6100,13 @@ export function extractUsageOnComplete(ctx, result, response) {
     profile = modelProfile(ctx);
   if (profile.kind === "audio") {
     if (profile.billing.billing_unit !== "second") return {};
-    const seconds = audioDuration(body);
-    if (seconds === undefined) return {};
+    let seconds = audioDuration(body);
+    if (seconds === undefined) {
+      // A settled receipt may report only billed seconds. Never use a reservation.
+      const billed = body.billing?.status === "settled" ? body.billing.billed_seconds : undefined;
+      if (!Number.isSafeInteger(billed) || billed <= 0 || billed > 3600) return {};
+      seconds = billed;
+    }
     return { seconds: Math.max(ctx.state?.minimumSeconds ?? profile.billing.minimum_billable_seconds ?? 1, Math.ceil(seconds)) };
   }
   if (profile.kind === "image") {
@@ -6093,31 +6151,38 @@ export function listArtifacts(task) {
     if (!hasAudioResult(body)) return [];
     const suno = audioModel === "lec-tt-suno-music";
     const mimeType = suno ? "audio/mp4" : audioModel === "lec-ad-indextts-2" ? "audio/wav" : "audio/mpeg";
-    return (suno ? [1, 2] : [1]).map(index => ({ key: "audio-" + index, type: "audio", mimeType }));
+    return Array.from({length: audioTrackCount(body, audioModel)}, (_, i) => ({ key: "audio-" + (i + 1), type: "audio", mimeType }));
   }
-  const imageTask = ["imagine", "edits", "blend", "hd_upscale"].includes(task.action) || MODELS[vendorModelName(body.model)]?.kind === "image";
+  const imageTask = task.state?.kind === "image" || ["imagine", "edits", "blend", "hd_upscale"].includes(task.action) || MODELS[vendorModelName(body.model)]?.kind === "image";
   const entries = imageEntries(task.data, imageTask);
-  if (entries.length)
-    return entries
-      .filter((entry) => entry.url)
-      .map((entry, index) => ({ key: "image-" + (index + 1), type: "image", mimeType: "image/png" }))
-      .concat(
-        entries
-          .filter((entry) => !entry.url && entry.b64_json)
-          .map((entry, index) => ({ key: "image-b64-" + (index + 1), type: "image", mimeType: "image/png" }))
-      );
+  if (entries.length) {
+    // Keep existing object keys while projecting entries in provider order.
+    let urls = 0, inline = 0;
+    return entries.map(entry => ({
+      key: entry.url ? "image-" + ++urls : "image-b64-" + ++inline,
+      type: "image", mimeType: "image/png",
+    }));
+  }
   return resultURL(task.data) ? [{ key: "video", type: "video", mimeType: "video/mp4" }] : [];
+}
+
+function artifactSourceURL(data, image) {
+  if (!image) return resultURL(data);
+  const entry = imageEntries(data, true).filter(item => image[1] ? !item.url && item.b64_json : item.url)[Number(image[2]) - 1];
+  return entry?.url || (entry?.b64_json ? "data:image/png;base64," + entry.b64_json : "");
 }
 
 export function buildContentRequest(ctx) {
   const profile = modelProfile(ctx);
   if (profile.kind === "audio") {
     const suno = profile.vendorModel === "lec-tt-suno-music";
-    if (!ctx.upstreamTaskId || (ctx.artifactKey !== "audio-1" && !(suno && ctx.artifactKey === "audio-2"))) throw new Error("artifact_not_found");
+    const clip = /^audio-([1-9]\d*)$/.exec(ctx.artifactKey);
+    const count = audioTrackCount(responseObject(ctx.data || {}), profile.vendorModel);
+    if (!ctx.upstreamTaskId || !clip || Number(clip[1]) > count) throw new Error("artifact_not_found");
     // The authenticated content endpoint stays usable after the signed URL
     // expires. Only the configured channel receives credentials.
     const query = buildQueryRequest({ ...ctx, taskId: ctx.upstreamTaskId });
-    query.url += "/content" + (suno ? "?clip=" + ctx.artifactKey.slice(-1) : "");
+    query.url += "/content" + (suno || count > 1 ? "?clip=" + clip[1] : "");
     return query;
   }
   const image = /^image-(b64-)?([1-9]\d*)$/.exec(ctx.artifactKey);
@@ -6142,11 +6207,11 @@ export function buildContentRequest(ctx) {
   const completedAt = Number(responseObject(data).completed_at);
   const now = utils.unixNow();
   const completedAge = now - completedAt;
-  const sourceURL = resultURL(data);
+  const sourceURL = artifactSourceURL(data, image);
   const sourceExpiresAt = signedURLExpiration(sourceURL);
   const freshSignedURL = sourceExpiresAt > 0 && sourceExpiresAt - now > 30;
   const recentUnsignedResult = sourceExpiresAt === 0 && completedAt > 0 && completedAge >= 0 && completedAge < 60;
-  const freshResult = !!sourceURL && (freshSignedURL || recentUnsignedResult);
+  const freshResult = !!sourceURL && (freshSignedURL || recentUnsignedResult || sourceURL.startsWith("data:image/"));
   if (ctx.upstreamTaskId && queryable && !freshResult) {
     const query = buildQueryRequest({ ...ctx, taskId: ctx.upstreamTaskId });
     const refreshed = utils.fetch(query);
@@ -6158,8 +6223,7 @@ export function buildContentRequest(ctx) {
     if (result.status !== "SUCCESS") throw new Error("LecAPI result is not available");
     data = refreshed.body;
   }
-  const entry = image ? imageEntries(data, true).filter((item) => (image[1] ? !item.url && item.b64_json : item.url))[Number(image[2]) - 1] : undefined;
-  const url = image ? entry?.url || (entry?.b64_json ? "data:image/png;base64," + entry.b64_json : "") : resultURL(data);
+  const url = data === ctx.data ? sourceURL : artifactSourceURL(data, image);
   if (!url) throw new Error("artifact_not_found");
   return { url: url, method: "GET", credentialless: true };
 }
@@ -6210,8 +6274,8 @@ const PUBLIC_STATUS = { NOT_START: "queued", SUBMITTED: "queued", QUEUED: "queue
 function nativeAudioTask(ctx, task) {
   const body = responseObject(task.data || {});
   const model = ctx.body?.value?.model || body.model;
-  const wire = vendorModelName(model);
-  if ((wire && MODELS[wire].kind !== "audio") || (body.object && body.object !== "audio")) return { __status: 404 };
+  const wire = vendorModelName(body.model) || vendorModelName(model);
+  if (!isAudioTask(body, wire)) return { __status: 404 };
   const reply = {
     object: "audio", id: task.task_id, task_id: task.task_id,
     model: PUBLIC_MODEL_NAMES[wire] || model,
@@ -6225,8 +6289,8 @@ function nativeAudioTask(ctx, task) {
   if (duration !== undefined) reply.duration = duration;
   // Project only gateway URLs. The vendor's short-lived signed paths contain
   // private task IDs, including in nested Suno clip objects.
-  const clips = body.metadata?.clips;
-  const count = ctx.artifacts?.["audio-2"] || wire === "lec-tt-suno-music" ? 2 : 1;
+  const clips = audioClips(body);
+  const count = clips.length || (ctx.artifacts?.["audio-2"] ? 2 : audioTrackCount(body, wire));
   const tracks = [];
   for (let index = 1; index <= count; index++) {
     const key = "audio-" + index;
@@ -6259,7 +6323,7 @@ export const native = {
   audioTask: nativeAudioTask,
   audioContent(ctx, task) {
     const clips = ctx.query?.clip ?? ["1"];
-    if (clips.length !== 1 || !["1", "2"].includes(clips[0])) return { __status: 400 };
+    if (clips.length !== 1 || !/^[1-9]\d*$/.test(clips[0]) || Number(clips[0]) > 64) return { __status: 400 };
     if (task.status !== "SUCCESS") return { __status: 404 };
     const key = "audio-" + clips[0];
     const artifact = ctx.artifacts?.[key];
@@ -6267,7 +6331,8 @@ export const native = {
     // With no public base URL, keep the redirect on the authenticated gateway.
     const body = responseObject(task.data || {});
     const wire = vendorModelName(body.model);
-    if (body.object !== "audio" || !hasAudioResult(body) || (clips[0] === "2" && wire !== "lec-tt-suno-music")) return { __status: 404 };
+    if (Number(clips[0]) > Math.max(2, audioTrackCount(body, wire))) return { __status: 400 };
+    if ((!body.object && !wire) || !hasAudioResult(body) || Number(clips[0]) > audioTrackCount(body, wire)) return { __status: 404 };
     return { __status: 302, __headers: { Location: "/v1/tasks/" + encodeURIComponent(task.task_id) + "/artifacts/" + key + "/content" } };
   },
 };

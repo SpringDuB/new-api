@@ -49,6 +49,89 @@ const model: PricingModel = {
   video_specs: [spec],
 }
 
+describe('audio model documentation', () => {
+  it('separates Suno descriptions and lyrics without attaching unrelated tasks', () => {
+    const samples = getDocumentedRequestExamples(
+      {
+        ...model,
+        video_specs: [],
+        model_name: 'tt-suno-music',
+        description:
+          'prompt：歌词，字符串类型；gpt_description_prompt：灵感，字符串类型；task：音乐任务，可选 sound / cover；tags：风格，字符串类型；make_instrumental：纯音乐，布尔类型，默认 false；mv：版本，可选 chirp-v4 / chirp-crow，默认 chirp-crow',
+      },
+      'audio'
+    )
+    expect(samples?.basic).toEqual({
+      model: 'tt-suno-music',
+      gpt_description_prompt: expect.any(String),
+    })
+    expect(samples?.settings).toEqual({
+      model: 'tt-suno-music',
+      prompt: expect.any(String),
+      tags: expect.any(String),
+      make_instrumental: false,
+      mv: 'chirp-crow',
+    })
+    expect(samples?.sound).toEqual({
+      model: 'tt-suno-music',
+      task: 'sound',
+      prompt: expect.any(String),
+    })
+  })
+
+  it('nests sound controls in the sound task only when the model accepts sound_configs', () => {
+    const requests = getDocumentedRequestExamples(
+      {
+        ...model,
+        video_specs: [],
+        model_name: 'tt-suno-music',
+        description:
+          'gpt_description_prompt：灵感，字符串类型；prompt：歌词，字符串类型；sound_configs：音效配置，对象类型；task：音乐任务，可选 sound / cover',
+      },
+      'audio'
+    )
+    expect(requests?.sound?.sound_configs).toEqual({
+      user_tempo: 96,
+      user_loop: false,
+    })
+    expect(requests?.basic).not.toHaveProperty('sound_configs')
+    expect(requests?.settings).not.toHaveProperty('sound_configs')
+  })
+
+  it('pairs a translation example with a video and uses voice_text for audio references', () => {
+    const samples = getDocumentedRequestExamples(
+      {
+        ...model,
+        video_specs: [],
+        model_name: 'mf-seed-audio-1-5',
+        description:
+          'prompt：提示词，必填；mode：处理模式，可选 voice_text / voice_translation / music / voice_video / sound_fx，默认 music；target_language：目标语言，可选 ar / en；videos：参考视频，最多 1 段；audios：参考音频，最多 5 段',
+      },
+      'audio'
+    )
+    expect(samples?.videos).toMatchObject({
+      mode: 'voice_translation',
+      target_language: 'en',
+      videos: [expect.any(String)],
+    })
+    expect(samples?.audios).toMatchObject({
+      mode: 'voice_text',
+      audios: [expect.any(String)],
+    })
+    expect(samples?.settings).not.toHaveProperty('target_language')
+    expect(samples?.dubbing).toMatchObject({
+      mode: 'voice_video',
+      audios: [expect.any(String)],
+      videos: [expect.any(String)],
+    })
+    expect(samples?.sound).toMatchObject({
+      mode: 'sound_fx',
+      audios: [expect.any(String)],
+      videos: [expect.any(String)],
+    })
+  })
+})
+
 describe('structured video model documentation', () => {
   it('shows published reference limits without inventing duration or a request when controls are absent', () => {
     const partial: PricingModel = {

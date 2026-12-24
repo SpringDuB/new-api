@@ -520,6 +520,11 @@ func renderTaskPluginRouteQuery(c *gin.Context, pinned pluginruntime.PinnedRoute
 // queryArkVideo fetches the provider reply on the channel that submitted the
 // task. The background poller remains responsible for settlement and archival.
 func queryArkVideo(c *gin.Context, plugin *pluginruntime.LoadedPlugin, task *model.Task) {
+	if service.TaskMediaExpired(task) {
+		c.Header("Cache-Control", "private, no-store")
+		c.AbortWithStatusJSON(http.StatusGone, gin.H{"error": gin.H{"code": "artifact_expired", "message": "Task media expired"}})
+		return
+	}
 	ch, err := model.CacheGetChannel(task.ChannelId)
 	if err != nil || ch == nil || ch.Status != common.ChannelStatusEnabled {
 		abortTaskPluginRouteError(c, http.StatusBadGateway)
@@ -555,6 +560,13 @@ func queryArkVideo(c *gin.Context, plugin *pluginruntime.LoadedPlugin, task *mod
 	if err != nil {
 		abortTaskPluginRouteError(c, http.StatusBadGateway)
 		return
+	}
+	if reply.Status/100 == 2 && len(reply.Body) > 0 {
+		reply.Body, err = service.ArkMediaReceipt(ctx, task, reply.Body)
+		if err != nil {
+			abortTaskPluginRouteError(c, http.StatusBadGateway)
+			return
+		}
 	}
 	c.Abort()
 	WriteArkVideoReply(c, reply)
@@ -1552,7 +1564,9 @@ func renderTaskPluginQuery(
 // BuildTaskPluginQueryResult uses the native query presenter for already
 // authorized tasks. The dashboard and public query route share this boundary.
 func BuildTaskPluginQueryResult(ctx context.Context, plugin *pluginruntime.LoadedPlugin, requestContext pluginruntime.RouteRequestContext, tasks []*model.Task, renderer string, multiple bool) (any, error) {
-	if service.TaskArtifactOSSRequired() && slices.ContainsFunc(tasks, func(task *model.Task) bool { return service.IsGeneratedMediaTask(task.Action) }) {
+	if slices.ContainsFunc(tasks, func(task *model.Task) bool {
+		return service.IsGeneratedMediaTask(task.Action) && service.TaskUsesStoredDelivery(task)
+	}) {
 		results := make([]any, 0, len(tasks))
 		for _, task := range tasks {
 			var result any

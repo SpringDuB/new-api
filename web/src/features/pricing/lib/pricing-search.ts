@@ -19,6 +19,7 @@ For commercial licensing, please contact support@quantumnous.com
 import z from 'zod'
 
 import { BILLING_UNITS, QUOTA_TYPES, SORT_OPTIONS } from '../constants'
+import { MODEL_CATEGORIES } from './model-categories'
 
 // TanStack Router decodes unquoted values such as 2 and true as JSON.
 const textFilter = z
@@ -29,7 +30,7 @@ const textFilter = z
 
 export const pricingSearchSchema = z.object({
   category: z
-    .enum(['all', 'video', 'image', 'chat', 'other'])
+    .enum(['all', ...MODEL_CATEGORIES])
     .optional()
     .catch(undefined),
   search: textFilter,

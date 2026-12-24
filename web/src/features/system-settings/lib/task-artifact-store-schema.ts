@@ -22,11 +22,13 @@ const storageValidationMessage = 'Invalid task artifact storage configuration'
 
 export const storeSchema = z
   .object({
-    mode: z.enum(['upstream', 'oss']),
+    mode: z.enum(['upstream', 'oss', 'r2']),
+    account_id: z.string().optional(),
     endpoint: z.string(),
     bucket: z.string(),
     region: z.string(),
     prefix: z.string(),
+    media_origin: z.string(),
     access_key: z.string(),
     secret_key: z.string(),
     credentials_configured: z.boolean(),
@@ -42,8 +44,34 @@ export const storeSchema = z
       .max(4096, { error: storageValidationMessage }),
   })
   .superRefine((value, ctx) => {
-    if (value.mode !== 'oss') return
-    for (const field of ['endpoint', 'bucket', 'region'] as const) {
+    if (value.mode === 'upstream') return
+    const r2 = value.mode === 'r2'
+    if (r2) {
+      if (
+        !/^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/.test(value.bucket) ||
+        value.bucket === 'stolas-canvas'
+      ) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['bucket'],
+          message: storageValidationMessage,
+        })
+      }
+      if (
+        value.prefix.length > 512 ||
+        !/^[\w-]+(?:\/[\w-]+)*$/.test(value.prefix)
+      ) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['prefix'],
+          message: storageValidationMessage,
+        })
+      }
+    }
+    const required = r2
+      ? (['endpoint', 'region', 'media_origin'] as const)
+      : (['endpoint', 'bucket', 'region'] as const)
+    for (const field of required) {
       if (!value[field].trim()) {
         ctx.addIssue({
           code: 'custom',
@@ -52,7 +80,10 @@ export const storeSchema = z
         })
       }
     }
-    if (!value.credentials_configured) {
+    if (
+      !value.credentials_configured ||
+      (r2 && (value.secret_key || value.access_key))
+    ) {
       for (const field of ['access_key', 'secret_key'] as const) {
         if (!value[field]) {
           ctx.addIssue({

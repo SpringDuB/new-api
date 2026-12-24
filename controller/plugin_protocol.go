@@ -875,7 +875,7 @@ func renderTaskPluginProtocolFinalResponse(
 	if err != nil {
 		return nil, hookElapsed, err
 	}
-	if service.TaskArtifactOSSRequired() && service.IsGeneratedMediaTask(task.Action) {
+	if service.TaskUsesStoredDelivery(task) && service.IsGeneratedMediaTask(task.Action) {
 		if fields, ok := payload.(map[string]any); ok {
 			delete(fields, "metadata")
 		}
@@ -1169,7 +1169,7 @@ func taskPluginProtocolJSONValue(view dto.TaskView) (any, error) {
 }
 
 func taskPluginResponsesView(task *model.Task) (dto.TaskView, error) {
-	if service.TaskArtifactOSSRequired() && service.IsGeneratedMediaTask(task.Action) {
+	if service.TaskUsesStoredDelivery(task) && service.IsGeneratedMediaTask(task.Action) {
 		public := *task
 		public.Data = nil
 		public.Platform = "media"

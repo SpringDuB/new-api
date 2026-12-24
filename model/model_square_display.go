@@ -44,7 +44,7 @@ func (display *ModelSquareDisplay) Validate() error {
 		if strings.TrimSpace(name) == "" || utf8.RuneCountInString(name) > 256 {
 			return common.NewMessage("Model square display contains an invalid model name")
 		}
-		if !slices.Contains([]string{"", "video", "image", "chat", "other"}, decoration.Category) {
+		if !slices.Contains([]string{"", "video", "image", "audio", "chat", "other"}, decoration.Category) {
 			return common.NewMessage("Invalid model square category")
 		}
 		if utf8.RuneCountInString(decoration.Family) > 64 || decoration.Family != strings.TrimSpace(decoration.Family) || strings.ContainsAny(decoration.Family, "\n\r\t") {
@@ -77,13 +77,16 @@ func GetModelSquareCategories(names []string) map[string]string {
 	for _, name := range names {
 		_, video := generation.LookupEndpoint("POST", "/v1/videos", name)
 		_, image := generation.LookupEndpoint("POST", "/v1/images/generations", name)
+		audio := AudioGenerationPlugin(generation, name) != nil
 		switch {
-		case video && image:
+		case video && image, audio && (image || video):
 			categories[name] = "other"
 		case video:
 			categories[name] = "video"
 		case image:
 			categories[name] = "image"
+		case audio:
+			categories[name] = "audio"
 		}
 	}
 	return categories

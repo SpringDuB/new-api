@@ -267,7 +267,7 @@ func (a *TaskAdaptor) ValidateRequestAndSetAction(c *gin.Context, info *relaycom
 		return taskErr
 	}
 	if _, native := c.Get(pluginruntime.ContextKeyPinnedRoute); native && descriptor.ResponseType == "sse" && !a.relaysSubmitEvents(c, info) {
-		if !model.IsImageTaskAction(info.Action) || !service.TaskArtifactOSSRequired() {
+		if !model.IsImageTaskAction(info.Action) || !service.TaskArtifactStorageRequired() {
 			return service.TaskErrorWrapperLocal(errors.New("This upstream does not support native streaming without private image delivery"), "plugin_request_invalid", http.StatusBadRequest)
 		}
 		c.Set(pluginruntime.ContextKeyPrivateSubmitStream, true)
@@ -781,6 +781,11 @@ func (b deadlineBody) Close() error {
 // An uploaded override or a gateway using the vendor's API shape stays private.
 func (a *TaskAdaptor) relaysSubmitEvents(c *gin.Context, info *relaycommon.RelayInfo) bool {
 	if _, native := c.Get(pluginruntime.ContextKeyPinnedRoute); !native || a.submit == nil || !a.plugin.IsFactory() || info.ChannelType == constant.ChannelTypeNewAPI {
+		return false
+	}
+	// Raw image events can contain vendor links. Keep the private delivery
+	// choice through the response even if an administrator changes providers.
+	if c.GetBool(pluginruntime.ContextKeyPrivateSubmitStream) || model.IsImageTaskAction(info.Action) && service.TaskUsesR2(nil) {
 		return false
 	}
 	upstream, err := url.Parse(a.submit.URL)
@@ -1604,7 +1609,7 @@ func (a *TaskAdaptor) ListArtifacts(task *model.Task) ([]channel.TaskArtifact, e
 // without listArtifacts, have none.
 func RendererArtifacts(ctx context.Context, plugin *pluginruntime.LoadedPlugin, task *model.Task, contentURL func(taskID, artifactKey string) (string, error)) (map[string]any, error) {
 	projected := make(map[string]any)
-	if task == nil || task.Status != model.TaskStatusSuccess {
+	if task == nil || task.Status != model.TaskStatusSuccess || service.TaskMediaExpired(task) {
 		return projected, nil
 	}
 	artifacts, err := New(plugin).ListArtifacts(task)
@@ -1615,9 +1620,8 @@ func RendererArtifacts(ctx context.Context, plugin *pluginruntime.LoadedPlugin, 
 		return nil, fmt.Errorf("task artifact projection is unavailable")
 	}
 	var deliveries map[string]service.TaskVideoDelivery
-	var images map[string]string
-	ossRequired := service.TaskArtifactOSSRequired()
-	if ossRequired && slices.ContainsFunc(artifacts, func(artifact channel.TaskArtifact) bool { return artifact.Type == "video" }) {
+	storageRequired := service.TaskUsesStoredDelivery(task)
+	if storageRequired && slices.ContainsFunc(artifacts, func(artifact channel.TaskArtifact) bool { return artifact.Type == "video" }) {
 		if service.ResolveTaskVideoDelivery == nil {
 			return nil, service.ErrTaskVideoDelivery
 		}
@@ -1626,25 +1630,25 @@ func RendererArtifacts(ctx context.Context, plugin *pluginruntime.LoadedPlugin, 
 			return nil, err
 		}
 	}
-	if ossRequired && slices.ContainsFunc(artifacts, func(artifact channel.TaskArtifact) bool { return artifact.Type == "image" }) {
-		if service.ResolveTaskImageDelivery == nil {
-			return nil, service.ErrTaskImageDelivery
-		}
-		images, err = service.ResolveTaskImageDelivery(ctx, task)
-		if err != nil {
-			return nil, err
-		}
-	}
 	for _, artifact := range artifacts {
 		var artifactURL string
 		if delivery, ok := deliveries[artifact.Key]; ok {
 			artifactURL = delivery.PublicURL(task)
-		} else if signed := images[artifact.Key]; signed != "" {
-			artifactURL = signed
-		} else if ossRequired && artifact.Type == "video" {
+		} else if storageRequired && artifact.Type == "video" {
 			return nil, service.ErrTaskVideoDelivery
-		} else if ossRequired && artifact.Type == "image" {
-			return nil, service.ErrTaskImageDelivery
+		} else if storageRequired && (artifact.Type == "image" || artifact.Type == "audio") {
+			if service.ResolveTaskArtifactURL == nil {
+				return nil, fmt.Errorf("task artifact delivery is unavailable")
+			}
+			artifactURL, err = service.ResolveTaskArtifactURL(ctx, task, artifact)
+			if err != nil || artifactURL == "" {
+				// Keep the other links and let this key retry through the
+				// gateway. Never substitute a vendor URL for a failed upload.
+				artifactURL, err = contentURL(task.TaskID, artifact.Key)
+				if err != nil {
+					return nil, fmt.Errorf("build task artifact content URL: %w", err)
+				}
+			}
 		} else {
 			var urlErr error
 			artifactURL, urlErr = contentURL(task.TaskID, artifact.Key)

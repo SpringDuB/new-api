@@ -186,6 +186,8 @@ const (
 	TaskArchiveRunning   = "archiving"
 	TaskArchiveCompleted = "completed"
 	TaskArchiveFailed    = "failed"
+	TaskArchivePartial   = "partial" // Presentation only. Failed jobs retain their retry state.
+	TaskArchiveExpired   = "expired"
 )
 
 // TaskArtifactArchive describes a best-effort copy for dashboard previews.
@@ -212,6 +214,10 @@ type TaskArchivedArtifact struct {
 	Prefix    string `json:"prefix,omitempty"`
 	ObjectKey string `json:"object_key,omitempty"`
 	Size      int64  `json:"size,omitempty"`
+}
+
+func (a TaskArchivedArtifact) InObjectStore() bool {
+	return a.Backend == "oss" || a.Backend == "r2"
 }
 
 // TaskClientRequestSnapshot contains a bounded, redacted client submission,

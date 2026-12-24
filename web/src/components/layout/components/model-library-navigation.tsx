@@ -48,6 +48,7 @@ const artRoot = '/stolas/art/collection/covers'
 const categoryArt: Record<ModelCategory, string> = {
   video: 'whale',
   image: 'butterfly',
+  audio: 'violin',
   chat: 'teapot',
   other: 'compass',
 }
@@ -105,6 +106,7 @@ export function ModelLibraryNavigation({
     const groups: Record<ModelCategory, PricingModel[]> = {
       video: [],
       image: [],
+      audio: [],
       chat: [],
       other: [],
     }

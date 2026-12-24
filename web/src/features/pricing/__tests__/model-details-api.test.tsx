@@ -73,6 +73,19 @@ describe('model API documentation', () => {
     expect(sample).not.toHaveTextContent('"prompt"')
     expect(screen.getByText('GET /v1/audios/{task_id}')).toBeVisible()
     expect(screen.getByText('GET /v1/audios/{task_id}/content')).toBeVisible()
+    expect(screen.queryByText(/\?clip=2/)).toBeNull()
+  })
+
+  it('shows clip selection for both Suno tracks', () => {
+    renderApi(
+      {
+        model_name: 'lec-tt-suno-music',
+        description: 'gpt_description_prompt: Song description, required',
+      },
+      'audio-generation',
+      '/v1/audios'
+    )
+    expect(screen.getByText(/\?clip=1.*\?clip=2/)).toBeVisible()
   })
 
   it('uses the video endpoint and documented required inputs instead of chat messages', () => {

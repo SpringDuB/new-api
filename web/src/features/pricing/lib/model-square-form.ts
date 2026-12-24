@@ -18,12 +18,14 @@ For commercial licensing, please contact support@quantumnous.com
 */
 import { z } from 'zod'
 
+import { MODEL_CATEGORIES } from './model-categories'
+
 export const modelSquareDisplaySchema = z.object({
   order: z.array(z.string().min(1).max(256)).max(10000),
   models: z.record(
     z.string().min(1).max(256),
     z.object({
-      category: z.enum(['video', 'image', 'chat', 'other']).optional(),
+      category: z.enum(MODEL_CATEGORIES).optional(),
       family: z
         .string()
         .trim()

@@ -92,9 +92,9 @@ test('disabled storage keeps credential inputs and the connection test disabled'
   expect(await screen.findByRole('textbox', { name: 'Bucket' })).toBeDisabled()
   expect(screen.getByLabelText('AccessKey Secret')).toBeDisabled()
   expect(screen.getByRole('button', { name: 'Test connection' })).toBeDisabled()
-  fireEvent.click(
-    screen.getByRole('switch', { name: 'Enable Aliyun OSS storage' })
-  )
+  fireEvent.change(screen.getByRole('combobox', { name: 'Storage provider' }), {
+    target: { value: 'oss' },
+  })
   expect(screen.getByRole('textbox', { name: 'Bucket' })).toBeEnabled()
   expect(screen.getByRole('button', { name: 'Test connection' })).toBeDisabled()
 })
@@ -177,4 +177,152 @@ test('a rejected connection test does not report success and can be retried', as
   fireEvent.click(screen.getByRole('button', { name: 'Test connection' }))
   expect(await screen.findByText('OSS connection test passed')).toBeVisible()
   expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+})
+
+test('R2 uses an independent draft, tests before saving and clears results when the bucket changes', async () => {
+  const r2 = {
+    ...config,
+    mode: 'r2',
+    endpoint: `https://${'a'.repeat(32)}.r2.cloudflarestorage.com`,
+    region: 'auto',
+    bucket: 'stolas-media',
+    account_id: '',
+    media_origin: 'https://media.stolas.cc',
+    credentials_configured: false,
+  }
+  const data = {
+    ...config,
+    oss: config,
+    r2,
+    media_origin: 'https://media.stolas.cc',
+  }
+  vi.spyOn(api, 'get').mockResolvedValue({ data: { success: true, data } })
+  const post = vi
+    .spyOn(api, 'post')
+    .mockResolvedValue({ data: { success: true } })
+  const put = vi
+    .spyOn(api, 'put')
+    .mockResolvedValue({ data: { success: true, data: { ...data, ...r2 } } })
+  renderSettings()
+  const mode = await screen.findByRole('combobox', { name: 'Storage provider' })
+  fireEvent.change(screen.getByLabelText('AccessKey Secret'), {
+    target: { value: 'unsaved-oss-key' },
+  })
+  fireEvent.change(mode, { target: { value: 'r2' } })
+  expect(screen.getByLabelText('AccessKey Secret')).toHaveValue('')
+  expect(screen.getByLabelText('R2 custom domain')).toHaveValue(
+    'https://media.stolas.cc'
+  )
+  expect(
+    screen.queryByLabelText('Signed link lifetime (seconds)')
+  ).not.toBeInTheDocument()
+  expect(screen.getByText(/15-day lifecycle/)).toBeVisible()
+  expect(screen.queryByLabelText('OSS endpoint')).not.toBeInTheDocument()
+  expect(screen.getByLabelText('Bucket')).toHaveValue('stolas-media')
+  fireEvent.click(screen.getByRole('button', { name: 'Test connection' }))
+  expect(
+    (await screen.findAllByText('Invalid task artifact storage configuration'))
+      .length
+  ).toBeGreaterThan(0)
+  expect(post).not.toHaveBeenCalled()
+  fireEvent.change(screen.getByLabelText('AccessKey ID'), {
+    target: { value: 'b'.repeat(32) },
+  })
+  fireEvent.change(screen.getByLabelText('AccessKey Secret'), {
+    target: { value: 'c'.repeat(64) },
+  })
+  fireEvent.click(screen.getByRole('button', { name: 'Test connection' }))
+  expect(await screen.findByText('R2 connection test passed')).toBeVisible()
+  expect(post).toHaveBeenCalledWith(
+    '/api/option/task_artifact_store/test',
+    expect.objectContaining({
+      mode: 'r2',
+      bucket: 'stolas-media',
+      endpoint: `https://${'a'.repeat(32)}.r2.cloudflarestorage.com`,
+      media_origin: 'https://media.stolas.cc',
+    })
+  )
+  expect(put).not.toHaveBeenCalled()
+  fireEvent.change(screen.getByLabelText('Bucket'), {
+    target: { value: 'stolas-canvas' },
+  })
+  fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }))
+  expect(
+    await screen.findByText('Invalid task artifact storage configuration')
+  ).toBeVisible()
+  expect(put).not.toHaveBeenCalled()
+  fireEvent.change(screen.getByLabelText('Bucket'), {
+    target: { value: 'api-results' },
+  })
+  await waitFor(() =>
+    expect(
+      screen.queryByText('R2 connection test passed')
+    ).not.toBeInTheDocument()
+  )
+  fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }))
+  await waitFor(() =>
+    expect(put).toHaveBeenCalledWith(
+      '/api/option/task_artifact_store',
+      expect.objectContaining({ mode: 'r2', bucket: 'api-results' })
+    )
+  )
+  fireEvent.change(mode, { target: { value: 'oss' } })
+  expect(screen.getByLabelText('Bucket')).toHaveValue(config.bucket)
+  expect(screen.getByLabelText('Signed link lifetime (seconds)')).toBeVisible()
+  expect(screen.getByLabelText('AccessKey Secret')).toHaveValue('')
+})
+
+test('changing the R2 endpoint or bucket requires a new credential pair before testing or saving', async () => {
+  const r2 = {
+    ...config,
+    mode: 'r2',
+    account_id: 'a'.repeat(32),
+    bucket: 'stolas-media',
+    region: 'auto',
+    endpoint: `https://${'a'.repeat(32)}.r2.cloudflarestorage.com`,
+    media_origin: 'https://media.stolas.cc',
+  }
+  const data = {
+    ...r2,
+    r2,
+    oss: config,
+    media_origin: 'https://media.stolas.cc',
+  }
+  vi.spyOn(api, 'get').mockResolvedValue({ data: { success: true, data } })
+  const post = vi
+    .spyOn(api, 'post')
+    .mockResolvedValue({ data: { success: true } })
+  const put = vi
+    .spyOn(api, 'put')
+    .mockResolvedValue({ data: { success: true, data } })
+  renderSettings()
+  const hint = 'Credentials configured; leave blank to keep them'
+  expect(await screen.findByText(hint)).toBeVisible()
+  const endpoint = screen.getByLabelText('R2 endpoint')
+  fireEvent.change(endpoint, {
+    target: { value: `https://${'b'.repeat(32)}.r2.cloudflarestorage.com` },
+  })
+  expect(screen.queryByText(hint)).not.toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', { name: 'Test connection' }))
+  await waitFor(() =>
+    expect(screen.getByLabelText('AccessKey ID')).toHaveAttribute(
+      'aria-invalid',
+      'true'
+    )
+  )
+  expect(post).not.toHaveBeenCalled()
+  fireEvent.change(endpoint, { target: { value: r2.endpoint } })
+  expect(screen.getByText(hint)).toBeVisible()
+  fireEvent.change(screen.getByLabelText('Bucket'), {
+    target: { value: 'new-api-results' },
+  })
+  expect(screen.queryByText(hint)).not.toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', { name: 'Save Changes' }))
+  await waitFor(() =>
+    expect(screen.getByLabelText('AccessKey Secret')).toHaveAttribute(
+      'aria-invalid',
+      'true'
+    )
+  )
+  expect(put).not.toHaveBeenCalled()
 })

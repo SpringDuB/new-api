@@ -1101,6 +1101,18 @@ func TestAlibabaInterleavedStreamOutcomes(t *testing.T) {
 		assert.Nil(t, adaptor.AdjustBillingOnSubmit(info, parsed.TaskData))
 	})
 
+	t.Run("R2 buffers official image events for private delivery", func(t *testing.T) {
+		t.Setenv(system_setting.TaskArtifactStoreModeEnv, system_setting.TaskArtifactStoreModeR2)
+		completed := strings.Replace(strings.Replace(image, `"finished":false`, `"finished":true`, 1), `"finish_reason":"null"`, `"finish_reason":"stop"`, 1)
+		_, _, parsed, taskErr, relayed := submit(t, plugin, officialEndpoint, constant.ChannelTypeAli, "text/event-stream", completed)
+		require.Nil(t, taskErr)
+		require.NotNil(t, parsed.Immediate)
+		assert.Empty(t, relayed)
+		assert.Equal(t, "SUCCESS", parsed.Immediate.Status)
+		assert.Contains(t, string(parsed.TaskData), "https://cdn.example/1.png")
+		assert.Equal(t, map[string]any{"image_count": float64(1)}, parsed.Immediate.UsageFacts)
+	})
+
 	t.Run("unavailable OSS never delivers or accepts a partial image", func(t *testing.T) {
 		t.Setenv(system_setting.TaskArtifactStoreModeEnv, system_setting.TaskArtifactStoreModeOSS)
 		t.Setenv("TASK_ARTIFACT_STORE_OSS_ENDPOINT", "")

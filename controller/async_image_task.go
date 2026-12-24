@@ -210,6 +210,10 @@ func GetAsyncImageTask(c *gin.Context) {
 		}
 	}
 	if responseTask.Status == model.TaskStatusSuccess {
+		if service.TaskMediaExpired(responseTask) {
+			writeTaskArtifactError(c, http.StatusGone, "artifact_expired", "Task media expired")
+			return
+		}
 		artifacts := hostImageTaskArtifacts(responseTask)
 		if len(artifacts) == 0 {
 			artifacts, err = projectTaskArtifacts(responseTask)
@@ -219,11 +223,21 @@ func GetAsyncImageTask(c *gin.Context) {
 				return
 			}
 		}
+		useR2 := service.TaskUsesR2(responseTask)
 		for _, artifact := range artifacts {
 			if artifact.Type != "image" {
 				continue
 			}
-			contentURL, err := service.BuildTaskArtifactContentURL(responseTask.TaskID, artifact.Key)
+			var contentURL string
+			if useR2 {
+				contentURL, err = resolveTaskArtifactURL(c.Request.Context(), responseTask, artifact)
+				if err != nil || contentURL == "" {
+					logger.LogTaskArtifactFailure(c.Request.Context(), task.TaskID, "image_delivery", 0)
+					continue
+				}
+			} else {
+				contentURL, err = service.BuildTaskArtifactContentURL(responseTask.TaskID, artifact.Key)
+			}
 			if err != nil {
 				logger.LogTaskArtifactFailure(c.Request.Context(), task.TaskID, "artifact_url", 0)
 				c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{"code": "image_delivery_failed", "message": "Image delivery failed"}})
@@ -232,6 +246,10 @@ func GetAsyncImageTask(c *gin.Context) {
 			response.Data = append(response.Data, asyncImageTaskData{URL: contentURL})
 		}
 		if len(response.Data) == 0 {
+			if useR2 && len(artifacts) > 0 {
+				writeTaskArtifactError(c, http.StatusBadGateway, "image_delivery_failed", "Image delivery failed")
+				return
+			}
 			if responseTask != task && task.Status == model.TaskStatusInProgress {
 				response.Status = asyncImageStatus(task.Status)
 				response.Progress = task.Progress
@@ -421,19 +439,25 @@ func archiveAsyncImageArtifacts(ctx context.Context, task *model.Task, artifacts
 	}
 	task.PrivateData.ImageArtifacts = artifacts
 	task.PrivateData.ArtifactArchive = &model.TaskArtifactArchive{Status: model.TaskArchiveRunning, UpdatedAt: time.Now().Unix()}
-	if err := service.ArchiveTaskArtifacts(ctx, task, store); err != nil {
-		for i := range task.PrivateData.ImageArtifacts {
-			task.PrivateData.ImageArtifacts[i].SourceURL = ""
-		}
-		return err
-	}
-	archive := *task.PrivateData.ArtifactArchive
-	archive.Status = model.TaskArchiveCompleted
-	archive.UpdatedAt = time.Now().Unix()
-	task.PrivateData.ArtifactArchive = &archive
+	err := service.ArchiveTaskArtifacts(ctx, task, store)
+	stored := false
 	for i := range task.PrivateData.ImageArtifacts {
-		task.PrivateData.ImageArtifacts[i].SourceURL = ""
+		image := &task.PrivateData.ImageArtifacts[i]
+		image.SourceURL = ""
+		stored = stored || image.Stored
 	}
+	archive := task.PrivateData.ArtifactArchive
+	archive.UpdatedAt = time.Now().Unix()
+	if err != nil {
+		// The dashboard derives partial status from the verified objects.
+		// Keep failed slots in the manifest and return only stored images.
+		archive.Status = model.TaskArchiveFailed
+		if !stored {
+			return err
+		}
+		return nil
+	}
+	archive.Status = model.TaskArchiveCompleted
 	return nil
 }
 

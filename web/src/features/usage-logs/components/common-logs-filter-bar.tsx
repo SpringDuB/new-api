@@ -366,6 +366,7 @@ export function CommonLogsFilterBar<TData>(
     <LogsFilterField>
       <Combobox
         options={modelOptions}
+        allowCustomValue
         aria-label={t('Model Name')}
         emptyText={t('No models found.')}
         placeholder={t('Model Name')}

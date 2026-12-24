@@ -6,7 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
+	"time"
 
 	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/model"
@@ -19,6 +21,7 @@ var taskArtifactArchives singleflight.Group
 
 func init() {
 	service.ResolveTaskImageDelivery = resolveTaskImageDelivery
+	service.ResolveTaskArtifactURL = resolveTaskArtifactURL
 	service.ArchiveTaskArtifacts = func(ctx context.Context, task *model.Task, store service.TaskArtifactStore) error {
 		artifacts, err := taskStorageArtifacts(task)
 		if err != nil {
@@ -35,7 +38,7 @@ func init() {
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
-			if artifact.Type != "video" && artifact.Type != "image" {
+			if artifact.Type != "video" && artifact.Type != "image" && artifact.Type != "audio" {
 				continue
 			}
 			var ref *service.StoredArtifactRef
@@ -56,39 +59,81 @@ func init() {
 					task.PrivateData.ImageArtifacts[i].Stored = true
 				}
 			}
+			// Publish completed siblings while the next transfer is in progress.
+			// The caller owns the final write and video workers own their leases.
+			if i+1 < len(artifacts) && task.ID > 0 && task.Status == model.TaskStatusSuccess &&
+				archive.Status == model.TaskArchiveRunning && archive.Attempt == 0 {
+				progress := archive
+				progress.Artifacts = slices.Clone(archive.Artifacts)
+				if _, err := model.UpdateTaskArtifactArchive(ctx, task, progress); err != nil {
+					logger.LogTaskArtifactFailure(ctx, task.TaskID, "archive_state", 0)
+				}
+			}
 		}
 		return errors.Join(failures...)
 	}
 }
 
-func resolveTaskImageDelivery(ctx context.Context, task *model.Task) (map[string]string, error) {
+func resolveTaskImageDelivery(ctx context.Context, task *model.Task) (service.TaskImages, error) {
 	artifacts, err := taskStorageArtifacts(task)
 	if err != nil {
 		return nil, errImageDelivery
 	}
-	urls := make(map[string]string)
+	var images service.TaskImages
+	// A native immediate result has no snapshot to query later. Keep the
+	// original slots, including failures, before compacting the public URLs.
+	var archive *model.TaskArtifactArchive
+	if task.PrivateData.ResultDiscarded && model.IsImageTaskAction(task.Action) && len(artifacts) > 0 &&
+		!slices.ContainsFunc(artifacts, func(a relaychannel.TaskArtifact) bool { return a.Type != "image" }) {
+		archive = &model.TaskArtifactArchive{Status: model.TaskArchiveCompleted, UpdatedAt: time.Now().Unix()}
+	}
 	for _, artifact := range artifacts {
 		if artifact.Type != "image" {
 			continue
 		}
-		store, ref, err := storedTaskImage(ctx, task, artifact)
-		if err != nil {
-			return nil, errImageDelivery
+		url, ref, err := signedTaskMedia(ctx, task, artifact)
+		if archive != nil {
+			archive.Artifacts = append(archive.Artifacts, taskArchivedArtifact(artifact, ref))
+			if ref == nil {
+				archive.Status = model.TaskArchiveFailed
+			}
 		}
-		signer, ok := store.(service.TaskArtifactURLProvider)
-		if !ok {
-			return nil, errImageDelivery
-		}
-		url, err := signer.SignedURL(ctx, task, ref, http.MethodGet)
 		if err != nil || url == "" {
-			return nil, errImageDelivery
+			continue
 		}
-		urls[artifact.Key] = url
+		images = append(images, service.TaskImageURL{Key: artifact.Key, URL: url})
 	}
-	return urls, nil
+	if archive != nil {
+		task.PrivateData.ArtifactArchive = archive
+	}
+	if len(images) == 0 {
+		return nil, errImageDelivery
+	}
+	return images, nil
 }
 
-func storedTaskImage(ctx context.Context, task *model.Task, artifact relaychannel.TaskArtifact) (service.TaskArtifactStore, *service.StoredArtifactRef, error) {
+func resolveTaskArtifactURL(ctx context.Context, task *model.Task, artifact relaychannel.TaskArtifact) (string, error) {
+	url, _, err := signedTaskMedia(ctx, task, artifact)
+	return url, err
+}
+
+func signedTaskMedia(ctx context.Context, task *model.Task, artifact relaychannel.TaskArtifact) (string, *service.StoredArtifactRef, error) {
+	store, ref, err := storedTaskMedia(ctx, task, artifact)
+	if err != nil {
+		return "", nil, err
+	}
+	signer, ok := store.(service.TaskArtifactURLProvider)
+	if !ok {
+		return "", ref, errors.New("artifact store cannot sign delivery URLs")
+	}
+	url, err := signer.SignedURL(ctx, task, ref, http.MethodGet)
+	return url, ref, err
+}
+
+func storedTaskMedia(ctx context.Context, task *model.Task, artifact relaychannel.TaskArtifact) (service.TaskArtifactStore, *service.StoredArtifactRef, error) {
+	if service.TaskMediaExpired(task) {
+		return nil, nil, service.ErrTaskMediaExpired
+	}
 	store, err := service.GetTaskArtifactReadStore(task, artifact.Key)
 	if err == nil {
 		ref, lookupErr := store.Resolve(task, artifact.Key)
@@ -99,7 +144,7 @@ func storedTaskImage(ctx context.Context, task *model.Task, artifact relaychanne
 	store = service.GetTaskArtifactStore()
 	ref, err := archiveTaskArtifact(ctx, task, artifact, store)
 	if err != nil || ref == nil {
-		return nil, nil, errImageDelivery
+		return nil, nil, errors.New("stored media unavailable")
 	}
 	return store, ref, nil
 }
@@ -107,6 +152,9 @@ func storedTaskImage(ctx context.Context, task *model.Task, artifact relaychanne
 func taskArchivedArtifact(artifact relaychannel.TaskArtifact, ref *service.StoredArtifactRef) model.TaskArchivedArtifact {
 	stored := model.TaskArchivedArtifact{Key: artifact.Key, Type: artifact.Type, MimeType: artifact.MimeType}
 	if ref != nil {
+		if ref.MimeType != "" {
+			stored.MimeType = ref.MimeType
+		}
 		stored.Backend, stored.Endpoint, stored.Region = ref.Backend, ref.Endpoint, ref.Region
 		stored.Bucket, stored.Prefix, stored.ObjectKey = ref.Bucket, ref.Prefix, ref.ObjectKey
 		stored.Size = ref.Size
@@ -114,45 +162,129 @@ func taskArchivedArtifact(artifact relaychannel.TaskArtifact, ref *service.Store
 	return stored
 }
 
-// Legacy archives have objects but no manifest. While their original plugin
-// is available, verify those objects and backfill without fetching media again.
+// Recover objects written before a worker saved its final manifest. Only
+// inspect storage for known result keys, never re-fetch upstream on preview.
 func archivedTaskArtifacts(ctx context.Context, task *model.Task) ([]relaychannel.TaskArtifact, error) {
 	archive := *task.PrivateData.ArtifactArchive
-	if len(archive.Artifacts) == 0 {
-		artifacts, err := taskStorageArtifacts(task)
-		if err != nil {
+	if archive.Status == model.TaskArchivePending || archive.Status == model.TaskArchiveRunning {
+		status := service.TaskArtifactArchiveStatus(task)
+		if status == model.TaskArchiveFailed || status == model.TaskArchivePartial {
+			archive.Status = model.TaskArchiveFailed
+		}
+	}
+	legacy := len(archive.Artifacts) == 0
+	terminal := archive.Status == model.TaskArchiveFailed || archive.Status == model.TaskArchiveCompleted
+	var expected []relaychannel.TaskArtifact
+	// A retained plugin result can be the only remaining list of output
+	// keys. A missing or changed plugin must never hide a recorded object.
+	if legacy || terminal && (len(task.PrivateData.ImageArtifacts) > len(archive.Artifacts) ||
+		len(task.PrivateData.ImageArtifacts) == 0 && taskHasPluginExecution(task) && task.ResultRetrievable() && len(task.Data) > 0 &&
+			slices.ContainsFunc(archive.Artifacts, func(item model.TaskArchivedArtifact) bool {
+				return item.Type == "image" || item.Type == "audio"
+			})) {
+		var err error
+		expected, err = taskStorageArtifacts(task)
+		if err != nil && legacy {
 			return nil, err
 		}
-		archive.Artifacts = make([]model.TaskArchivedArtifact, 0, len(artifacts))
-		for _, artifact := range artifacts {
-			if err := ctx.Err(); err != nil {
-				return nil, err
-			}
-			var ref *service.StoredArtifactRef
-			if artifact.Type == "video" || artifact.Type == "image" {
-				store, err := service.GetTaskArtifactReadStore(task, artifact.Key)
-				if err != nil {
-					return nil, err
-				}
-				ref, err = store.Resolve(task, artifact.Key)
-				if err != nil || ref == nil {
-					return nil, errors.New("archived artifact is unavailable")
-				}
-			}
-			archive.Artifacts = append(archive.Artifacts, taskArchivedArtifact(artifact, ref))
+	}
+	if len(expected) > len(archive.Artifacts) {
+		// A partial manifest may contain only the objects an older worker
+		// finished. Use the original result order and retain every known identity.
+		known := make(map[string]model.TaskArchivedArtifact, len(archive.Artifacts))
+		for _, item := range archive.Artifacts {
+			known[item.Key] = item
 		}
-		if len(archive.Artifacts) > 0 {
-			if _, err := model.UpdateTaskArtifactArchive(ctx, task, archive); err != nil {
-				return nil, err
+		ordered := make([]model.TaskArchivedArtifact, 0, len(expected))
+		for _, artifact := range expected {
+			item, ok := known[artifact.Key]
+			if !ok {
+				item = taskArchivedArtifact(artifact, nil)
 			}
-			task.PrivateData.ArtifactArchive = &archive
+			ordered = append(ordered, item)
+			delete(known, artifact.Key)
+		}
+		// Ignore incompatible key sets from a newer plugin version.
+		if len(known) == 0 {
+			archive.Artifacts = ordered
 		}
 	}
 	artifacts := make([]relaychannel.TaskArtifact, 0, len(archive.Artifacts))
 	for _, artifact := range archive.Artifacts {
 		artifacts = append(artifacts, relaychannel.TaskArtifact{Key: artifact.Key, Type: artifact.Type, MimeType: artifact.MimeType})
 	}
-	return validateProjectedTaskArtifacts(artifacts)
+	artifacts, err := validateProjectedTaskArtifacts(artifacts)
+	if err != nil || len(artifacts) == 0 {
+		return nil, err
+	}
+	if !legacy && archive.Status != model.TaskArchiveFailed &&
+		(archive.Status != model.TaskArchiveCompleted || !slices.ContainsFunc(archive.Artifacts, func(item model.TaskArchivedArtifact) bool {
+			return (item.Type == "image" || item.Type == "audio" && service.TaskUsesR2(task)) && !item.InObjectStore()
+		})) {
+		return artifacts, nil
+	}
+	archive.Artifacts = slices.Clone(archive.Artifacts)
+	missing, recovered := false, false
+	for i, artifact := range artifacts {
+		item := archive.Artifacts[i]
+		if item.InObjectStore() || item.Direct || artifact.Type == "file" {
+			continue
+		}
+		if archive.Status == model.TaskArchiveFailed {
+			// Completed legacy audio used the plugin content route. A failed
+			// video job is retried by the video worker, which owns its lease.
+			if artifact.Type == "video" {
+				continue
+			}
+		} else if artifact.Type == "audio" && !service.TaskUsesR2(task) {
+			continue
+		}
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		lookup := *task
+		if !legacy {
+			// Missing items have no recorded storage identity. Check the
+			// current destination using the original owner, task and key.
+			lookup.PrivateData.ArtifactArchive = nil
+			if !service.TaskUsesR2(task) && archive.Status == model.TaskArchiveCompleted {
+				lookup.PrivateData.ArtifactArchive = &model.TaskArtifactArchive{Status: model.TaskArchiveCompleted}
+			}
+		}
+		store, lookupErr := service.GetTaskArtifactReadStore(&lookup, artifact.Key)
+		if lookupErr != nil {
+			missing = true
+			continue
+		}
+		ref, lookupErr := store.Resolve(task, artifact.Key)
+		if lookupErr != nil || ref == nil {
+			missing = true
+			continue
+		}
+		recovered = true
+		archive.Artifacts[i] = taskArchivedArtifact(artifact, ref)
+		artifacts[i].MimeType = archive.Artifacts[i].MimeType
+		for j, image := range task.PrivateData.ImageArtifacts {
+			if image.Key == artifact.Key {
+				task.PrivateData.ImageArtifacts[j].Stored = true
+				break
+			}
+		}
+	}
+	// The content request reloads the task. Persist verified siblings even
+	// when another object could not be found in this pass.
+	if recovered {
+		if _, err := model.UpdateTaskArtifactArchive(ctx, task, archive); err != nil {
+			return nil, err
+		}
+	}
+	if archive.Status == model.TaskArchiveCompleted && missing {
+		// A transient HEAD failure affects this preview only. Keep the
+		// original completion state so the next read can check again.
+		archive.Status = model.TaskArchiveFailed
+		task.PrivateData.ArtifactArchive = &archive
+	}
+	return artifacts, nil
 }
 
 // A synchronous response still holds its result in memory even when the
@@ -175,6 +307,9 @@ func taskStorageArtifacts(task *model.Task) ([]relaychannel.TaskArtifact, error)
 }
 
 func archiveTaskArtifact(ctx context.Context, task *model.Task, artifact relaychannel.TaskArtifact, store service.TaskArtifactStore) (*service.StoredArtifactRef, error) {
+	if service.TaskMediaExpired(task) {
+		return nil, service.ErrTaskMediaExpired
+	}
 	identity := fmt.Sprintf("%d/%d/%s/%s", task.UserId, task.ID, task.TaskID, artifact.Key)
 	value, err, _ := taskArtifactArchives.Do(identity, func() (any, error) {
 		if !store.Enabled() {

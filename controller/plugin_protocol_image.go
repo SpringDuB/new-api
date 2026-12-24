@@ -152,7 +152,7 @@ func serveTaskPluginImageProtocol(c *gin.Context, pinned pluginruntime.PinnedEnd
 		}
 		response["created"] = createdAt
 	}
-	if !service.TaskArtifactOSSRequired() {
+	if !service.TaskArtifactStorageRequired() {
 		c.JSON(http.StatusOK, response)
 		return
 	}

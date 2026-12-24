@@ -32,6 +32,14 @@ import { LoadingState } from '@/components/loading-state'
 import { ModelSelector } from '@/components/model-group-selector'
 import { Badge } from '@/components/ui/badge'
 import { Button, buttonVariants } from '@/components/ui/button'
+import { Combobox } from '@/components/ui/combobox'
+import {
+  Field,
+  FieldError,
+  FieldGroup,
+  FieldLabel,
+} from '@/components/ui/field'
+import { Input } from '@/components/ui/input'
 import {
   Sheet,
   SheetContent,
@@ -58,6 +66,18 @@ import {
   type Endpoint,
   type ReferenceSection,
 } from './reference-data'
+import seedAudioCatalog from './seed-audio-voices.json'
+
+// Keep the three GT examples first. Decimal IDs must stay strings to preserve all digits.
+// https://api.lecapi.net/docs/audios/lec-gt-seed-audio-1-5
+// https://console.prompt-hubs.com/docs/model/seed-audio-1.5
+const seedAudioVoices = Object.entries(seedAudioCatalog).map(
+  ([value, [name, style, tags]]) => ({
+    value,
+    label: [name, style].filter(Boolean).join(' · '),
+    description: [tags, value].filter(Boolean).join(' · '),
+  })
+)
 
 function MethodLabel({ method }: { method: Endpoint['method'] }) {
   return (
@@ -78,10 +98,12 @@ function MethodLabel({ method }: { method: Endpoint['method'] }) {
 function ReferenceDirectory({
   sections,
   activeId,
+  audioModel,
   onNavigate,
 }: {
   sections: ReferenceSection[]
   activeId?: string
+  audioModel?: string
   onNavigate?: () => void
 }) {
   const { t } = useTranslation()
@@ -115,7 +137,10 @@ function ReferenceDirectory({
               <li key={endpoint.id}>
                 <Link
                   to='/docs'
-                  search={{ endpoint: endpoint.id }}
+                  search={{
+                    endpoint: endpoint.id,
+                    model: section.id === 'audio' ? audioModel : undefined,
+                  }}
                   activeOptions={{ exact: true }}
                   className={linkStyle}
                   onClick={onNavigate}
@@ -159,7 +184,7 @@ function ReferenceOverview({
         </h1>
         <p className='text-muted-foreground mt-4 max-w-2xl text-base/7'>
           {t(
-            'Send text, image, and video requests through one gateway. Choose an endpoint for its parameters and examples.'
+            'Send text, image, audio, and video requests through one gateway. Choose an endpoint for its parameters and examples.'
           )}
         </p>
       </section>
@@ -290,13 +315,42 @@ function EndpointExamples({
 }) {
   const { t } = useTranslation()
   const [scenarioId, setScenarioId] = useState(endpoint.examples?.[0]?.id)
+  const [selectedVoice, setSelectedVoice] = useState<string | null>(null)
+  const [manualVoiceId, setManualVoiceId] = useState('')
   const [view, setView] = useState(
     endpoint.examples?.every(({ request }) => !request) ? 'response' : 'request'
   )
   const example =
     endpoint.examples?.find(({ id }) => id === scenarioId) ??
     endpoint.examples?.[0]
-  const request = getCurlExample(endpoint, origin, example)
+  const payload = example?.request?.payload
+  const json = payload && 'json' in payload ? payload.json : undefined
+  const readingVoice =
+    endpoint.catalog === 'audio' &&
+    String(json?.model).replace(/^lec-/, '') === 'gt-seed-audio-1-5' &&
+    json?.scenario === 'text-reading' &&
+    typeof json.voice_id === 'string'
+      ? (selectedVoice ?? json.voice_id)
+      : undefined
+  const voiceId = readingVoice === 'manual' ? manualVoiceId : readingVoice
+  // IDs are positive int64 strings. Number would round distinct voices together.
+  const invalidVoice =
+    readingVoice === 'manual' &&
+    (!/^[1-9]\d{0,18}$/.test(manualVoiceId) ||
+      BigInt(manualVoiceId) > 9223372036854775807n)
+  const request = getCurlExample(
+    endpoint,
+    origin,
+    voiceId && !invalidVoice && example
+      ? {
+          ...example,
+          request: {
+            ...example.request,
+            payload: { json: { ...json, voice_id: voiceId } },
+          },
+        }
+      : example
+  )
   const responseData = example?.response ?? endpoint.response
   const isTextResponse = typeof responseData === 'string'
   const response = isTextResponse
@@ -315,15 +369,17 @@ function EndpointExamples({
         </TabsTrigger>
       </TabsList>
       <TabsContent value='request'>
-        <CodeBlock
-          code={request}
-          language='bash'
-          title='cURL'
-          showToolbar
-          className='my-0'
-        >
-          <CopyButton value={request} aria-label={t('Copy request')} />
-        </CodeBlock>
+        {!invalidVoice && (
+          <CodeBlock
+            code={request}
+            language='bash'
+            title='cURL'
+            showToolbar
+            className='my-0'
+          >
+            <CopyButton value={request} aria-label={t('Copy request')} />
+          </CodeBlock>
+        )}
       </TabsContent>
       <TabsContent value='response'>
         <CodeBlock
@@ -364,6 +420,54 @@ function EndpointExamples({
         {endpoint.examples.map(({ id, description }) => (
           <TabsContent key={id} value={id} className='space-y-3'>
             <p className='text-muted-foreground text-sm/6'>{description}</p>
+            {id === example.id && readingVoice && (
+              <FieldGroup className='gap-3'>
+                <Field className='gap-1.5'>
+                  <FieldLabel htmlFor='seed-reading-voice'>
+                    {t('Voice')}
+                  </FieldLabel>
+                  <Combobox
+                    id='seed-reading-voice'
+                    options={[
+                      ...seedAudioVoices.slice(0, 3),
+                      {
+                        value: 'manual',
+                        label: t('Enter a voice ID manually'),
+                      },
+                      ...seedAudioVoices.slice(3),
+                    ]}
+                    value={readingVoice}
+                    onValueChange={setSelectedVoice}
+                    searchPlaceholder={t('Search by voice name or ID')}
+                  />
+                </Field>
+                {readingVoice === 'manual' && (
+                  <Field className='gap-1.5'>
+                    <FieldLabel htmlFor='seed-reading-voice-id'>
+                      {t('Voice ID')}
+                    </FieldLabel>
+                    <Input
+                      id='seed-reading-voice-id'
+                      inputMode='numeric'
+                      required
+                      aria-invalid={invalidVoice}
+                      aria-describedby={
+                        invalidVoice ? 'seed-voice-error' : undefined
+                      }
+                      value={manualVoiceId}
+                      onChange={(event) =>
+                        setManualVoiceId(event.target.value.trim())
+                      }
+                    />
+                    {invalidVoice && (
+                      <FieldError id='seed-voice-error'>
+                        {t('Enter a valid numeric voice ID.')}
+                      </FieldError>
+                    )}
+                  </Field>
+                )}
+              </FieldGroup>
+            )}
             {id === example.id && requestResponse}
           </TabsContent>
         ))}
@@ -383,8 +487,8 @@ function EndpointDetail({
   section,
   origin,
   catalogControls,
-  exampleKey,
-}: DetailProps & { catalogControls?: ReactNode; exampleKey?: string }) {
+  modelName,
+}: DetailProps & { catalogControls?: ReactNode; modelName?: string }) {
   const { t } = useTranslation()
   const relatedEndpoints = endpoint.relatedIds?.flatMap((id) =>
     section.endpoints.filter((candidate) => candidate.id === id)
@@ -520,7 +624,10 @@ function EndpointDetail({
                   <li key={id}>
                     <Link
                       to='/docs'
-                      search={{ endpoint: id }}
+                      search={{
+                        endpoint: id,
+                        model: section.id === 'audio' ? modelName : undefined,
+                      }}
                       className='hover:bg-muted/60 focus-visible:ring-ring/50 flex items-center justify-between gap-2 rounded-md px-2 py-2 text-sm outline-none focus-visible:ring-2'
                     >
                       {title}
@@ -540,7 +647,7 @@ function EndpointDetail({
         {!endpoint.catalog || endpoint.examples?.length ? (
           <div className='min-w-0 max-xl:row-start-1'>
             <EndpointExamples
-              key={exampleKey}
+              key={modelName}
               endpoint={endpoint}
               origin={origin}
             />
@@ -580,6 +687,7 @@ function CatalogEndpointDetail({
     image: '/v1/images/generations',
     'ark-video': ARK_VIDEO_PATH,
     video: '/v1/videos',
+    audio: '/v1/audios',
   }[endpoint.catalog ?? 'video']
   const options =
     canRead && !error
@@ -692,7 +800,7 @@ function CatalogEndpointDetail({
       section={section}
       origin={resolveCatalogApiBaseUrl(status?.server_address, origin)}
       catalogControls={controls}
-      exampleKey={model?.model_name}
+      modelName={model?.model_name}
     />
   )
 }
@@ -706,7 +814,8 @@ export function ApiReference({
 }) {
   const { t } = useTranslation()
   const [directoryOpen, setDirectoryOpen] = useState(false)
-  const sections = getReferenceSections(t)
+  const audioModel = endpointId?.startsWith('audio-') ? modelName : undefined
+  const sections = getReferenceSections(t, audioModel)
   const section = sections.find(({ endpoints }) =>
     endpoints.some(({ id }) => id === endpointId)
   )
@@ -726,6 +835,7 @@ export function ApiReference({
         key={endpoint.id}
         endpoint={endpoint}
         section={section}
+        modelName={audioModel}
         origin={origin}
       />
     )
@@ -755,6 +865,7 @@ export function ApiReference({
                 <ReferenceDirectory
                   sections={sections}
                   activeId={endpoint?.id}
+                  audioModel={audioModel}
                   onNavigate={() => setDirectoryOpen(false)}
                 />
               </div>
@@ -766,7 +877,11 @@ export function ApiReference({
         </div>
 
         <aside className='hidden md:sticky md:top-(--stolas-public-header-offset) md:block md:h-[calc(100dvh-var(--stolas-public-header-offset))] md:self-start md:overflow-y-auto md:border-e md:py-6 md:pe-3 lg:pe-5'>
-          <ReferenceDirectory sections={sections} activeId={endpoint?.id} />
+          <ReferenceDirectory
+            sections={sections}
+            activeId={endpoint?.id}
+            audioModel={audioModel}
+          />
         </aside>
 
         <div className='min-w-0 px-4 py-6 sm:px-6 md:py-9 md:ps-7 md:pe-0 lg:ps-10'>

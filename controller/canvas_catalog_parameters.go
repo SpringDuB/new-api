@@ -1,12 +1,12 @@
 package controller
 
 import (
-	"github.com/QuantumNous/new-api/pkg/jsplugin"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 
+	"github.com/QuantumNous/new-api/pkg/jsplugin"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	dto "github.com/QuantumNous/new-api/relaykit/dto"
 )
@@ -25,13 +25,32 @@ type canvasMediaParameter struct {
 	Inline                  bool     `json:"inline,omitempty"`
 }
 
+type canvasAudioOption struct {
+	Type        string   `json:"type"`
+	Values      []string `json:"values,omitempty"`
+	Default     any      `json:"default,omitempty"`
+	Description string   `json:"description,omitempty"`
+	Required    bool     `json:"required,omitempty"`
+	Min         *float64 `json:"min,omitempty"`
+	Max         *float64 `json:"max,omitempty"`
+}
+
+var canvasAudioOptionFields = map[string]struct{}{
+	"duration": {}, "emotion_audio": {}, "emotion_control": {},
+	"emo_afraid": {}, "emo_angry": {}, "emo_calm": {}, "emo_disgusted": {},
+	"emo_happy": {}, "emo_melancholic": {}, "emo_random": {}, "emo_sad": {},
+	"emo_surprised": {}, "gpt_description_prompt": {}, "make_instrumental": {},
+	"mode": {}, "mv": {}, "negative_tags": {}, "scenario": {}, "tags": {},
+	"target_language": {}, "task": {}, "title": {}, "voice_id": {},
+}
+
 var (
 	canvasParamHeading = regexp.MustCompile(`(?:^|[\n;；])\s*([a-z][a-z0-9_]*)\s*[:：]\s*`)
 	canvasParamOptions = regexp.MustCompile(`(?i)(?:可选\s*|options:\s*)([^，,;；]+)`)
-	canvasParamDefault = regexp.MustCompile(`(?i)(?:默认\s*|default\s+)([a-z0-9:.\-]+)`)
+	canvasParamDefault = regexp.MustCompile(`(?i)(?:默认\s*|default\s+)([a-z0-9_:.\-]+)`)
 	canvasParamRange   = regexp.MustCompile(`(-?\d+)\s*[–—~至-]\s*(\d+)`)
 	canvasParamMax     = regexp.MustCompile(`(?i)(?:最多\s*|需传入\s*|up to\s+|exactly\s+)(\d+)`)
-	canvasParamValue   = regexp.MustCompile(`(?i)^[a-z0-9:.\-]+$`)
+	canvasParamValue   = regexp.MustCompile(`(?i)^[a-z0-9_.:\-]+$`)
 )
 
 // The model detail page already publishes these named parameter notes. Only
@@ -63,6 +82,25 @@ func canvasDocumentedParameters(description, kind string, imageReferenceLimit in
 			}
 		}
 		switch name {
+		case "reference_audio":
+			if kind != "audio" {
+				continue
+			}
+			param.Max = 1
+			if param.Required {
+				param.Min = 1
+			}
+			result["audios"] = param
+		case "emotion_audio":
+			if kind != "audio" {
+				continue
+			}
+			param.Max = 1
+			result["emotion_audios"] = param
+		case "text", "prompt":
+			if kind != "audio" {
+				continue
+			}
 		case "duration", "seconds", "n":
 			if (name == "n") != (kind == "image") {
 				continue
@@ -139,6 +177,106 @@ func canvasDocumentedParameters(description, kind string, imageReferenceLimit in
 			continue
 		}
 		result[name] = param
+	}
+	return result
+}
+
+func canvasDocumentedAudioOptions(description string) map[string]canvasAudioOption {
+	result := make(map[string]canvasAudioOption)
+	hasPrompt := false
+	hasSoundConfig := false
+	headings := canvasParamHeading.FindAllStringSubmatchIndex(description, -1)
+	for i, heading := range headings {
+		name := description[heading[2]:heading[3]]
+		end := len(description)
+		if i+1 < len(headings) {
+			end = headings[i+1][0]
+		}
+		note := strings.TrimSpace(description[heading[1]:end])
+		if strings.Contains(note, "不支持") || strings.Contains(note, "not supported") {
+			continue
+		}
+		if name == "prompt" {
+			hasPrompt = true
+		}
+		if name == "sound_configs" {
+			hasSoundConfig = strings.Contains(note, "对象类型") || strings.Contains(note, ", object")
+		}
+		if _, ok := canvasAudioOptionFields[name]; !ok {
+			continue
+		}
+		option := canvasAudioOption{
+			Description: strings.TrimRight(strings.TrimSpace(strings.SplitN(note, "，", 2)[0]), ". "),
+			Required:    strings.Contains(note, "，必填") || strings.Contains(note, ", required"),
+		}
+		switch {
+		case strings.Contains(note, "布尔类型") || strings.Contains(note, ", boolean"):
+			option.Type = "boolean"
+			option.Values = []string{"false", "true"}
+		case strings.Contains(note, "整数类型") || strings.Contains(note, "数字类型") || strings.Contains(note, ", integer") || strings.Contains(note, ", number"):
+			option.Type = "number"
+			if strings.Contains(note, "整数类型") || strings.Contains(note, ", integer") {
+				option.Type = "integer"
+			}
+			if match := canvasParamRange.FindStringSubmatch(note); len(match) > 0 {
+				minimum, errMin := strconv.ParseFloat(match[1], 64)
+				maximum, errMax := strconv.ParseFloat(match[2], 64)
+				if errMin == nil && errMax == nil && minimum <= maximum {
+					option.Min, option.Max = &minimum, &maximum
+				}
+			}
+		case canvasParamOptions.MatchString(note):
+			option.Type = "enum"
+			if match := canvasParamOptions.FindStringSubmatch(note); len(match) > 0 {
+				for value := range strings.SplitSeq(match[1], "/") {
+					value, _, _ = strings.Cut(strings.TrimSpace(value), "（")
+					value = strings.TrimSpace(value)
+					if canvasParamValue.MatchString(value) && !slices.Contains(option.Values, value) {
+						option.Values = append(option.Values, value)
+					}
+				}
+			}
+		default:
+			option.Type = "string"
+		}
+		if match := canvasParamDefault.FindStringSubmatch(note); len(match) > 0 {
+			value := match[1]
+			switch option.Type {
+			case "boolean":
+				option.Default = value == "true" || value == "开启"
+			case "number", "integer":
+				if parsed, err := strconv.ParseFloat(value, 64); err == nil {
+					option.Default = parsed
+				}
+			default:
+				option.Default = value
+			}
+		}
+		if option.Type == "enum" {
+			if len(option.Values) == 0 {
+				continue
+			}
+			if value, ok := option.Default.(string); ok && !slices.Contains(option.Values, value) {
+				option.Default = nil
+			}
+		}
+		result[name] = option
+	}
+	// The canvas has one text editor. Its mode determines which input receives the text.
+	if hasPrompt && result["gpt_description_prompt"].Type == "string" {
+		modes := []string{"inspiration", "lyrics"}
+		if slices.Contains(result["task"].Values, "sound") {
+			modes = append(modes, "sound_fx")
+			if hasSoundConfig {
+				minTempo, maxTempo := 1.0, 400.0
+				result["user_tempo"] = canvasAudioOption{Type: "integer", Min: &minTempo, Max: &maxTempo}
+				result["user_key"] = canvasAudioOption{Type: "string"}
+				result["user_loop"] = canvasAudioOption{Type: "boolean"}
+			}
+		}
+		result["composer_mode"] = canvasAudioOption{Type: "enum", Values: modes, Default: "inspiration"}
+		delete(result, "task")
+		delete(result, "gpt_description_prompt")
 	}
 	return result
 }

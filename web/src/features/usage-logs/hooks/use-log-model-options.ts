@@ -50,7 +50,10 @@ export function useLogModelOptions() {
   return useMemo(
     () => [
       { value: '', label: t('All Models') },
-      ...models.map((model) => ({ value: model, label: model })),
+      ...(Array.isArray(models) ? models : []).map((model) => ({
+        value: model,
+        label: model,
+      })),
     ],
     [models, t]
   )

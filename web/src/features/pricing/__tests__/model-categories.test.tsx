@@ -71,6 +71,12 @@ const catalog: PricingModel[] = [
     tags: 'chat',
   },
   { ...base, id: 4, model_name: 'unknown' },
+  {
+    ...base,
+    id: 5,
+    model_name: 'tt-suno-music',
+    supported_endpoint_types: ['audio-generation'],
+  },
 ]
 
 function CategoryCatalog() {
@@ -156,7 +162,20 @@ describe('model categories', () => {
     {
       label: 'audio output',
       data: { output_modalities: ['audio'] },
-      expected: 'other',
+      expected: 'audio',
+    },
+    {
+      label: 'audio generation endpoint',
+      data: { supported_endpoint_types: ['audio-generation'] },
+      expected: 'audio',
+    },
+    {
+      label: 'video generation with an audio reference',
+      data: {
+        input_modalities: ['audio'],
+        supported_endpoint_types: ['openai-video'],
+      },
+      expected: 'video',
     },
     {
       label: 'embeddings',
@@ -210,7 +229,8 @@ describe('model categories', () => {
 
   it('counts each model once, including empty and single-model catalogs', () => {
     expect(countModelCategories(catalog)).toEqual({
-      all: 4,
+      all: 5,
+      audio: 1,
       video: 1,
       image: 1,
       chat: 1,
@@ -218,6 +238,7 @@ describe('model categories', () => {
     })
     expect(countModelCategories([])).toEqual({
       all: 0,
+      audio: 0,
       video: 0,
       image: 0,
       chat: 0,
@@ -225,6 +246,7 @@ describe('model categories', () => {
     })
     expect(countModelCategories([catalog[0]])).toEqual({
       all: 1,
+      audio: 0,
       video: 1,
       image: 0,
       chat: 0,
@@ -246,8 +268,16 @@ describe('model categories', () => {
     await user.click(screen.getByRole('button', { name: 'Reset' }))
     expect(video).toHaveAttribute('aria-pressed', 'true')
     expect(screen.getAllByRole('listitem')).toHaveLength(1)
-    await user.click(screen.getByRole('button', { name: /^All\s*4$/ }))
-    expect(screen.getAllByRole('listitem')).toHaveLength(4)
+    await user.click(screen.getByRole('button', { name: /^All\s*5$/ }))
+    expect(screen.getAllByRole('listitem')).toHaveLength(5)
+  })
+
+  it('opens a shared audio filter and lists only audio models', async () => {
+    renderCatalog('/pricing/?category=audio')
+    expect(
+      await screen.findByRole('button', { name: /^Audio\s*1$/, pressed: true })
+    ).toBeVisible()
+    expect(screen.getByRole('listitem')).toHaveTextContent('tt-suno-music')
   })
 
   it('updates counts with search and permits keyboard category selection with empty results', async () => {

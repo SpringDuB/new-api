@@ -25,10 +25,11 @@ import (
 )
 
 type taskArtifactResponse struct {
-	Key        string `json:"key"`
-	Type       string `json:"type"`
-	MimeType   string `json:"mime_type,omitempty"`
-	ContentURL string `json:"content_url"`
+	Key           string `json:"key"`
+	Type          string `json:"type"`
+	MimeType      string `json:"mime_type,omitempty"`
+	ContentURL    string `json:"content_url"`
+	ArchiveStatus string `json:"archive_status,omitempty"`
 }
 
 var (
@@ -130,14 +131,26 @@ func GetDashboardTaskClientRequest(c *gin.Context) {
 
 func writeTaskArtifacts(c *gin.Context, task *model.Task, dashboard bool) {
 	c.Header("Cache-Control", "private, no-store")
-	if dashboard && task.Status == model.TaskStatusSuccess && (taskHasPluginExecution(task) || len(task.PrivateData.ImageArtifacts) > 0) {
+	if service.TaskMediaExpired(task) {
+		if dashboard {
+			common.ApiSuccess(c, gin.H{"task_id": task.TaskID, "artifacts": []taskArtifactResponse{}, "archive_status": model.TaskArchiveExpired})
+		} else {
+			writeTaskArtifactError(c, http.StatusGone, "artifact_expired", "Task media expired")
+		}
+		return
+	}
+	// Only the response observer has the original bytes of a discarded result.
+	// A dashboard read must not claim an empty archive while delivery runs.
+	if dashboard && task.Status == model.TaskStatusSuccess && (taskHasPluginExecution(task) && task.ResultRetrievable() || len(task.PrivateData.ImageArtifacts) > 0) {
 		service.ScheduleTaskArtifactArchive(task)
 	}
 	archiveStatus := service.TaskArtifactArchiveStatus(task)
 	var artifacts []relaychannel.TaskArtifact
 	var err error
-	if dashboard && archiveStatus == model.TaskArchiveCompleted {
+	archive := task.PrivateData.ArtifactArchive
+	if dashboard && task.Status == model.TaskStatusSuccess && archive != nil && (len(archive.Artifacts) > 0 || archiveStatus == model.TaskArchiveCompleted || archiveStatus == model.TaskArchiveFailed) {
 		artifacts, err = archivedTaskArtifacts(c.Request.Context(), task)
+		archiveStatus = service.TaskArtifactArchiveStatus(task)
 	} else {
 		artifacts, err = projectTaskArtifacts(task)
 		if dashboard && task.PrivateData.ResultDiscarded {
@@ -151,25 +164,30 @@ func writeTaskArtifacts(c *gin.Context, task *model.Task, dashboard bool) {
 	}
 	items := make([]taskArtifactResponse, 0, len(artifacts))
 	var deliveries map[string]service.TaskVideoDelivery
-	var images map[string]string
-	if !dashboard && service.TaskUsesOSSDelivery(task) {
+	useStorage := !dashboard && service.TaskUsesStoredDelivery(task)
+	if useStorage {
 		deliveries, err = resolveTaskVideoDelivery(c.Request.Context(), task)
 		if err != nil {
 			writeTaskMediaProxyError(c, err)
 			return
 		}
-		images, err = resolveTaskImageDelivery(c.Request.Context(), task)
-		if err != nil {
-			writeTaskArtifactError(c, http.StatusBadGateway, "image_delivery_failed", "Image delivery failed")
-			return
-		}
 	}
 	for _, artifact := range artifacts {
 		var contentURL string
+		var itemStatus string
 		if delivery, ok := deliveries[artifact.Key]; ok {
 			contentURL = delivery.URL
-		} else if url, ok := images[artifact.Key]; ok {
-			contentURL = url
+		} else if useStorage && (artifact.Type == "image" || artifact.Type == "audio") {
+			contentURL, err = resolveTaskArtifactURL(c.Request.Context(), task, artifact)
+			if err != nil || contentURL == "" {
+				logger.LogTaskArtifactFailure(c.Request.Context(), task.TaskID, "delivery", 0)
+				if len(artifacts) == 1 {
+					writeTaskArtifactError(c, http.StatusBadGateway, artifact.Type+"_delivery_failed", "Media delivery failed")
+					return
+				}
+				itemStatus = model.TaskArchiveFailed
+				contentURL = ""
+			}
 		} else {
 			var buildErr error
 			contentURL, buildErr = service.BuildTaskArtifactContentURL(task.TaskID, artifact.Key)
@@ -178,23 +196,35 @@ func writeTaskArtifacts(c *gin.Context, task *model.Task, dashboard bool) {
 				return
 			}
 		}
-		if dashboard && archiveStatus != "" && (artifact.Type == "image" || artifact.Type == "video") {
-			stored := archiveStatus != model.TaskArchiveCompleted
-			for _, archived := range task.PrivateData.ArtifactArchive.Artifacts {
-				if archived.Key == artifact.Key {
-					stored = archived.Backend != "" || !archived.Direct && archiveStatus != model.TaskArchiveCompleted
-					break
-				}
+		if dashboard && archiveStatus != "" && artifact.Type != "file" {
+			itemStatus = archiveStatus
+			if itemStatus == model.TaskArchivePartial {
+				itemStatus = model.TaskArchiveFailed
 			}
-			if stored {
+			// Historical completed audio and direct video entries still use
+			// their original content route. Only verified objects are ready.
+			for _, archived := range task.PrivateData.ArtifactArchive.Artifacts {
+				if archived.Key != artifact.Key {
+					continue
+				}
+				if archived.InObjectStore() {
+					itemStatus = model.TaskArchiveCompleted
+					contentURL += "&archive=1"
+				} else if archived.Direct && archived.Type == "video" {
+					itemStatus = model.TaskArchiveCompleted
+				}
+				break
+			}
+			if itemStatus != model.TaskArchiveCompleted {
 				contentURL += "&archive=1"
 			}
 		}
 		items = append(items, taskArtifactResponse{
-			Key:        artifact.Key,
-			Type:       artifact.Type,
-			MimeType:   artifact.MimeType,
-			ContentURL: contentURL,
+			ArchiveStatus: itemStatus,
+			Key:           artifact.Key,
+			Type:          artifact.Type,
+			MimeType:      artifact.MimeType,
+			ContentURL:    contentURL,
 		})
 	}
 	response := gin.H{"task_id": task.TaskID, "artifacts": items}
@@ -202,7 +232,7 @@ func writeTaskArtifacts(c *gin.Context, task *model.Task, dashboard bool) {
 		response["legacy_audio_clips"] = legacySunoAudioClips(task.Data)
 	}
 	if legacyVideoAvailable(task) {
-		if !dashboard && service.TaskUsesOSSDelivery(task) {
+		if !dashboard && service.TaskUsesStoredDelivery(task) {
 			response["legacy_content_url"] = deliveries["video"].URL
 		} else {
 			legacyContentURL, buildErr := service.BuildTaskArtifactContentURL(task.TaskID, "video")
@@ -438,6 +468,10 @@ func TaskArtifactContent(c *gin.Context) {
 		return
 	}
 	artifactKey := strings.TrimSpace(c.Param("artifact_key"))
+	if service.TaskMediaExpired(task) {
+		writeTaskArtifactError(c, http.StatusGone, "artifact_expired", "Task media expired")
+		return
+	}
 	if c.Query("archive") == "1" {
 		if !taskArtifactKeyPattern.MatchString(artifactKey) || task.Status != model.TaskStatusSuccess {
 			writeTaskArtifactError(c, http.StatusNotFound, "artifact_not_found", "Task or artifact not found")
@@ -448,7 +482,7 @@ func TaskArtifactContent(c *gin.Context) {
 		if task.PrivateData.ArtifactArchive != nil {
 			for _, artifact := range task.PrivateData.ArtifactArchive.Artifacts {
 				if artifact.Key == artifactKey {
-					stored, direct = artifact.Backend == "oss", artifact.Direct && artifact.Type == "video"
+					stored, direct = artifact.InObjectStore(), artifact.Direct && artifact.Type == "video"
 					break
 				}
 			}
@@ -483,7 +517,7 @@ func TaskArtifactContent(c *gin.Context) {
 			writeTaskArtifactError(c, http.StatusNotFound, "artifact_not_found", "Task or artifact not found")
 			return
 		}
-		if !service.TaskUsesOSSDelivery(task) {
+		if !service.TaskUsesStoredDelivery(task) {
 			descriptor := &relaychannel.TaskContentRequest{URL: task.GetResultURL(), Method: c.Request.Method, Credentialless: true}
 			if err := proxyTaskMedia(c, task, descriptor); err != nil {
 				writeTaskMediaProxyError(c, err)
@@ -539,7 +573,7 @@ func TaskArtifactContent(c *gin.Context) {
 		writeTaskArtifactError(c, http.StatusNotFound, "artifact_not_found", "Task or artifact not found")
 		return
 	}
-	if selected.Type == "video" && service.TaskUsesOSSDelivery(task) {
+	if selected.Type == "video" && service.TaskUsesStoredDelivery(task) {
 		delivery, err := taskVideoDelivery(c.Request.Context(), task, *selected, service.GetTaskArtifactStore())
 		if err != nil {
 			logger.LogTaskArtifactFailure(c.Request.Context(), task.TaskID, "delivery_proxy_fallback", 0)
@@ -564,11 +598,11 @@ func TaskArtifactContent(c *gin.Context) {
 		}
 		return
 	}
-	if selected.Type == "image" {
-		if service.TaskArtifactOSSRequired() {
-			store, ref, err := storedTaskImage(c.Request.Context(), task, *selected)
+	if selected.Type == "image" || selected.Type == "audio" {
+		if service.TaskUsesStoredDelivery(task) {
+			store, ref, err := storedTaskMedia(c.Request.Context(), task, *selected)
 			if err != nil || store.Serve(c, task, ref) != nil {
-				writeTaskArtifactError(c, http.StatusBadGateway, "image_delivery_failed", "Image delivery failed")
+				writeTaskArtifactError(c, http.StatusBadGateway, selected.Type+"_delivery_failed", "Media delivery failed")
 			}
 			return
 		}
@@ -676,6 +710,11 @@ func tasksToDto(tasks []*model.Task, fillUser bool, viewerRole int) []*dto.TaskD
 		}
 		item.ImageArtifactsAvailable = len(hostImageTaskArtifacts(task)) > 0
 		item.ArtifactArchiveStatus = service.TaskArtifactArchiveStatus(task)
+		if item.ArtifactArchiveStatus == model.TaskArchiveExpired {
+			item.Data = nil
+			item.LegacyVideoAvailable = false
+			item.ImageArtifactsAvailable = false
+		}
 		if task.Status == model.TaskStatusSuccess {
 			item.ResultURL = ""
 			if taskFailReasonIsLegacyResultURL(task.FailReason) {

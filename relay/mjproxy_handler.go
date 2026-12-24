@@ -34,7 +34,7 @@ func RelayMidjourneyImage(c *gin.Context) {
 		})
 		return
 	}
-	if !service.TaskArtifactOSSRequired() {
+	if !service.TaskArtifactStorageRequired() {
 		target, err := url.Parse(midjourneyTask.ImageUrl)
 		if err != nil || target.Host == "" || target.User != nil || target.Scheme != "http" && target.Scheme != "https" {
 			c.JSON(http.StatusBadGateway, gin.H{"error": "image_delivery_failed"})
@@ -49,13 +49,13 @@ func RelayMidjourneyImage(c *gin.Context) {
 		return
 	}
 	urls, err := service.ResolveTaskImageDelivery(c.Request.Context(), model.MidjourneyImageLog(*midjourneyTask))
-	if err != nil || urls["image"] == "" {
+	if err != nil || urls.URLFor("image") == "" {
 		c.JSON(http.StatusBadGateway, gin.H{"error": "image_delivery_failed"})
 		return
 	}
 	c.Header("Cache-Control", "private, no-store")
 	c.Header("Referrer-Policy", "no-referrer")
-	c.Header("Location", urls["image"])
+	c.Header("Location", urls.URLFor("image"))
 	c.Status(http.StatusTemporaryRedirect)
 }
 
@@ -123,7 +123,7 @@ func coverMidjourneyTaskDto(c *gin.Context, originTask *model.Midjourney) (midjo
 			midjourneyTask.Buttons = buttons
 		}
 	}
-	if !service.TaskArtifactOSSRequired() {
+	if !service.TaskArtifactStorageRequired() {
 		midjourneyTask.ImageUrl = originTask.ImageUrl
 		midjourneyTask.VideoUrl = originTask.VideoUrl
 		midjourneyTask.FailReason = originTask.FailReason
@@ -142,10 +142,10 @@ func coverMidjourneyTaskDto(c *gin.Context, originTask *model.Midjourney) (midjo
 			return midjourneyTask, service.ErrTaskArtifactStoreDisabled
 		}
 		urls, err := service.ResolveTaskImageDelivery(ctx, artifactTask)
-		if err != nil || urls["image"] == "" {
+		if err != nil || urls.URLFor("image") == "" {
 			return midjourneyTask, fmt.Errorf("image delivery failed")
 		}
-		midjourneyTask.ImageUrl = urls["image"]
+		midjourneyTask.ImageUrl = urls.URLFor("image")
 	}
 	var videos []dto.ImgUrls
 	if originTask.VideoUrls != "" {
@@ -670,7 +670,7 @@ func RelayMidjourneySubmit(c *gin.Context, relayInfo *relaycommon.RelayInfo) *dt
 		model.UpdateChannelUsedQuota(billingChannelId, midjourneyTask.Quota)
 	}
 
-	if !service.TaskArtifactOSSRequired() && len(upstreamBody) > 0 {
+	if !service.TaskArtifactStorageRequired() && len(upstreamBody) > 0 {
 		c.Data(midjResponseWithStatus.StatusCode, "application/json", upstreamBody)
 		return nil
 	}

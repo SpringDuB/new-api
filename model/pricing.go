@@ -126,6 +126,18 @@ func GetModelSupportEndpointTypes(model string) []constant.EndpointType {
 	return make([]constant.EndpointType, 0)
 }
 
+// Audio generation is a native async route. Its explicit model list keeps
+// other models in the same plugin out of the audio catalog.
+func AudioGenerationPlugin(generation *jsplugin.RoutingGeneration, modelName string) *jsplugin.LoadedPlugin {
+	info, _ := common.GetDefaultEndpointInfo(constant.EndpointTypeAudioGeneration)
+	for _, binding := range generation.LookupDeclaredRoutes(info.Method, info.Path) {
+		if binding.Route.Type == "submit" && slices.ContainsFunc(binding.Route.Models, func(name string) bool { return strings.EqualFold(name, modelName) }) {
+			return binding.Plugin
+		}
+	}
+	return nil
+}
+
 func getPricingEndpointTypesForAbility(ability AbilityWithChannel, advancedCustomConfigs map[int]*dto.AdvancedCustomConfig) []constant.EndpointType {
 	generation := jsplugin.DefaultRegistry.Generation()
 	plugin, isPluginChannel := generation.GetByChannelType(ability.ChannelType)
@@ -172,11 +184,7 @@ func getPricingEndpointTypesForAbility(ability AbilityWithChannel, advancedCusto
 				endpoints = append([]constant.EndpointType{constant.EndpointTypeArkVideo}, endpoints...)
 			}
 		}
-		// Audio generation uses a native async route with an explicit model
-		// list. Only advertise it for the models served on that route.
-		info, _ := common.GetDefaultEndpointInfo(constant.EndpointTypeAudioGeneration)
-		if binding, ok := generation.LookupDeclaredRoute(info.Method, info.Path); ok && binding.Plugin == plugin && binding.Route.Type == "submit" &&
-			slices.ContainsFunc(binding.Route.Models, func(name string) bool { return strings.EqualFold(name, modelName) }) {
+		if AudioGenerationPlugin(generation, modelName) == plugin {
 			endpoints = append(endpoints, constant.EndpointTypeAudioGeneration)
 		}
 		return endpoints

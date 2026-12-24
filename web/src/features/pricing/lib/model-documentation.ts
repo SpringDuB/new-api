@@ -32,6 +32,15 @@ export type DocumentedParameter = {
   fromCatalog?: boolean
 }
 
+const audioFieldTypes: Record<string, string> = {
+  字符串类型: 'string',
+  数组类型: 'array',
+  对象类型: 'object',
+  布尔类型: 'boolean',
+  整数类型: 'integer',
+  数字类型: 'number',
+}
+
 export function parseModelDescription(description = '') {
   const matches = [
     ...description.matchAll(/(?:^|[\n;；])\s*([a-z][a-z0-9_]*)\s*[：:]\s*/g),
@@ -58,7 +67,10 @@ export function parseModelDescription(description = '') {
       }
     })
     .filter((parameter) => parameter.description.length > 0)
-  return { summary: description.slice(0, matches[0]?.index).trim(), parameters }
+  return {
+    summary: description.slice(0, matches[0]?.index).trim(),
+    parameters,
+  }
 }
 
 /** Resolve authored notes and structured catalog capabilities without using billing facts as inputs. */
@@ -68,6 +80,16 @@ export function getDocumentedParameters(
   locale?: string
 ): DocumentedParameter[] {
   const { parameters } = parseModelDescription(model.description ?? '')
+  if (model.supported_endpoint_types?.includes('audio-generation')) {
+    for (const field of parameters) {
+      const note = field.description.split(/[;；\n]/, 1)[0]
+      const type = note.match(
+        /(?:^|[，,]\s*)(字符串类型|数组类型|对象类型|布尔类型|整数类型|数字类型|string|array|object|boolean|integer|number)(?=[，,\s]|$)/i
+      )?.[1]
+      if (type) field.type = audioFieldTypes[type] ?? type.toLowerCase()
+      else if (/可选\s*|options:\s*/i.test(note)) field.type = 'string'
+    }
+  }
   for (const parameter of getVideoDocumentedParameters(
     model.video_specs ?? [],
     t,
@@ -87,7 +109,17 @@ type MediaField = (typeof mediaFields)[number]
 const mediaExtensions = { images: 'png', videos: 'mp4', audios: 'mp3' }
 type RequestBody = Record<string, unknown>
 type RequestExamples = { basic: RequestBody } & Partial<
-  Record<'settings' | MediaField | 'frames' | 'subjects', RequestBody>
+  Record<
+    | 'settings'
+    | MediaField
+    | 'frames'
+    | 'subjects'
+    | 'sound'
+    | 'dubbing'
+    | 'weights'
+    | 'random',
+    RequestBody
+  >
 >
 
 /** Only use values published in the field's own note (not a trailing, model-wide note). */
@@ -124,7 +156,7 @@ function documentedValue(field: DocumentedParameter) {
 function referenceInputs(
   model: PricingModel,
   parameters: DocumentedParameter[],
-  kind: 'image' | 'video',
+  kind: 'image' | 'video' | 'audio',
   requested?: MediaField
 ): RequestBody | undefined {
   const supported = mediaFields.map((name) =>
@@ -188,7 +220,7 @@ function referenceInputs(
 /** Documentation only. Do not derive request fields from pricing or infer provider aliases. */
 export function getDocumentedRequestExamples(
   model: PricingModel,
-  kind: 'image' | 'video',
+  kind: 'image' | 'video' | 'audio',
   parameters = getDocumentedParameters(model)
 ): RequestExamples | undefined {
   const supported = parameters.filter((field) => !field.unsupported)
@@ -215,17 +247,69 @@ export function getDocumentedRequestExamples(
     'fps',
     'tier',
   ])
+  const names = new Set(supported.map((field) => field.name))
+  if (
+    kind === 'audio' &&
+    !names.has('prompt') &&
+    !names.has('text') &&
+    !names.has('gpt_description_prompt')
+  ) {
+    return undefined
+  }
+  const song = kind === 'audio' && names.has('gpt_description_prompt')
+  const audioSettings = new Set([
+    'emotion_audio',
+    'make_instrumental',
+    'mode',
+    'mv',
+    'scenario',
+    'tags',
+    'title',
+    'voice_id',
+  ])
   for (const field of supported) {
     const { name } = field
     if (name === 'model' || mediaFields.some((key) => key === name)) continue
     if (name === 'prompt') {
-      basic.prompt =
-        kind === 'video'
-          ? 'A slow camera move through a sunlit forest.'
-          : 'A quiet garden in soft morning light.'
+      if (song && !field.required) {
+        settings.prompt = 'First light on the river, a new day on my mind.'
+      } else if (kind === 'video') {
+        basic.prompt = 'A slow camera move through a sunlit forest.'
+      } else if (kind === 'audio') {
+        basic.prompt = names.has('mode')
+          ? 'A warm acoustic melody with soft percussion.'
+          : 'Say “Welcome to Stolas” in a warm, inviting voice.'
+      } else {
+        basic.prompt = 'A quiet garden in soft morning light.'
+      }
+      continue
+    }
+    if (kind === 'audio' && name === 'text') {
+      basic.text = 'Welcome to Stolas.'
       continue
     }
     let value = documentedValue(field)
+    if (kind === 'audio') {
+      if (
+        song &&
+        name === 'gpt_description_prompt' &&
+        !supported.some((f) => f.name === 'prompt' && f.required)
+      ) {
+        basic.gpt_description_prompt = 'A hopeful pop song about a fresh start.'
+        continue
+      }
+      if (name === 'reference_audio') value = 'https://example.com/voice.mp3'
+      if (name === 'emotion_audio') value = 'https://example.com/emotion.mp3'
+      if (name === 'tags') value = 'hopeful pop, warm vocals'
+      if (name === 'title') value = 'A Fresh Start'
+      if (name === 'voice_id') {
+        value =
+          model.model_name.replace(/^lec-/, '') === 'gt-seed-audio-1-5'
+            ? '7595874500562915867'
+            : 'voice_example'
+      }
+      if (name === 'make_instrumental') value ??= false
+    }
     if (name === 'aspect_ratio' && !value) {
       const resolution = supported.find((p) => p.name === 'resolution')
       const target = resolution && documentedValue(resolution)
@@ -247,7 +331,11 @@ export function getDocumentedRequestExamples(
       }
       if (value === undefined) return undefined
       basic[name] = value
-    } else if (outputFields.has(name) && value !== undefined) {
+    } else if (
+      (outputFields.has(name) ||
+        (kind === 'audio' && audioSettings.has(name))) &&
+      value !== undefined
+    ) {
       settings[name] = value
     }
   }
@@ -263,6 +351,10 @@ export function getDocumentedRequestExamples(
   const examples: RequestExamples = { basic }
   if (Object.keys(settings).length) {
     examples.settings = { ...basic, ...settings }
+    if (song && settings.prompt) delete examples.settings.gpt_description_prompt
+    if (kind === 'audio' && settings.scenario === 'text-reading') {
+      examples.settings.prompt = 'Welcome to Stolas.'
+    }
   }
   for (const name of mediaFields) {
     if (basic[name]) continue
@@ -280,7 +372,80 @@ export function getDocumentedRequestExamples(
           referenceInputs(model, parameters, kind, 'images')
         )
       }
-      examples[name] = { ...basic, ...inputs }
+      const example = { ...basic, ...inputs }
+      if (kind === 'audio') {
+        const modes = supported.find((f) => f.name === 'mode')?.description
+        const scenario = supported.find(
+          (f) => f.name === 'scenario'
+        )?.description
+        if (scenario?.includes('omni-dubbing')) {
+          example.scenario = 'omni-dubbing'
+        }
+        if (name === 'audios' && modes?.includes('voice_text')) {
+          example.mode = 'voice_text'
+          example.prompt = 'Welcome to Stolas.'
+        }
+        if (name === 'videos' && modes?.includes('voice_translation')) {
+          example.mode = 'voice_translation'
+          example.prompt = 'Translate the dialogue into English.'
+          const language = supported.find((f) => f.name === 'target_language')
+          if (language && /\ben\b/.test(language.description)) {
+            example.target_language = 'en'
+          }
+        }
+      }
+      examples[name] = example
+    }
+  }
+  if (kind === 'audio') {
+    if (names.has('reference_audio') && names.has('emo_random')) {
+      if (names.has('emo_happy') || names.has('emo_calm')) {
+        examples.weights = {
+          ...basic,
+          emo_random: false,
+          ...(names.has('emo_happy') && { emo_happy: 0.5 }),
+          ...(names.has('emo_calm') && { emo_calm: 0.3 }),
+        }
+      }
+      examples.random = { ...basic, emo_random: true }
+    }
+    const tasks = supported.find((field) => field.name === 'task')
+    const modes = supported.find((field) => field.name === 'mode')
+    if (
+      song &&
+      names.has('prompt') &&
+      tasks &&
+      /\bsound\b/.test(tasks.description)
+    ) {
+      examples.sound = {
+        model: model.model_name,
+        task: 'sound',
+        prompt: 'Light rain tapping on a window.',
+      }
+      if (names.has('sound_configs')) {
+        examples.sound.sound_configs = { user_tempo: 96, user_loop: false }
+      }
+    }
+    if (modes && examples.audios && examples.videos) {
+      const inputs = {
+        ...basic,
+        audios: examples.audios.audios,
+        videos: examples.videos.videos,
+      }
+      if (modes.description.includes('voice_video')) {
+        examples.dubbing = {
+          ...inputs,
+          mode: 'voice_video',
+          prompt: 'Use the reference voice to dub the dialogue.',
+        }
+      }
+      if (modes.description.includes('sound_fx')) {
+        examples.sound = {
+          ...inputs,
+          mode: 'sound_fx',
+          prompt: 'Match the footsteps to the movement in the video.',
+        }
+      }
     }
   }
   if (supported.some((field) => field.name === 'subjects')) {
@@ -315,9 +480,10 @@ export function getDocumentedRequestExamples(
 /** The card keeps its generic starter when no named parameters have been published. */
 export function getDocumentedRequestBody(
   model: PricingModel,
-  kind: 'image' | 'video'
+  kind: 'image' | 'video' | 'audio'
 ): RequestBody | undefined {
   const parameters = getDocumentedParameters(model)
+  if (kind === 'audio' && !parameters.length) return undefined
   if (parameters.length) {
     return getDocumentedRequestExamples(model, kind, parameters)?.basic
   }

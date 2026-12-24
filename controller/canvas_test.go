@@ -322,7 +322,7 @@ func TestCanvasModelCatalogDatabaseMatrix(t *testing.T) {
 			require.NoError(t, ratio_setting.UpdateModelPriceByJSONString(`{"gpt-image-hidden":1,"gpt-image-1":1,"gpt-image-private":1,"catalog-video":1}`))
 			common.OptionMap[model.ModelSquareDisplayOption] = `{"order":["jw-seedance-2-0-fast","gpt-image-1"],"models":{"gpt-image-1":{"highlight":true,"tags":["image-extra"]},"jw-seedance-2-0-fast":{"badge":"推荐","color":"violet","tags":["video-extra"]}}}`
 			channels := []model.Channel{
-				{Name: "not-public-channel", Key: "not-public-upstream-key", Type: constant.ChannelTypeTaskPlugin, Group: "default", Models: "jw-seedance-2-0-fast", Status: common.ChannelStatusEnabled},
+				{Name: "not-public-channel", Key: "not-public-upstream-key", Type: constant.ChannelTypeTaskPlugin, Group: "default", Models: "jw-seedance-2-0-fast,ad-indextts-2,tt-suno-music,gt-seed-audio-1-5,mf-seed-audio-1-5,mw-seed-audio-1-5", Status: common.ChannelStatusEnabled},
 				{Name: "backup", Key: "backup-key", Type: constant.ChannelTypeTaskPlugin, Group: "default", Models: "jw-seedance-2-0-fast", Status: common.ChannelStatusEnabled},
 				{Name: "other group", Key: "other-key", Type: constant.ChannelTypeOpenAI, Group: "private", Models: "gpt-image-private", Status: common.ChannelStatusEnabled},
 				{Name: "image", Key: "image-key", Type: constant.ChannelTypeOpenAI, Group: "default", Models: "gpt-image-1,gpt-image-unpriced,gpt-image-hidden,catalog-video,jw-seedance-2-0-fast,sd2-720p-per-video-2.9", Status: common.ChannelStatusEnabled},
@@ -416,7 +416,35 @@ func TestCanvasModelCatalogDatabaseMatrix(t *testing.T) {
 			require.NoError(t, ratio_setting.UpdateGroupRatioByJSONString(previousRatios))
 
 			entries := catalog()
-			require.Len(t, entries, 2)
+			require.Len(t, entries, 7)
+			audioModels := []string{"ad-indextts-2", "gt-seed-audio-1-5", "mf-seed-audio-1-5", "mw-seed-audio-1-5", "tt-suno-music"}
+			categories := model.GetModelSquareCategories(audioModels)
+			for i, name := range audioModels {
+				entry := entries[i+2]
+				assert.Equal(t, name, entry.ID)
+				assert.Equal(t, "audio", categories[name], name)
+				assert.Equal(t, []string{"audio"}, entry.Capabilities, name)
+				require.NotNil(t, entry.Price, name)
+				assert.NotEmpty(t, entry.Price.Rates, name)
+			}
+			assert.Equal(t, 1, entries[2].Parameters["audios"].Min)
+			assert.Equal(t, 1, entries[2].Parameters["audios"].Max)
+			assert.True(t, entries[2].Parameters["reference_audio"].Required)
+			assert.Equal(t, 1, entries[2].Parameters["emotion_audios"].Max)
+			assert.Equal(t, "number", entries[2].AudioOptions["emo_happy"].Type)
+			assert.Equal(t, false, entries[2].AudioOptions["emo_random"].Default)
+			assert.Equal(t, []string{"text-reading", "omni-dubbing"}, entries[3].AudioOptions["scenario"].Values)
+			assert.Contains(t, entries[4].AudioOptions["mode"].Values, "voice_translation")
+			assert.Equal(t, "integer", entries[5].AudioOptions["duration"].Type)
+			assert.Equal(t, []string{"inspiration", "lyrics", "sound_fx"}, entries[6].AudioOptions["composer_mode"].Values)
+			assert.Contains(t, entries[6].AudioOptions["mv"].Values, "chirp-crow")
+			require.NotNil(t, entries[6].AudioOptions["user_tempo"].Max)
+			assert.Equal(t, 400.0, *entries[6].AudioOptions["user_tempo"].Max)
+			assert.Equal(t, "boolean", entries[6].AudioOptions["user_loop"].Type)
+			assert.Equal(t, "string", entries[6].AudioOptions["user_key"].Type)
+			assert.Equal(t, 1, entries[3].Parameters["images"].Max)
+			assert.Equal(t, 6, entries[3].Parameters["audios"].Max)
+			assert.NotContains(t, entries[6].Parameters, "images")
 			image, video := entries[0], entries[1]
 			assert.Equal(t, "gpt-image-1", image.ID)
 			assert.True(t, image.Featured)
@@ -539,6 +567,32 @@ func TestCanvasModelCatalogDatabaseMatrix(t *testing.T) {
 
 		})
 	}
+}
+
+func TestCanvasDocumentedAudioOptions(t *testing.T) {
+	description := "scenario：语音场景，可选 text-reading（文本朗读） / omni-dubbing（多模态配音），默认 omni-dubbing；mode：处理模式，可选 voice_text / voice_translation / music / voice_video / sound_fx，默认 music；emo_happy：喜悦强度，数字类型，支持 0–1，默认 0；make_instrumental：纯音乐，布尔类型，默认 false"
+	options := canvasDocumentedAudioOptions(description)
+	require.Equal(t, []string{"text-reading", "omni-dubbing"}, options["scenario"].Values)
+	assert.Equal(t, "omni-dubbing", options["scenario"].Default)
+	assert.Equal(t, []string{"voice_text", "voice_translation", "music", "voice_video", "sound_fx"}, options["mode"].Values)
+	assert.Equal(t, 0.0, *options["emo_happy"].Min)
+	assert.Equal(t, 1.0, *options["emo_happy"].Max)
+	assert.Equal(t, false, options["make_instrumental"].Default)
+	assert.NotContains(t, options, "prompt")
+}
+
+func TestCanvasDocumentedAudioOptionsPublishDeclaredComposerMode(t *testing.T) {
+	description := "gpt_description_prompt：音乐灵感描述，字符串类型，最多 500 个字符；prompt：提示词，字符串类型，最多 5000 个字符；task：音乐任务，可选 sound / mashup_condition / cover；mv：Suno 版本，可选 chirp-v4 / chirp-crow，默认 chirp-crow"
+	options := canvasDocumentedAudioOptions(description)
+	assert.Equal(t, []string{"inspiration", "lyrics", "sound_fx"}, options["composer_mode"].Values)
+	assert.Equal(t, "inspiration", options["composer_mode"].Default)
+	assert.Equal(t, "chirp-crow", options["mv"].Default)
+	assert.NotContains(t, options, "task")
+	assert.NotContains(t, options, "user_tempo")
+
+	options = canvasDocumentedAudioOptions("emotion_control：情绪控制方式，字符串类型，默认 same_as_reference；reference_audio：音色参考音频，字符串类型，必填；emotion_audio：情绪参考音频，字符串类型")
+	assert.Equal(t, "same_as_reference", options["emotion_control"].Default)
+	assert.NotContains(t, options, "composer_mode")
 }
 
 func TestCanvasPublishedMediaPools(t *testing.T) {

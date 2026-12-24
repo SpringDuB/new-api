@@ -25,6 +25,7 @@ import (
 	"github.com/QuantumNous/new-api/relay"
 	relaychannel "github.com/QuantumNous/new-api/relay/channel"
 	taskjsplugin "github.com/QuantumNous/new-api/relay/channel/task/jsplugin"
+	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	relayconstant "github.com/QuantumNous/new-api/relay/constant"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting/system_setting"
@@ -126,6 +127,19 @@ func TestImageDeliveryDoesNotForwardUpstreamStream(t *testing.T) {
 		require.NoError(t, writeStoredImages(c, task, service.GetTaskArtifactStore(), nil, []common.RawMessage{event, event}, imageDeliveryFormat{stream: true}))
 		assert.Equal(t, 2, strings.Count(recorder.Body.String(), "event: image_generation.completed\n"))
 	})
+	t.Run("top level images use distinct storage links", func(t *testing.T) {
+		recorder := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(recorder)
+		c.Request = httptest.NewRequest(http.MethodPost, "/v1/images/generations", nil)
+		task := &model.Task{TaskID: model.GenerateTaskID(), UserId: 1}
+		body := []byte(`{"images":[{"b64_json":"` + testArtifactPNG + `"},{"b64_json":"` + testArtifactPNG + `"}]}`)
+		require.NoError(t, writeStoredImages(c, task, service.GetTaskArtifactStore(), body, nil, imageDeliveryFormat{}))
+		var response storedImageResponse
+		require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &response))
+		require.Len(t, response.Data, 2)
+		assert.Contains(t, response.Data[0].URL, "/delivery-image-1?")
+		assert.Contains(t, response.Data[1].URL, "/delivery-image-2?")
+	})
 }
 
 func TestLegacyImageTaskReadsUseStoredMedia(t *testing.T) {
@@ -154,6 +168,347 @@ func TestLegacyImageTaskReadsUseStoredMedia(t *testing.T) {
 	assert.Contains(t, content.Header().Get("Location"), ossURL)
 	assert.Contains(t, content.Header().Get("Location"), "x-oss-signature=")
 	assert.Empty(t, content.Body.String())
+}
+
+func TestLegacyImageBatchPreview(t *testing.T) {
+	task := setupGenericTaskTest(t)
+	ossURL := configureImageDeliveryTestOSS(t)
+	previous := system_setting.TaskPublicAddress
+	system_setting.TaskPublicAddress = "https://gateway.example"
+	t.Cleanup(func() { system_setting.TaskPublicAddress = previous })
+	task.Action = "image_generation"
+	task.PrivateData.ResultDiscarded = true
+	task.PrivateData.ArtifactArchive = &model.TaskArtifactArchive{Status: model.TaskArchiveCompleted}
+	task.PrivateData.ImageArtifacts = []model.TaskImageArtifact{
+		{Key: "image-1", MimeType: "image/png", Stored: true},
+		{Key: "image-2", MimeType: "image/png", Stored: true},
+		{Key: "image-3", MimeType: "image/png", Stored: true},
+	}
+	require.NoError(t, model.DB.Save(task).Error)
+	store := service.GetTaskArtifactStore()
+	png, err := base64.StdEncoding.DecodeString(testArtifactPNG)
+	require.NoError(t, err)
+	for _, i := range []int{0, 2, 1} {
+		_, err = store.Persist(t.Context(), task, imageLogArtifact(task.PrivateData.ImageArtifacts[i]), bytes.NewReader(png))
+		require.NoError(t, err)
+		if i == 0 {
+			continue
+		}
+		ctx, rec := imageLogReadContext("/api/task/task_generic/artifacts", task.TaskID, task.UserId, common.RoleCommonUser)
+		GetDashboardTaskArtifacts(ctx)
+		require.Equal(t, http.StatusOK, rec.Code)
+		var preview struct {
+			Data struct {
+				Status    string                 `json:"archive_status"`
+				Artifacts []taskArtifactResponse `json:"artifacts"`
+			} `json:"data"`
+		}
+		require.NoError(t, common.Unmarshal(rec.Body.Bytes(), &preview))
+		require.Len(t, preview.Data.Artifacts, 3)
+		if i == 2 {
+			assert.Equal(t, model.TaskArchivePartial, preview.Data.Status)
+			assert.Equal(t, model.TaskArchiveFailed, preview.Data.Artifacts[1].ArchiveStatus)
+		} else {
+			assert.Equal(t, model.TaskArchiveCompleted, preview.Data.Status, "a later preview can discover a recovered object")
+			assert.Equal(t, model.TaskArchiveCompleted, preview.Data.Artifacts[1].ArchiveStatus)
+		}
+		for _, position := range []int{0, 2} {
+			item := preview.Data.Artifacts[position]
+			assert.Equal(t, task.PrivateData.ImageArtifacts[position].Key, item.Key)
+			assert.Equal(t, model.TaskArchiveCompleted, item.ArchiveStatus)
+			assert.Contains(t, item.ContentURL, "&archive=1")
+			content, response := imageLogReadContext(item.ContentURL, "", task.UserId, common.RoleCommonUser)
+			content.Params = gin.Params{{Key: "key", Value: task.TaskID}, {Key: "artifact_key", Value: item.Key}}
+			TaskArtifactContent(content)
+			require.Equal(t, http.StatusTemporaryRedirect, response.Code)
+			assert.Contains(t, response.Header().Get("Location"), ossURL)
+			assert.Contains(t, response.Header().Get("Location"), "/"+item.Key+"?")
+		}
+	}
+}
+
+func TestPluginBatchPreviewRecoversMissingManifestEntries(t *testing.T) {
+	task := setupGenericTaskTest(t)
+	ossURL := configureImageDeliveryTestOSS(t)
+	previous := system_setting.TaskPublicAddress
+	system_setting.TaskPublicAddress = "https://gateway.example"
+	t.Cleanup(func() { system_setting.TaskPublicAddress = previous })
+	const source = `export const meta={apiVersion:1,key:"preview-order",name:"Batch",version:"1.0.0",author:{name:"Test"},models:["m"],fetchMode:"per_task"};
+export function buildSubmitRequest(){return {}} export function parseSubmitResponse(){return {taskId:"vendor"}} export function buildQueryRequest(){return {}} export function parseTaskResult(){return {status:"SUCCESS"}}
+export function listArtifacts(task){return task.data.map(key=>({key,type:"image",mimeType:"image/png"}))}
+export function buildContentRequest(){throw new Error("preview must not contact the provider")}`
+	_, err := jsplugin.DefaultRegistry.RegisterFactory(source, jsplugin.Options{})
+	require.NoError(t, err)
+	t.Cleanup(func() { jsplugin.DefaultRegistry.Unregister("preview-order") })
+	task.Platform, task.Action = "preview-order", "image_generation"
+	task.PrivateData.Execution = &model.TaskExecutionSnapshot{TaskPlugin: &model.TaskPluginSnapshot{Key: "preview-order"}}
+	keys := []string{"image-2", "image-3", "image-10"}
+	task.SetData(keys)
+	store := service.GetTaskArtifactStore()
+	png, err := base64.StdEncoding.DecodeString(testArtifactPNG)
+	require.NoError(t, err)
+	for _, index := range []int{0, 2} {
+		artifact := relaychannel.TaskArtifact{Key: keys[index], Type: "image", MimeType: "image/png"}
+		ref, err := store.Persist(t.Context(), task, artifact, bytes.NewReader(png))
+		require.NoError(t, err)
+		if index == 2 {
+			task.PrivateData.ArtifactArchive = &model.TaskArtifactArchive{Status: model.TaskArchiveFailed,
+				Artifacts: []model.TaskArchivedArtifact{taskArchivedArtifact(artifact, ref)}}
+		}
+	}
+	require.NoError(t, model.DB.Save(task).Error)
+	ctx, rec := imageLogReadContext("/api/task/task_generic/artifacts", task.TaskID, task.UserId, common.RoleCommonUser)
+	GetDashboardTaskArtifacts(ctx)
+	var preview struct {
+		Data struct {
+			Status    string                 `json:"archive_status"`
+			Artifacts []taskArtifactResponse `json:"artifacts"`
+		} `json:"data"`
+	}
+	require.NoError(t, common.Unmarshal(rec.Body.Bytes(), &preview))
+	require.Len(t, preview.Data.Artifacts, 3)
+	assert.Equal(t, model.TaskArchivePartial, preview.Data.Status)
+	for i, item := range preview.Data.Artifacts {
+		assert.Equal(t, keys[i], item.Key)
+		if i == 1 {
+			assert.Equal(t, model.TaskArchiveFailed, item.ArchiveStatus)
+			continue
+		}
+		require.Equal(t, model.TaskArchiveCompleted, item.ArchiveStatus)
+		content, response := imageLogReadContext(item.ContentURL, "", task.UserId, common.RoleCommonUser)
+		content.Params = gin.Params{{Key: "key", Value: task.TaskID}, {Key: "artifact_key", Value: item.Key}}
+		TaskArtifactContent(content)
+		require.Equal(t, http.StatusTemporaryRedirect, response.Code)
+		assert.Contains(t, response.Header().Get("Location"), ossURL)
+		assert.Contains(t, response.Header().Get("Location"), "/"+keys[i]+"?")
+	}
+}
+
+func TestImageBatchPreviewDuringArchive(t *testing.T) {
+	task := setupGenericTaskTest(t)
+	ossURL := configureImageDeliveryTestOSS(t)
+	allowPrivateTaskMediaTest(t)
+	previous := system_setting.TaskPublicAddress
+	system_setting.TaskPublicAddress = "https://gateway.example"
+	t.Cleanup(func() { system_setting.TaskPublicAddress = previous })
+	started, release := make(chan struct{}), make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		close(started)
+		<-release
+		http.Error(w, "gone", http.StatusGone)
+	}))
+	defer server.Close()
+	task.Action = "image_generation"
+	task.PrivateData.ResultDiscarded = true
+	task.PrivateData.ImageArtifacts = []model.TaskImageArtifact{
+		{Key: "image-1", MimeType: "image/png"},
+		{Key: "image-2", MimeType: "image/png"},
+	}
+	require.NoError(t, model.DB.Save(task).Error)
+	task.PrivateData.ImageArtifacts[0].SourceURL = "data:image/png;base64," + testArtifactPNG
+	task.PrivateData.ImageArtifacts[1].SourceURL = server.URL
+	service.ScheduleTaskArtifactArchive(task)
+	defer func() {
+		close(release)
+		awaitTaskArtifactArchive(t, task.ID, model.TaskArchiveFailed)
+	}()
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("second image was not requested")
+	}
+	ctx, rec := imageLogReadContext("/api/task/task_generic/artifacts", task.TaskID, task.UserId, common.RoleCommonUser)
+	GetDashboardTaskArtifacts(ctx)
+	var preview struct {
+		Data struct {
+			Status    string                 `json:"archive_status"`
+			Artifacts []taskArtifactResponse `json:"artifacts"`
+		} `json:"data"`
+	}
+	require.NoError(t, common.Unmarshal(rec.Body.Bytes(), &preview))
+	require.Equal(t, model.TaskArchiveRunning, preview.Data.Status)
+	require.Len(t, preview.Data.Artifacts, 2)
+	first, second := preview.Data.Artifacts[0], preview.Data.Artifacts[1]
+	require.Equal(t, model.TaskArchiveCompleted, first.ArchiveStatus)
+	assert.Equal(t, model.TaskArchiveRunning, second.ArchiveStatus)
+	content, response := imageLogReadContext(first.ContentURL, "", task.UserId, common.RoleCommonUser)
+	content.Params = gin.Params{{Key: "key", Value: task.TaskID}, {Key: "artifact_key", Value: first.Key}}
+	TaskArtifactContent(content)
+	require.Equal(t, http.StatusTemporaryRedirect, response.Code)
+	assert.Contains(t, response.Header().Get("Location"), ossURL)
+	assert.Contains(t, response.Header().Get("Location"), "/image-1?")
+}
+
+func TestFailedImageBatchRecoversStoredResults(t *testing.T) {
+	for _, status := range []string{model.TaskArchiveFailed, model.TaskArchiveRunning, model.TaskArchiveCompleted} {
+		t.Run(status, func(t *testing.T) {
+			task := setupGenericTaskTest(t)
+			ossURL := configureImageDeliveryTestOSS(t)
+			previous := system_setting.TaskPublicAddress
+			system_setting.TaskPublicAddress = "https://gateway.example"
+			t.Cleanup(func() { system_setting.TaskPublicAddress = previous })
+			task.Action = "image_generation"
+			task.PrivateData.ResultDiscarded = true
+			// A stopped process can leave an old running marker instead of a terminal failure.
+			task.PrivateData.ArtifactArchive = &model.TaskArtifactArchive{Status: status, UpdatedAt: 1}
+			task.PrivateData.ImageArtifacts = []model.TaskImageArtifact{
+				{Key: "image-1"}, {Key: "image-2"}, {Key: "image-3"},
+			}
+			require.NoError(t, model.DB.Save(task).Error)
+			store := service.GetTaskArtifactStore()
+			png, err := base64.StdEncoding.DecodeString(testArtifactPNG)
+			require.NoError(t, err)
+			for _, i := range []int{0, 2, 1} {
+				ref, err := store.Persist(t.Context(), task, imageLogArtifact(model.TaskImageArtifact{
+					Key: task.PrivateData.ImageArtifacts[i].Key, MimeType: "image/png",
+				}), bytes.NewReader(png))
+				require.NoError(t, err)
+				if i == 0 {
+					if status != model.TaskArchiveRunning {
+						// An older worker only wrote the first successful object.
+						first := imageLogArtifact(task.PrivateData.ImageArtifacts[i])
+						task.PrivateData.ArtifactArchive.Artifacts = []model.TaskArchivedArtifact{taskArchivedArtifact(first, ref)}
+						require.NoError(t, model.DB.Save(task).Error)
+					}
+					continue
+				}
+				ctx, rec := imageLogReadContext("/api/task/task_generic/artifacts", task.TaskID, task.UserId, common.RoleCommonUser)
+				GetDashboardTaskArtifacts(ctx)
+				var preview struct {
+					Data struct {
+						Status    string                 `json:"archive_status"`
+						Artifacts []taskArtifactResponse `json:"artifacts"`
+					} `json:"data"`
+				}
+				require.NoError(t, common.Unmarshal(rec.Body.Bytes(), &preview))
+				require.Len(t, preview.Data.Artifacts, 3)
+				if i == 2 {
+					assert.Equal(t, model.TaskArchivePartial, preview.Data.Status)
+					assert.Equal(t, model.TaskArchiveFailed, preview.Data.Artifacts[1].ArchiveStatus)
+				} else {
+					assert.Equal(t, model.TaskArchiveCompleted, preview.Data.Status)
+				}
+				for j, item := range preview.Data.Artifacts {
+					require.Equal(t, task.PrivateData.ImageArtifacts[j].Key, item.Key)
+					if i == 2 && j == 1 {
+						continue
+					}
+					require.Equal(t, model.TaskArchiveCompleted, item.ArchiveStatus)
+					content, response := imageLogReadContext(item.ContentURL, "", task.UserId, common.RoleCommonUser)
+					content.Params = gin.Params{{Key: "key", Value: task.TaskID}, {Key: "artifact_key", Value: item.Key}}
+					TaskArtifactContent(content)
+					require.Equal(t, http.StatusTemporaryRedirect, response.Code)
+					assert.Contains(t, response.Header().Get("Location"), ossURL)
+					assert.Contains(t, response.Header().Get("Location"), "/"+item.Key+"?")
+				}
+			}
+		})
+	}
+}
+
+func TestImageBatchPreviewFromURLArray(t *testing.T) {
+	task := setupGenericTaskTest(t)
+	configureImageDeliveryTestOSS(t)
+	allowPrivateTaskMediaTest(t)
+	previous := system_setting.TaskPublicAddress
+	system_setting.TaskPublicAddress = "https://gateway.example"
+	t.Cleanup(func() { system_setting.TaskPublicAddress = previous })
+	png, err := base64.StdEncoding.DecodeString(testArtifactPNG)
+	require.NoError(t, err)
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/first", "/last":
+			w.Header().Set("Content-Type", "image/png")
+			_, _ = w.Write(png)
+		case "/missing":
+			w.WriteHeader(http.StatusGone)
+		default:
+			t.Errorf("unexpected media request %s", r.URL.Path)
+			w.WriteHeader(http.StatusBadRequest)
+		}
+	}))
+	defer upstream.Close()
+	t.Run("synchronous storage keeps grouped and individual images in order", func(t *testing.T) {
+		rec := httptest.NewRecorder()
+		ctx, _ := gin.CreateTestContext(rec)
+		ctx.Request = httptest.NewRequest(http.MethodPost, "/v1/images/generations", nil)
+		ctx.Set("id", task.UserId)
+		common.SetContextKey(ctx, constant.ContextKeyChannelId, task.ChannelId)
+		finish := beginImageLogCapture(ctx)
+		batch := &model.Task{TaskID: model.GenerateTaskID(), Platform: "image", UserId: task.UserId, ChannelId: task.ChannelId}
+		body, err := common.Marshal(gin.H{
+			"data": []any{
+				upstream.URL + "/first", "not an image",
+				gin.H{"image_url": []any{upstream.URL + "/last", "caption", gin.H{"url": upstream.URL + "/first"}}},
+				gin.H{"url": upstream.URL + "/last"},
+			},
+			"input": gin.H{"image_url": []string{upstream.URL + "/input"}},
+		})
+		require.NoError(t, err)
+		require.NoError(t, writeStoredImages(ctx, batch, service.GetTaskArtifactStore(), body, nil, imageDeliveryFormat{}))
+		finish()
+		var delivered storedImageResponse
+		require.NoError(t, common.Unmarshal(rec.Body.Bytes(), &delivered))
+		require.Len(t, delivered.Data, 4)
+		assert.NotContains(t, rec.Body.String(), upstream.URL)
+		ctx, rec = imageLogReadContext("/api/task/"+batch.TaskID+"/artifacts", batch.TaskID, task.UserId, common.RoleCommonUser)
+		GetDashboardTaskArtifacts(ctx)
+		var preview struct {
+			Data struct {
+				Artifacts []taskArtifactResponse `json:"artifacts"`
+			} `json:"data"`
+		}
+		require.NoError(t, common.Unmarshal(rec.Body.Bytes(), &preview))
+		require.Len(t, preview.Data.Artifacts, 4)
+		for i, item := range preview.Data.Artifacts {
+			key := fmt.Sprintf("delivery-image-%d", i+1)
+			assert.Equal(t, key, item.Key)
+			assert.Equal(t, model.TaskArchiveCompleted, item.ArchiveStatus)
+			assert.Contains(t, delivered.Data[i].URL, "/"+key+"?")
+			content, response := imageLogReadContext(item.ContentURL, "", task.UserId, common.RoleCommonUser)
+			content.Params = gin.Params{{Key: "key", Value: batch.TaskID}, {Key: "artifact_key", Value: key}}
+			TaskArtifactContent(content)
+			require.Equal(t, http.StatusTemporaryRedirect, response.Code)
+			assert.Contains(t, response.Header().Get("Location"), "/"+key+"?")
+		}
+	})
+	ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+	ctx.Request = httptest.NewRequest(http.MethodPost, "/v1/images/generations", nil)
+	ctx.Set("id", task.UserId)
+	common.SetContextKey(ctx, constant.ContextKeyChannelId, task.ChannelId)
+	finish := beginImageLogCapture(ctx)
+	ctx.JSON(http.StatusOK, gin.H{
+		"data":  []any{upstream.URL + "/first", gin.H{"url": upstream.URL + "/missing"}, upstream.URL + "/last", upstream.URL + "/first"},
+		"input": gin.H{"images": []string{upstream.URL + "/input"}},
+	})
+	finish()
+	var logged model.Task
+	require.NoError(t, model.DB.Where("platform = ?", "image").Last(&logged).Error)
+	logged = awaitTaskArtifactArchive(t, logged.ID, model.TaskArchiveFailed)
+	ctx, rec := imageLogReadContext("/api/task/"+logged.TaskID+"/artifacts", logged.TaskID, task.UserId, common.RoleCommonUser)
+	GetDashboardTaskArtifacts(ctx)
+	var result struct {
+		Data struct {
+			Status    string                 `json:"archive_status"`
+			Artifacts []taskArtifactResponse `json:"artifacts"`
+		} `json:"data"`
+	}
+	require.NoError(t, common.Unmarshal(rec.Body.Bytes(), &result))
+	require.Len(t, result.Data.Artifacts, 4)
+	assert.Equal(t, model.TaskArchivePartial, result.Data.Status)
+	assert.NotContains(t, rec.Body.String(), upstream.URL)
+	for i, expected := range []string{"completed", "failed", "completed", "completed"} {
+		item := result.Data.Artifacts[i]
+		assert.Equal(t, fmt.Sprintf("image-%d", i+1), item.Key)
+		assert.Equal(t, expected, item.ArchiveStatus)
+		if expected == "completed" {
+			content, response := imageLogReadContext(item.ContentURL, "", task.UserId, common.RoleCommonUser)
+			content.Params = gin.Params{{Key: "key", Value: logged.TaskID}, {Key: "artifact_key", Value: item.Key}}
+			TaskArtifactContent(content)
+			require.Equal(t, http.StatusTemporaryRedirect, response.Code)
+			assert.Contains(t, response.Header().Get("Location"), "/"+item.Key+"?")
+		}
+	}
 }
 
 func TestTaskArtifactOSSArchivePreservesMediaAndServesSignedLinks(t *testing.T) {
@@ -1221,6 +1576,608 @@ func TestTaskArtifactStoreSettingsPersistWithoutReturningCredentials(t *testing.
 	assert.NotContains(t, recorder.Body.String(), system_setting.TaskArtifactStoreOptionKey)
 	assert.NotContains(t, recorder.Body.String(), "secret-canary")
 	assert.Error(t, model.UpdateOptionsBulk(map[string]string{system_setting.TaskArtifactStoreOptionKey: `{"mode":"oss","oss_endpoint":"https://attacker.example"}`}))
+}
+
+type r2TestTransport func(*http.Request) (*http.Response, error)
+
+func (f r2TestTransport) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }
+
+func TestR2PublicMediaLifecycle(t *testing.T) {
+	task := setupGenericTaskTest(t)
+	require.NoError(t, model.DB.AutoMigrate(&model.Option{}))
+	t.Cleanup(func() { require.NoError(t, model.DB.Migrator().DropTable(&model.Option{})) })
+	common.OptionMapRWMutex.Lock()
+	oldOptions := common.OptionMap
+	common.OptionMap = map[string]string{}
+	common.OptionMapRWMutex.Unlock()
+	t.Cleanup(func() {
+		common.OptionMapRWMutex.Lock()
+		common.OptionMap = oldOptions
+		common.OptionMapRWMutex.Unlock()
+	})
+	const account = "00000000000000000000000000000000"
+	const access = "11111111111111111111111111111111"
+	const secret = "2222222222222222222222222222222222222222222222222222222222222222"
+	const origin = "https://media.example.com"
+	t.Setenv("CRYPTO_SECRET", "test-only-persistent-crypto-secret")
+	t.Setenv("STOLAS_MEDIA_ORIGIN", "https://fallback.example.com")
+	t.Setenv("TASK_ARTIFACT_STORE_MODE", "upstream")
+	t.Setenv("TASK_ARTIFACT_STORE_OSS_ACCESS_KEY", "legacy-access")
+	t.Setenv("TASK_ARTIFACT_STORE_OSS_SECRET_KEY", "legacy-secret")
+	t.Setenv("TASK_ARTIFACT_STORE_OSS_BUCKET", "old-results")
+	t.Setenv("TASK_ARTIFACT_STORE_OSS_REGION", "cn-hangzhou")
+	t.Setenv("TASK_ARTIFACT_STORE_OSS_ENDPOINT", "https://oss-cn-hangzhou.aliyuncs.com")
+	objects := map[string][]byte{}
+	transport := http.DefaultTransport
+	t.Cleanup(func() { http.DefaultTransport = transport })
+	failRead := true
+	lifetime := 15 * 24 * time.Hour
+	requests := 0
+	http.DefaultTransport = r2TestTransport(func(req *http.Request) (*http.Response, error) {
+		requests++
+		res := &http.Response{StatusCode: 200, Header: http.Header{}, Body: http.NoBody, Request: req}
+		if req.URL.Host == "media.example.com" {
+			assert.Empty(t, req.Header.Get("Authorization"))
+			assert.Empty(t, req.URL.RawQuery)
+			key := strings.TrimPrefix(req.URL.Path, "/")
+			assert.True(t, strings.HasPrefix(key, "tasks/v1/"))
+			if failRead {
+				res.StatusCode = 403
+			} else {
+				res.Body = io.NopCloser(bytes.NewReader(objects[string(key)]))
+			}
+			return res, nil
+		}
+		assert.Equal(t, account+".r2.cloudflarestorage.com", req.URL.Host)
+		assert.True(t, strings.HasPrefix(req.URL.Path, "/stolas-media/tasks/v1/"))
+		assert.Contains(t, req.Header.Get("Authorization"), "/auto/s3/aws4_request")
+		assert.Empty(t, req.Header.Get("X-Amz-Acl"))
+		key := strings.TrimPrefix(req.URL.Path, "/stolas-media/")
+		switch req.Method {
+		case http.MethodPut:
+			assert.Equal(t, "*", req.Header.Get("If-None-Match"))
+			if _, exists := objects[key]; exists {
+				res.StatusCode = 412
+				break
+			}
+			data, err := io.ReadAll(req.Body)
+			assert.NoError(t, err)
+			assert.EqualValues(t, len(data), req.ContentLength)
+			objects[key] = data
+		case http.MethodHead:
+			if data, exists := objects[key]; exists {
+				res.ContentLength = int64(len(data))
+				res.Header.Set("Content-Type", "video/mp4")
+				uploaded := time.Now().UTC().Truncate(time.Second)
+				res.Header.Set("Last-Modified", uploaded.Format(http.TimeFormat))
+				if lifetime > 0 {
+					res.Header.Set("X-Amz-Expiration", fmt.Sprintf(`expiry-date="%s", rule-id="results"`, uploaded.Add(lifetime).Format(http.TimeFormat)))
+				}
+			} else {
+				res.StatusCode = 404
+			}
+		case http.MethodDelete:
+			delete(objects, key)
+			res.StatusCode = 204
+		default:
+			t.Errorf("unexpected R2 operation %s", req.Method)
+		}
+		return res, nil
+	})
+	draft := `{"mode":"r2","account_id":"` + account + `","endpoint":"https://` + account + `.r2.cloudflarestorage.com","region":"auto","bucket":"stolas-media","prefix":"tasks/v1","media_origin":"` + origin + `","access_key":"` + access + `","secret_key":"` + secret + `","presign_ttl":900,"max_mb":1}`
+	settings := func(body string, probe bool) bool {
+		rec := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(rec)
+		if probe {
+			c.Request = httptest.NewRequest(http.MethodPost, "/api/option/task_artifact_store/test", strings.NewReader(body))
+			TestTaskArtifactStoreConnection(c)
+		} else {
+			c.Request = httptest.NewRequest(http.MethodPut, "/api/option/task_artifact_store", strings.NewReader(body))
+			UpdateTaskArtifactStoreSettings(c)
+		}
+		for _, value := range []string{secret, access, "legacy-secret"} {
+			assert.NotContains(t, rec.Body.String(), value)
+		}
+		var result struct {
+			Success bool `json:"success"`
+			Data    struct {
+				Bucket string                `json:"bucket"`
+				Mode   string                `json:"mode"`
+				R2     artifactStoreSettings `json:"r2"`
+			} `json:"data"`
+		}
+		require.NoError(t, common.Unmarshal(rec.Body.Bytes(), &result))
+		if result.Success && !probe {
+			assert.Equal(t, "stolas-media", result.Data.R2.Bucket)
+			assert.Equal(t, origin, result.Data.R2.MediaOrigin)
+			if result.Data.Mode == "r2" {
+				assert.Equal(t, "stolas-media", result.Data.Bucket)
+			}
+		}
+		return result.Success
+	}
+	assert.False(t, settings(draft, false), "a public domain that cannot read objects must not become active")
+	assert.Empty(t, objects, "probe cleanup also runs after failed media delivery")
+	failRead = false
+	for _, lifetime = range []time.Duration{0, 24 * time.Hour, 30 * 24 * time.Hour} {
+		assert.False(t, settings(draft, false), "reject missing or incorrect lifecycle policy")
+		assert.Empty(t, objects)
+		assert.Equal(t, "upstream", system_setting.LoadTaskArtifactStoreConfig().Mode)
+	}
+	lifetime = 15 * 24 * time.Hour
+	beforeInvalid := requests
+	assert.False(t, settings(strings.Replace(draft, "stolas-media", "stolas-canvas", 1), false))
+	assert.False(t, settings(strings.Replace(draft, origin, "https://public.r2.dev", 1), true))
+	assert.Equal(t, beforeInvalid, requests)
+	assert.True(t, settings(strings.Replace(draft, `"presign_ttl":900,`, "", 1), true), "public URLs need no signed link lifetime")
+	assert.Equal(t, "upstream", system_setting.LoadTaskArtifactStoreConfig().Mode)
+	require.True(t, settings(draft, false))
+	// A switch of the active writer must not change older OSS retention.
+	legacy := *task
+	legacy.Action = constant.TaskActionTextToVideo
+	legacy.FinishTime = time.Now().Add(-16 * 24 * time.Hour).Unix()
+	legacy.PrivateData.ArtifactArchive = &model.TaskArtifactArchive{Status: model.TaskArchiveCompleted}
+	assert.False(t, service.TaskMediaExpired(&legacy), "pre-manifest OSS archive")
+	legacy.PrivateData.ArtifactArchive.Artifacts = []model.TaskArchivedArtifact{{Backend: "oss", Type: "video", Key: "video"}}
+	assert.False(t, service.TaskMediaExpired(&legacy), "archived OSS video")
+	assert.True(t, service.TaskMediaDeadline(&legacy).IsZero())
+	legacy.PrivateData.ArtifactArchive = nil
+	assert.True(t, service.TaskMediaExpired(&legacy), "do not backfill stale upstream results into R2")
+	var row model.Option
+	require.NoError(t, model.DB.Where(&model.Option{Key: system_setting.TaskArtifactStoreOptionKey}).First(&row).Error)
+	assert.NotContains(t, row.Value, secret)
+	assert.Equal(t, "legacy-secret", system_setting.LoadTaskArtifactStoreConfig().OSSSecretKey)
+	store := service.GetTaskArtifactStore()
+	require.True(t, store.Enabled())
+	require.Empty(t, objects)
+	task.Action = constant.TaskActionTextToVideo
+	task.FinishTime = time.Now().Add(-15*24*time.Hour + 5*time.Minute).Unix()
+	require.NoError(t, model.DB.Save(task).Error)
+	video := relaychannel.TaskArtifact{Key: "video", Type: "video", MimeType: "video/mp4"}
+	ref, err := store.Persist(t.Context(), task, video, strings.NewReader("original"))
+	require.NoError(t, err)
+	require.NotNil(t, ref)
+	again, err := store.Persist(t.Context(), task, video, strings.NewReader("replacement"))
+	require.NoError(t, err)
+	require.Equal(t, ref, again)
+	assert.Equal(t, "original", string(objects[ref.ObjectKey]))
+	archive := model.TaskArtifactArchive{Artifacts: []model.TaskArchivedArtifact{taskArchivedArtifact(video, ref)}}
+	updated, err := model.UpdateTaskArtifactArchive(t.Context(), task, archive)
+	require.NoError(t, err)
+	require.True(t, updated)
+	require.Equal(t, model.TaskArchiveCompleted, task.PrivateData.ArtifactArchive.Status)
+	require.Equal(t, "r2", task.PrivateData.ArtifactArchive.Artifacts[0].Backend)
+	image := &model.Task{Platform: "image", UserId: task.UserId, TaskID: "task_image"}
+	rec := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(rec)
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/images/generations", nil)
+	require.NoError(t, writeStoredImages(c, image, store, []byte(`{"data":[{"b64_json":"`+testArtifactPNG+`"}]}`), nil, imageDeliveryFormat{}))
+	assert.Contains(t, rec.Body.String(), origin+"/tasks/v1/")
+	assert.NotContains(t, rec.Body.String(), secret)
+	image.ID = 931
+	imageReader, err := service.GetTaskArtifactReadStore(image, "delivery-image-1")
+	require.NoError(t, err)
+	saved, err := imageReader.Resolve(image, "delivery-image-1")
+	require.NoError(t, err)
+	require.NotNil(t, saved, "synchronous image identity survives insertion")
+	_, err = store.Persist(t.Context(), image, relaychannel.TaskArtifact{Key: "too-large", Type: "image"}, strings.NewReader(strings.Repeat("a", (1<<20)+1)))
+	require.Error(t, err)
+	assert.Len(t, objects, 2)
+	const gif = "R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw=="
+	for _, tc := range []struct{ name, response string }{
+		{"top level URL array", `{"url":["data:image/png;base64,` + testArtifactPNG + `","caption",{"url":"data:image/gif;base64,` + gif + `"}],"input":{"url":["https://input.example/reference"]}}`},
+		{"top level image URL object", `{"image_url":{"url":["data:image/png;base64,` + testArtifactPNG + `",{"url":"caption"},"data:image/gif;base64,` + gif + `"]}}`},
+		{"grouped URLs", `{"data":[{"image_url":["data:image/png;base64,` + testArtifactPNG + `",{"url":"data:image/gif;base64,` + gif + `"}]}]}`},
+		{"grouped Base64", `{"data":{"b64_json":["` + testArtifactPNG + `",null,"","` + gif + `"]}}`},
+		{"nested image objects", `{"data":{"images":[{"b64_json":"` + testArtifactPNG + `"},{"revised_prompt":"caption"},{"b64_json":"` + gif + `"}]},"input":{"images":[{"b64_json":"ignore"}]}}`},
+		{"nested image URL objects", `{"data":[{"images":[{"image_url":{"url":"data:image/png;base64,` + testArtifactPNG + `"}},{"url":"caption"},{"image_url":"data:image/gif;base64,` + gif + `"}]}]}`},
+	} {
+		t.Run(tc.name+" open through signed dashboard links in output order", func(t *testing.T) {
+			previous := system_setting.TaskPublicAddress
+			system_setting.TaskPublicAddress = "https://gateway.example"
+			t.Cleanup(func() { system_setting.TaskPublicAddress = previous })
+			batch := &model.Task{TaskID: model.GenerateTaskID(), Platform: "image", UserId: task.UserId, ChannelId: task.ChannelId}
+			writer := httptest.NewRecorder()
+			ctx, _ := gin.CreateTestContext(writer)
+			ctx.Request = httptest.NewRequest(http.MethodPost, "/v1/images/generations", nil)
+			ctx.Set("id", batch.UserId)
+			common.SetContextKey(ctx, constant.ContextKeyChannelId, batch.ChannelId)
+			finish := beginImageLogCapture(ctx)
+			require.NoError(t, writeStoredImages(ctx, batch, store, []byte(tc.response), nil, imageDeliveryFormat{}))
+			finish()
+			var delivered storedImageResponse
+			require.NoError(t, common.Unmarshal(writer.Body.Bytes(), &delivered))
+			require.Len(t, delivered.Data, 2)
+			ctx, rec := imageLogReadContext("/api/task/"+batch.TaskID+"/artifacts", batch.TaskID, batch.UserId, common.RoleCommonUser)
+			GetDashboardTaskArtifacts(ctx)
+			var preview struct {
+				Data struct {
+					Artifacts []taskArtifactResponse `json:"artifacts"`
+				} `json:"data"`
+			}
+			require.NoError(t, common.Unmarshal(rec.Body.Bytes(), &preview))
+			require.Len(t, preview.Data.Artifacts, 2)
+			router := gin.New()
+			router.GET("/v1/tasks/:key/artifacts/:artifact_key/content", middleware.TokenOrTaskArtifactAccessAuth("key", "artifact_key"), TaskArtifactContent)
+			for i, encoded := range []string{testArtifactPNG, gif} {
+				item := preview.Data.Artifacts[i]
+				require.Equal(t, model.TaskArchiveCompleted, item.ArchiveStatus)
+				reply := httptest.NewRecorder()
+				router.ServeHTTP(reply, httptest.NewRequest(http.MethodGet, item.ContentURL, nil))
+				require.Equal(t, http.StatusTemporaryRedirect, reply.Code)
+				target := reply.Header().Get("Location")
+				expectedPath, _, _ := strings.Cut(delivered.Data[i].URL, "?")
+				require.True(t, strings.HasPrefix(target, expectedPath+"?"))
+				require.True(t, strings.HasPrefix(target, origin+"/api/"))
+				resp, err := http.Get(target)
+				require.NoError(t, err)
+				data, err := io.ReadAll(resp.Body)
+				resp.Body.Close()
+				require.NoError(t, err)
+				assert.Equal(t, encoded, base64.StdEncoding.EncodeToString(data))
+			}
+		})
+	}
+	t.Run("partial media survives discarded source and missing plugin", func(t *testing.T) {
+		allowPrivateTaskMediaTest(t)
+		previousAddress := system_setting.TaskPublicAddress
+		system_setting.TaskPublicAddress = "https://gateway.example"
+		t.Cleanup(func() { system_setting.TaskPublicAddress = previousAddress })
+		media := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+			switch req.URL.Path {
+			case "/audio-1", "/audio-2":
+				w.Header().Set("Content-Type", "audio/mpeg")
+				_, _ = io.WriteString(w, "ID3"+req.URL.Path)
+			default:
+				http.Error(w, "gone", http.StatusGone)
+			}
+		}))
+		defer media.Close()
+		channel, err := model.GetChannelById(task.ChannelId, true)
+		require.NoError(t, err)
+		channel.BaseURL = &media.URL
+		require.NoError(t, model.DB.Save(channel).Error)
+		source := `export const meta={apiVersion:1,key:"multi-media",name:"Media",version:"1.0.0",author:{name:"Test"},models:["m"],fetchMode:"per_task"};
+export function buildSubmitRequest(){return {}} export function parseSubmitResponse(){return {taskId:"vendor"}} export function buildQueryRequest(){return {}} export function parseTaskResult(){return {status:"SUCCESS"}}
+export function listArtifacts(){return [{key:"image-1",type:"image"},{key:"image-2",type:"image"},{key:"audio-1",type:"audio"},{key:"audio-2",type:"audio"}]}
+export function buildContentRequest(ctx){return {url:ctx.artifactKey==="image-1"?ctx.data.image:ctx.baseUrl+"/"+ctx.artifactKey,credentialless:true,method:"GET"}}`
+		_, err = jsplugin.DefaultRegistry.RegisterFactory(source, jsplugin.Options{})
+		require.NoError(t, err)
+		t.Cleanup(func() { jsplugin.DefaultRegistry.Unregister("multi-media") })
+		batch := &model.Task{TaskID: "task_mixed", Platform: "multi-media", UserId: task.UserId, ChannelId: task.ChannelId,
+			Status: model.TaskStatusSuccess, FinishTime: time.Now().Unix(), PrivateData: model.TaskPrivateData{
+				ResultDiscarded: true, Execution: &model.TaskExecutionSnapshot{TaskPlugin: &model.TaskPluginSnapshot{Key: "multi-media"}},
+			}}
+		require.NoError(t, model.DB.Create(batch).Error)
+		batch.SetData(gin.H{"image": "data:image/png;base64," + testArtifactPNG})
+		service.ScheduleTaskArtifactArchive(batch)
+		persisted := awaitTaskArtifactArchive(t, batch.ID, model.TaskArchiveFailed)
+		require.Empty(t, persisted.Data)
+		require.Len(t, persisted.PrivateData.ArtifactArchive.Artifacts, 4)
+		jsplugin.DefaultRegistry.Unregister("multi-media")
+		ctx, rec := imageLogReadContext("/api/task/task_mixed/artifacts", batch.TaskID, task.UserId, common.RoleCommonUser)
+		GetDashboardTaskArtifacts(ctx)
+		var result struct {
+			Data struct {
+				Status    string `json:"archive_status"`
+				Artifacts []struct {
+					Key    string `json:"key"`
+					Status string `json:"archive_status"`
+					URL    string `json:"content_url"`
+					Mime   string `json:"mime_type"`
+				} `json:"artifacts"`
+			} `json:"data"`
+		}
+		require.NoError(t, common.Unmarshal(rec.Body.Bytes(), &result))
+		assert.Equal(t, "partial", result.Data.Status)
+		require.Len(t, result.Data.Artifacts, 4)
+		for i, expected := range []string{"image-1", "image-2", "audio-1", "audio-2"} {
+			item := result.Data.Artifacts[i]
+			assert.Equal(t, expected, item.Key)
+			assert.Contains(t, item.URL, "/artifacts/"+expected+"/content?access=")
+			assert.Contains(t, item.URL, "&archive=1")
+			ctx, reply := imageLogReadContext(item.URL, "", task.UserId, common.RoleCommonUser)
+			ctx.Params = gin.Params{{Key: "key", Value: batch.TaskID}, {Key: "artifact_key", Value: item.Key}}
+			TaskArtifactContent(ctx)
+			if i == 1 {
+				assert.Equal(t, "failed", item.Status)
+				assert.Equal(t, http.StatusServiceUnavailable, reply.Code)
+				continue
+			}
+			assert.Equal(t, "completed", item.Status)
+			require.Equal(t, http.StatusTemporaryRedirect, reply.Code)
+			key := persisted.PrivateData.ArtifactArchive.Artifacts[i].ObjectKey
+			assert.True(t, strings.HasPrefix(reply.Header().Get("Location"), origin+"/api/"+base64.RawURLEncoding.EncodeToString([]byte(key))+"?"))
+			if i > 1 {
+				assert.Equal(t, "audio/mpeg", item.Mime)
+				assert.Equal(t, "ID3/"+expected, string(objects[key]))
+			}
+		}
+		persisted.FinishTime = time.Now().Add(-15 * 24 * time.Hour).Unix()
+		assert.True(t, service.TaskMediaExpired(&persisted))
+	})
+	t.Run("native image receipt keeps the original keys when the middle image fails", func(t *testing.T) {
+		previous := system_setting.TaskPublicAddress
+		system_setting.TaskPublicAddress = "https://gateway.example"
+		t.Cleanup(func() { system_setting.TaskPublicAddress = previous })
+		source := `export const meta={apiVersion:1,key:"native-batch",name:"Native batch",version:"1.0.0",author:{name:"Test"},models:["m"],fetchMode:"per_task"};
+export function buildSubmitRequest(){return {}} export function parseSubmitResponse(){return {taskId:"vendor"}} export function buildQueryRequest(){return {}} export function parseTaskResult(){return {status:"SUCCESS"}}
+export function listArtifacts(task){return task.data.map(item=>({key:item.key,type:"image",mimeType:"image/png"}))}
+export function buildContentRequest(ctx){return {url:"data:image/png;base64,"+ctx.data.find(item=>item.key===ctx.artifactKey).bytes,credentialless:true,method:"GET"}}`
+		_, err := jsplugin.DefaultRegistry.RegisterFactory(source, jsplugin.Options{})
+		require.NoError(t, err)
+		t.Cleanup(func() { jsplugin.DefaultRegistry.Unregister("native-batch") })
+		batch := &model.Task{TaskID: "task_native_batch", Platform: "native-batch", UserId: task.UserId, ChannelId: task.ChannelId,
+			Action: "image_generation", Status: model.TaskStatusSuccess, FinishTime: time.Now().Unix(),
+			PrivateData: model.TaskPrivateData{ResultDiscarded: true,
+				Execution: &model.TaskExecutionSnapshot{TaskPlugin: &model.TaskPluginSnapshot{Key: "native-batch"}}}}
+		require.NoError(t, model.DB.Create(batch).Error)
+		batch.SetData([]gin.H{{"key": "image-2", "bytes": testArtifactPNG}, {"key": "image-3", "bytes": "bad!"}, {"key": "image-10", "bytes": testArtifactPNG}})
+		reply := httptest.NewRecorder()
+		ctx, _ := gin.CreateTestContext(reply)
+		ctx.Request = httptest.NewRequest(http.MethodPost, "/native/generate", strings.NewReader("{}"))
+		ctx.Set(imageLogTaskContextKey, batch)
+		finish := beginImageLogCapture(ctx)
+		presentTaskSubmission(ctx, &taskSubmissionOutcome{Result: &relay.TaskSubmitResult{}, Task: batch, RelayInfo: &relaycommon.RelayInfo{}})
+		finish()
+		require.Equal(t, http.StatusOK, reply.Code)
+		var receipt service.PublicImageTask
+		require.NoError(t, common.Unmarshal(reply.Body.Bytes(), &receipt))
+		require.Len(t, receipt.Data, 2)
+		var persisted model.Task
+		require.NoError(t, model.DB.First(&persisted, batch.ID).Error)
+		require.Empty(t, persisted.Data)
+		require.Equal(t, model.TaskArchivePartial, service.TaskArtifactArchiveStatus(&persisted))
+		require.Len(t, persisted.PrivateData.ImageArtifacts, 3)
+		for i, key := range []string{"image-2", "image-3", "image-10"} {
+			image := persisted.PrivateData.ImageArtifacts[i]
+			assert.Equal(t, key, image.Key)
+			assert.Empty(t, image.SourceURL)
+			assert.Equal(t, i != 1, image.Stored)
+		}
+		jsplugin.DefaultRegistry.Unregister("native-batch")
+		ctx, rec := imageLogReadContext("/api/task/task_native_batch/artifacts", batch.TaskID, batch.UserId, common.RoleCommonUser)
+		GetDashboardTaskArtifacts(ctx)
+		var preview struct {
+			Data struct {
+				Artifacts []taskArtifactResponse `json:"artifacts"`
+			} `json:"data"`
+		}
+		require.NoError(t, common.Unmarshal(rec.Body.Bytes(), &preview))
+		require.Len(t, preview.Data.Artifacts, 3)
+		assert.Equal(t, model.TaskArchiveFailed, preview.Data.Artifacts[1].ArchiveStatus)
+		for i, pos := range []int{0, 2} {
+			item := preview.Data.Artifacts[pos]
+			assert.Equal(t, model.TaskArchiveCompleted, item.ArchiveStatus)
+			content, response := imageLogReadContext(item.ContentURL, "", batch.UserId, common.RoleCommonUser)
+			content.Params = gin.Params{{Key: "key", Value: batch.TaskID}, {Key: "artifact_key", Value: item.Key}}
+			TaskArtifactContent(content)
+			require.Equal(t, http.StatusTemporaryRedirect, response.Code)
+			target, _, _ := strings.Cut(receipt.Data[i].URL, "?")
+			assert.True(t, strings.HasPrefix(response.Header().Get("Location"), target+"?"))
+		}
+	})
+	t.Run("inline URL batches keep the media type of each archived image", func(t *testing.T) {
+		previous := system_setting.TaskPublicAddress
+		system_setting.TaskPublicAddress = "https://gateway.example"
+		t.Cleanup(func() { system_setting.TaskPublicAddress = previous })
+		ctx, _ := gin.CreateTestContext(httptest.NewRecorder())
+		ctx.Request = httptest.NewRequest(http.MethodPost, "/v1/images/generations", nil)
+		ctx.Set("id", task.UserId)
+		common.SetContextKey(ctx, constant.ContextKeyChannelId, task.ChannelId)
+		finish := beginImageLogCapture(ctx)
+		ctx.JSON(http.StatusOK, gin.H{"data": []any{
+			"data:image/webp;base64,UklGRiIAAABXRUJQVlA4IBYAAAAwAQCdASoBAAEADsD+JaQAA3AAAAAA",
+			gin.H{"url": "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw=="},
+		}})
+		finish()
+		var logged model.Task
+		require.NoError(t, model.DB.Where("platform = ?", "image").Last(&logged).Error)
+		logged = awaitTaskArtifactArchive(t, logged.ID, model.TaskArchiveCompleted)
+		ctx, rec := imageLogReadContext("/api/task/"+logged.TaskID+"/artifacts", logged.TaskID, logged.UserId, common.RoleCommonUser)
+		GetDashboardTaskArtifacts(ctx)
+		var preview struct {
+			Data struct {
+				Artifacts []taskArtifactResponse `json:"artifacts"`
+			} `json:"data"`
+		}
+		require.NoError(t, common.Unmarshal(rec.Body.Bytes(), &preview))
+		require.Len(t, preview.Data.Artifacts, 2)
+		for i, mime := range []string{"image/webp", "image/gif"} {
+			item := preview.Data.Artifacts[i]
+			assert.Equal(t, mime, item.MimeType)
+			assert.Equal(t, model.TaskArchiveCompleted, item.ArchiveStatus)
+			assert.Contains(t, item.ContentURL, fmt.Sprintf("/artifacts/image-%d/content?", i+1))
+			assert.Empty(t, logged.PrivateData.ImageArtifacts[i].SourceURL)
+		}
+	})
+	t.Run("async image preview retains successful siblings in order", func(t *testing.T) {
+		previousAddress := system_setting.TaskPublicAddress
+		system_setting.TaskPublicAddress = "https://gateway.example"
+		t.Cleanup(func() { system_setting.TaskPublicAddress = previousAddress })
+		require.NoError(t, model.DB.AutoMigrate(&model.Token{}))
+		t.Cleanup(func() { require.NoError(t, model.DB.Migrator().DropTable(&model.Token{})) })
+		token := &model.Token{UserId: task.UserId, Key: "async-preview-token", Status: common.TokenStatusEnabled, ExpiredTime: -1}
+		require.NoError(t, model.DB.Create(token).Error)
+		batch := &model.Task{TaskID: "task_three_images", Platform: constant.TaskPlatformAsyncImage, UserId: task.UserId,
+			Action: asyncImageAction, Status: model.TaskStatusInProgress,
+			PrivateData: model.TaskPrivateData{TokenId: token.Id, ImageRequestMode: "asynchronous"}}
+		require.NoError(t, model.DB.Create(batch).Error)
+		processAsyncImageTaskWithHandler(t.Context(), batch, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			_, _ = io.WriteString(w, `{"data":[{"b64_json":"`+testArtifactPNG+`"},{"b64_json":"bad!"},{"b64_json":"R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw=="}]}`)
+		}))
+		var persisted model.Task
+		require.NoError(t, model.DB.First(&persisted, batch.ID).Error)
+		require.Equal(t, model.TaskStatus(model.TaskStatusSuccess), persisted.Status)
+		require.Equal(t, model.TaskArchivePartial, service.TaskArtifactArchiveStatus(&persisted))
+		require.Len(t, persisted.PrivateData.ImageArtifacts, 3)
+		for _, image := range persisted.PrivateData.ImageArtifacts {
+			assert.Empty(t, image.SourceURL)
+		}
+		ctx, rec := imageLogReadContext("/api/task/task_three_images/artifacts", batch.TaskID, task.UserId, common.RoleCommonUser)
+		GetDashboardTaskArtifacts(ctx)
+		var preview struct {
+			Data struct {
+				Artifacts []taskArtifactResponse `json:"artifacts"`
+			} `json:"data"`
+		}
+		require.NoError(t, common.Unmarshal(rec.Body.Bytes(), &preview))
+		require.Len(t, preview.Data.Artifacts, 3)
+		for i, expected := range []string{"completed", "failed", "completed"} {
+			assert.Equal(t, expected, preview.Data.Artifacts[i].ArchiveStatus)
+			assert.Equal(t, fmt.Sprintf("image-%d", i+1), preview.Data.Artifacts[i].Key)
+		}
+		ctx, rec = imageLogReadContext("/v1/images/tasks/task_three_images", batch.TaskID, task.UserId, common.RoleCommonUser)
+		GetAsyncImageTask(ctx)
+		var response asyncImageTaskResponse
+		require.NoError(t, common.Unmarshal(rec.Body.Bytes(), &response))
+		require.Equal(t, "completed", response.Status)
+		require.Len(t, response.Data, 2)
+		for i, position := range []int{0, 2} {
+			key := persisted.PrivateData.ArtifactArchive.Artifacts[position].ObjectKey
+			assert.True(t, strings.HasPrefix(response.Data[i].URL, origin+"/api/"+base64.RawURLEncoding.EncodeToString([]byte(key))+"?"))
+		}
+	})
+	t.Run("settled plugin keeps partial preview even if dashboard opened before delivery", func(t *testing.T) {
+		previousAddress := system_setting.TaskPublicAddress
+		system_setting.TaskPublicAddress = "https://gateway.example"
+		t.Cleanup(func() { system_setting.TaskPublicAddress = previousAddress })
+		batch := &model.Task{
+			TaskID: "task_plugin_preview", Platform: "image-plugin", Action: "image_generation",
+			UserId: task.UserId, Status: model.TaskStatusSuccess, FinishTime: time.Now().Unix(),
+			PrivateData: model.TaskPrivateData{ResultDiscarded: true,
+				Execution: &model.TaskExecutionSnapshot{TaskPlugin: &model.TaskPluginSnapshot{Key: "image-plugin"}}},
+		}
+		require.NoError(t, model.DB.Create(batch).Error)
+		// An early dashboard read must not claim the archive before the
+		// response observer has seen the in-memory result.
+		ctx, rec := imageLogReadContext("/api/task/task_plugin_preview/artifacts", batch.TaskID, task.UserId, common.RoleCommonUser)
+		GetDashboardTaskArtifacts(ctx)
+		var early model.Task
+		require.NoError(t, model.DB.First(&early, batch.ID).Error)
+		assert.Nil(t, early.PrivateData.ArtifactArchive)
+
+		writer := httptest.NewRecorder()
+		ctx, _ = gin.CreateTestContext(writer)
+		ctx.Request = httptest.NewRequest(http.MethodPost, "/v1/images/generations", strings.NewReader("{}"))
+		ctx.Set(imageLogTaskContextKey, batch)
+		finish := beginImageLogCapture(ctx)
+		body := []byte(`{"data":[{"b64_json":"` + testArtifactPNG + `"},{"b64_json":"bad!"},{"b64_json":"` + testArtifactPNG + `"}]}`)
+		err := writeStoredImages(ctx, batch, store, body, nil, imageDeliveryFormat{})
+		assert.ErrorIs(t, err, errImageDelivery)
+		assert.False(t, ctx.Writer.Written(), "synchronous API must not publish a partial response")
+		ctx.JSON(http.StatusBadGateway, gin.H{"error": "image_delivery_failed"})
+		finish()
+		ctx, rec = imageLogReadContext("/api/task/task_plugin_preview/artifacts", batch.TaskID, task.UserId, common.RoleCommonUser)
+		GetDashboardTaskArtifacts(ctx)
+		var preview struct {
+			Data struct {
+				Status    string                 `json:"archive_status"`
+				Artifacts []taskArtifactResponse `json:"artifacts"`
+			} `json:"data"`
+		}
+		require.NoError(t, common.Unmarshal(rec.Body.Bytes(), &preview))
+		require.Equal(t, model.TaskArchivePartial, preview.Data.Status)
+		require.Len(t, preview.Data.Artifacts, 3)
+		for i, status := range []string{"completed", "failed", "completed"} {
+			item := preview.Data.Artifacts[i]
+			assert.Equal(t, status, item.ArchiveStatus)
+			assert.Equal(t, fmt.Sprintf("delivery-image-%d", i+1), item.Key)
+		}
+	})
+	// An immediate plugin result already has a task row before the response
+	// writer stores its bytes. Reopening it must still use that exact object.
+	immediate := &model.Task{
+		TaskID: "task_immediate", Platform: "image-plugin", Action: "image_generation",
+		UserId: task.UserId, Status: model.TaskStatusSuccess, FinishTime: time.Now().Unix(),
+		PrivateData: model.TaskPrivateData{ResultDiscarded: true},
+	}
+	require.NoError(t, model.DB.Create(immediate).Error)
+	c, _ = gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/images/generations", strings.NewReader("{}"))
+	c.Set(imageLogTaskContextKey, immediate)
+	finish := beginImageLogCapture(c)
+	require.NoError(t, writeStoredImages(c, immediate, store, []byte(`{"data":[{"b64_json":"`+testArtifactPNG+`"}]}`), nil, imageDeliveryFormat{}))
+	finish()
+	require.True(t, settings(`{"mode":"upstream","max_mb":1}`, false))
+	var logged model.Task
+	require.NoError(t, model.DB.First(&logged, immediate.ID).Error)
+	assert.True(t, service.TaskUsesR2(&logged))
+	assert.True(t, service.TaskUsesStoredDelivery(&logged))
+	assert.Empty(t, logged.Data)
+	assert.Equal(t, model.TaskArchiveCompleted, service.TaskArtifactArchiveStatus(&logged))
+	reader, err := service.GetTaskArtifactReadStore(task, "video")
+	require.NoError(t, err)
+	assert.False(t, reader.Enabled())
+	for _, method := range []string{http.MethodGet, http.MethodHead} {
+		rec := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(rec)
+		c.Request = httptest.NewRequest(method, "/content", nil)
+		require.NoError(t, reader.Serve(c, task, ref))
+		require.Equal(t, 307, rec.Code)
+		location := rec.Header().Get("Location")
+		assert.Equal(t, origin+"/"+ref.ObjectKey, location)
+		assert.NotContains(t, location, "?")
+	}
+	foreign := *task
+	foreign.UserId++
+	_, err = service.GetTaskArtifactReadStore(&foreign, "video")
+	require.Error(t, err)
+	task.FinishTime = time.Now().Add(-15 * 24 * time.Hour).Unix()
+	task.PrivateData.ArkVideoID = "past-ark"
+	task.SetData(map[string]any{"url": "https://vendor.example/expired-video"})
+	task.PrivateData.Response = &model.TaskResponseSnapshot{Body: task.Data}
+	require.NoError(t, model.DB.Save(task).Error)
+	before := requests
+	assert.Equal(t, model.TaskArchiveExpired, service.TaskArtifactArchiveStatus(task))
+	expiredImage := *task
+	expiredImage.Action = "image_generation"
+	imageReceipt, err := service.BuildPublicImageTask(t.Context(), &expiredImage)
+	require.NoError(t, err)
+	assert.Empty(t, imageReceipt.Data)
+	assert.Equal(t, string(model.TaskStatusSuccess), imageReceipt.Status)
+	legacy.PrivateData.ArtifactArchive = &model.TaskArtifactArchive{Status: model.TaskArchiveExpired}
+	assert.True(t, service.TaskMediaExpired(&legacy), "an expired, unarchived job must remain expired after switching providers")
+	assert.True(t, service.TaskUsesStoredDelivery(&legacy))
+	for _, path := range []string{"/api/task/response", "/api/task/response?source=upstream_result"} {
+		ctx, reply := imageLogReadContext(path, task.TaskID, task.UserId, common.RoleAdminUser)
+		GetDashboardTaskResponse(ctx)
+		assert.NotContains(t, reply.Body.String(), "vendor.example")
+		assert.Contains(t, reply.Body.String(), `"recorded":false`)
+	}
+	assert.Empty(t, tasksToDto([]*model.Task{task}, false, common.RoleAdminUser)[0].Data)
+	legacy.PrivateData.ArtifactArchive = &model.TaskArtifactArchive{Status: model.TaskArchiveCompleted, Artifacts: []model.TaskArchivedArtifact{{Backend: "oss", Type: "video", Key: "video"}}}
+	assert.False(t, service.TaskMediaExpired(&legacy))
+	_, err = store.Resolve(task, "video")
+	require.ErrorIs(t, err, service.ErrTaskMediaExpired)
+	_, err = store.Persist(t.Context(), task, video, strings.NewReader("expired"))
+	require.ErrorIs(t, err, service.ErrTaskMediaExpired)
+	for _, route := range []string{"artifact", "video", "dashboard", "anonymous"} {
+		rec := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(rec)
+		c.Request = httptest.NewRequest(http.MethodGet, "/content?archive=1", nil)
+		c.Set("id", task.UserId)
+		c.Params = gin.Params{{Key: "key", Value: task.TaskID}, {Key: "task_id", Value: task.TaskID}, {Key: "artifact_key", Value: "video"}}
+		switch route {
+		case "anonymous":
+			c.Set(middleware.TaskArtifactAccessContextKey, true)
+			TaskArtifactContent(c)
+			assert.Equal(t, http.StatusNotFound, rec.Code)
+			assert.NotContains(t, rec.Body.String(), "expired")
+			continue
+		case "artifact":
+			TaskArtifactContent(c)
+		case "video":
+			VideoProxy(c)
+		case "dashboard":
+			writeTaskArtifacts(c, task, true)
+			assert.Contains(t, rec.Body.String(), `"archive_status":"expired"`)
+			assert.NotContains(t, rec.Body.String(), "content_url")
+			continue
+		}
+		assert.Equal(t, http.StatusGone, rec.Code, route)
+	}
+	assert.Equal(t, before, requests, "expired media cannot trigger reads, backfill or an upstream proxy")
 }
 
 func TestTaskMediaFailuresKeepSafeInternalDiagnostics(t *testing.T) {

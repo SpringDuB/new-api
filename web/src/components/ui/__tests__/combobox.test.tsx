@@ -152,6 +152,36 @@ describe('searchable single selection', () => {
     expect(screen.getByText('gemini')).toHaveTextContent('gemini')
   })
 
+  it('filters the new search when reopened during the previous exit animation', async () => {
+    render(<Fixture />)
+    const user = userEvent.setup()
+    const input = screen.getByRole('combobox', { name: 'Provider' })
+    await user.click(input)
+    await user.type(input, 'gemini')
+    const popup = screen
+      .getByRole('listbox')
+      .closest('[data-slot="combobox-content"]')
+    // Hold the exit animation open until the next search has started.
+    let finish!: () => void
+    const finished = new Promise<void>((resolve) => {
+      finish = resolve
+    })
+    Object.defineProperty(popup, 'getAnimations', {
+      configurable: true,
+      value: () => [{ finished }],
+    })
+    try {
+      await user.click(screen.getByRole('option', { name: 'Google' }))
+      await user.click(input)
+      await user.paste('openai')
+      expect(input).toHaveValue('openai')
+      expect(screen.getByRole('option', { name: 'OpenAI' })).toBeVisible()
+      expect(screen.queryByRole('option', { name: 'Google' })).toBeNull()
+    } finally {
+      finish()
+    }
+  })
+
   it('respects disabled controls and options', async () => {
     const change = vi.fn()
     const view = render(

@@ -17,6 +17,7 @@ along with this program. If not, see <https://www.gnu.org/licenses/>.
 For commercial licensing, please contact support@quantumnous.com
 */
 import {
+  AudioLines,
   Clapperboard,
   Image,
   LayoutGrid,
@@ -39,6 +40,7 @@ import {
 const categoryIcons = {
   video: Clapperboard,
   image: Image,
+  audio: AudioLines,
   chat: MessageSquare,
   other: Shapes,
   all: LayoutGrid,

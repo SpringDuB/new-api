@@ -110,6 +110,9 @@ func resolveTaskVideoDelivery(ctx context.Context, task *model.Task) (map[string
 }
 
 func taskVideoDelivery(ctx context.Context, task *model.Task, artifact relaychannel.TaskArtifact, store service.TaskArtifactStore) (service.TaskVideoDelivery, error) {
+	if service.TaskMediaExpired(task) {
+		return service.TaskVideoDelivery{}, service.ErrTaskMediaExpired
+	}
 	ctx, cancel := context.WithTimeout(ctx, service.TaskArtifactTransferTimeout())
 	defer cancel()
 	// The shared download owns its snapshot; a caller may leave while another
@@ -161,7 +164,7 @@ func recordTaskVideoDelivery(ctx context.Context, task *model.Task, artifact rel
 	}
 	// Enabling OSS after completion must still archive the task's images;
 	// recording this video's partial manifest would otherwise claim the job.
-	if task.PrivateData.ArtifactArchive == nil && slices.ContainsFunc(artifacts, func(item relaychannel.TaskArtifact) bool { return item.Type == "image" }) {
+	if task.PrivateData.ArtifactArchive == nil && slices.ContainsFunc(artifacts, func(item relaychannel.TaskArtifact) bool { return item.Type == "image" || item.Type == "audio" }) {
 		service.ScheduleTaskArtifactArchive(task)
 	}
 	// A delivery records an object. Only the worker that claimed the job owns its lease.
@@ -181,7 +184,7 @@ func fetchTaskVideoDelivery(ctx context.Context, task *model.Task, artifact rela
 	reader := store
 	if task.PrivateData.ArtifactArchive != nil {
 		for _, archived := range task.PrivateData.ArtifactArchive.Artifacts {
-			if archived.Key == artifact.Key && archived.Backend == "oss" {
+			if archived.Key == artifact.Key && archived.InObjectStore() {
 				var err error
 				reader, err = service.GetTaskArtifactReadStore(task, artifact.Key)
 				if err != nil {

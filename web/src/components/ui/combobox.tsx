@@ -105,9 +105,20 @@ function OptionCombobox(props: LegacyComboboxProps) {
   const anchor = useComboboxAnchor()
   const selected = props.options.find((option) => option.value === props.value)
   const displayedValue = selected?.label ?? props.value ?? ''
+  // Base UI can retain the closing query when a selection is reopened mid-animation.
+  const filteredItems = React.useMemo(() => {
+    const term = search.trim().toLowerCase()
+    if (!term) return props.options
+    return props.options.filter(
+      (option) =>
+        option.label.toLowerCase().includes(term) ||
+        option.value.toLowerCase().includes(term)
+    )
+  }, [props.options, search])
   return (
     <ComboboxPrimitive.Root
       items={props.options}
+      filteredItems={open ? filteredItems : undefined}
       value={selected ?? null}
       name={props.name}
       disabled={props.disabled}
@@ -122,13 +133,6 @@ function OptionCombobox(props: LegacyComboboxProps) {
       }}
       onValueChange={(option) => {
         if (option) props.onValueChange?.(option.value)
-      }}
-      filter={(option, query) => {
-        const term = query.trim().toLowerCase()
-        return (
-          option.label.toLowerCase().includes(term) ||
-          option.value.toLowerCase().includes(term)
-        )
       }}
       isItemEqualToValue={(item, value) => item.value === value.value}
     >

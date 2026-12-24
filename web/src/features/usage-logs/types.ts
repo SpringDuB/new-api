@@ -434,6 +434,8 @@ export interface TaskResponseResponse {
 }
 
 export type TaskArtifactArchiveStatus =
+  | 'partial'
+  | 'expired'
   | 'pending'
   | 'archiving'
   | 'completed'
@@ -444,6 +446,7 @@ export type TaskArtifactType = 'image' | 'video' | 'audio' | 'file'
 export interface TaskArtifact {
   key: string
   type: TaskArtifactType
+  archive_status?: TaskArtifactArchiveStatus
   mime_type?: string
   content_url: string
 }
@@ -466,6 +469,7 @@ export interface AudioClip {
 export interface TaskArtifactProjection {
   archiveStatus?: TaskArtifactArchiveStatus
   artifacts: TaskArtifact[]
+  hasInvalidArtifacts?: boolean
   legacyContentUrl?: string
   legacyAudioClips?: AudioClip[]
 }

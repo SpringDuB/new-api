@@ -61,7 +61,7 @@ func buildDashboardTaskQueryResponse(c *gin.Context, task *model.Task) (*model.T
 			return nil, "", nil
 		}
 		queryPath = requestPath + "/" + url.PathEscape(arkID)
-		body = task.Data
+		body, err = service.ArkMediaReceipt(c.Request.Context(), task, task.Data)
 		status = 0 // The poll body is stored without the HTTP status.
 	case "/v1/videos":
 		if nativeVideo {
@@ -94,7 +94,7 @@ func buildDashboardTaskQueryResponse(c *gin.Context, task *model.Task) (*model.T
 			body, err = common.Marshal(dto.TaskResponse[any]{Code: "success", Data: response})
 		}
 	case "/v1/images/generations", "/v1/images/edits":
-		if model.IsImageTaskAction(task.Action) && service.TaskArtifactOSSRequired() {
+		if model.IsImageTaskAction(task.Action) && service.TaskUsesStoredDelivery(task) {
 			queryPath = "/v1/tasks/" + task.TaskID + "/artifacts"
 			var response service.PublicImageTask
 			response, err = service.BuildPublicImageTask(c.Request.Context(), task)

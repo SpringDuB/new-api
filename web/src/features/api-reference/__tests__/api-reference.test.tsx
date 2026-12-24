@@ -49,6 +49,21 @@ const videoModel: PricingModel = {
     },
   ],
 }
+const audioModel: PricingModel = {
+  ...videoModel,
+  id: 3,
+  model_name: 'lec-ad-indextts-2',
+  supported_endpoint_types: ['audio-generation'],
+  description:
+    'text：合成文本，字符串类型，必填，最多 5000 个字符；reference_audio：音色参考音频，字符串类型，必填；emotion_audio：情绪参考音频，字符串类型；emo_happy：喜悦强度，数字类型，支持 0–1，默认 0',
+  video_specs: undefined,
+}
+const seedAudioModel = {
+  ...audioModel,
+  model_name: 'gt-seed-audio-1-5',
+  description:
+    'audios：参考音频，数组类型，最多 6 段；prompt：提示词，字符串类型，必填；scenario：语音场景，可选 text-reading（文本朗读） / omni-dubbing（多模态配音），文本朗读需提供 voice_id；voice_id：音色 ID，字符串类型',
+}
 const upscaleModel = {
   ...videoModel,
   model_name: 'ms-minimax-h3-upscale',
@@ -102,6 +117,7 @@ async function renderReference(
         path: '/api/v3/contents/generations/tasks',
         method: 'POST',
       },
+      'audio-generation': { path: '/v1/audios', method: 'POST' },
       openai: { path: '/v1/chat/completions', method: 'POST' },
     },
   })
@@ -126,6 +142,273 @@ async function renderReference(
   })
   return router
 }
+
+it('documents audio generation with each selected model’s request fields and status path', async () => {
+  const user = userEvent.setup()
+  const router = await renderReference('/docs?endpoint=audio-create', {}, [
+    ...catalog,
+    audioModel,
+  ])
+  const fields = within(
+    screen.getByRole('region', { name: 'Model parameters' })
+  )
+  expect(fields.getByText('text')).toBeVisible()
+  expect(fields.getByText('reference_audio')).toBeVisible()
+  expect(fields.getByText('emotion_audio')).toBeVisible()
+
+  await user.click(screen.getByRole('button', { name: 'Copy request' }))
+  const curl = await navigator.clipboard.readText()
+  expect(curl).toContain('POST')
+  expect(curl).toContain('/v1/audios')
+  expect(JSON.parse(curl.split("--data '")[1].slice(0, -1))).toEqual(
+    expect.objectContaining({
+      model: audioModel.model_name,
+      text: expect.any(String),
+      reference_audio: expect.any(String),
+    })
+  )
+  expect(curl).not.toContain('/lecapi/')
+
+  await user.click(
+    within(screen.getByRole('region', { name: 'Related endpoints' })).getByRole(
+      'link',
+      { name: 'Check audio status' }
+    )
+  )
+  expect(router.state.location.search).toEqual({
+    endpoint: 'audio-status',
+    model: audioModel.model_name,
+  })
+  await user.click(screen.getByRole('tab', { name: 'Response' }))
+  await user.click(screen.getByRole('button', { name: 'Copy response' }))
+  const status = JSON.parse(await navigator.clipboard.readText())
+  expect(status.model).toBe(audioModel.model_name)
+  expect(status.metadata.clips).toBeUndefined()
+  expect(status.result_url).toContain('/artifacts/audio/content')
+  await user.click(screen.getByRole('tab', { name: 'Request' }))
+  await user.click(screen.getByRole('button', { name: 'Copy request' }))
+  expect(await navigator.clipboard.readText()).toContain(
+    '/v1/audios/task_example'
+  )
+  await user.click(
+    within(screen.getByRole('region', { name: 'Related endpoints' })).getByRole(
+      'link',
+      { name: 'Download generated audio' }
+    )
+  )
+  await user.click(screen.getByRole('tab', { name: 'Request' }))
+  await user.click(screen.getByRole('button', { name: 'Copy request' }))
+  const download = await navigator.clipboard.readText()
+  expect(download).toContain('/v1/audios/task_example/content')
+  expect(download).toContain('--location')
+  expect(download).toContain('--output audio.wav')
+  expect(screen.queryByText('clip')).toBeNull()
+  expect(screen.queryByRole('tab', { name: 'Second track' })).toBeNull()
+  await user.click(
+    within(screen.getByRole('navigation', { name: 'API endpoints' })).getByRole(
+      'link',
+      { name: 'Create an audio task' }
+    )
+  )
+  expect(router.state.location.search).toEqual({
+    endpoint: 'audio-create',
+    model: audioModel.model_name,
+  })
+})
+
+it('shows both Suno tracks and copies the matching second download', async () => {
+  const user = userEvent.setup()
+  await renderReference('/docs?endpoint=audio-status&model=tt-suno-music')
+  await user.click(screen.getByRole('tab', { name: 'Response' }))
+  await user.click(screen.getByRole('button', { name: 'Copy response' }))
+  const status = JSON.parse(await navigator.clipboard.readText())
+  expect(
+    status.metadata.clips.map((track: { url: string }) => track.url)
+  ).toEqual([status.result_url, expect.stringContaining('/audio-2/content')])
+  await user.click(
+    within(screen.getByRole('region', { name: 'Related endpoints' })).getByRole(
+      'link',
+      { name: 'Download generated audio' }
+    )
+  )
+  await user.click(screen.getByRole('tab', { name: 'Second track' }))
+  await user.click(screen.getByRole('tab', { name: 'Request' }))
+  await user.click(screen.getByRole('button', { name: 'Copy request' }))
+  const command = await navigator.clipboard.readText()
+  expect(command).toContain('/v1/audios/task_example/content?clip=2')
+  expect(command).toContain('--location')
+  expect(command).toContain('--output audio-2.m4a')
+  await user.click(screen.getByRole('tab', { name: 'Response' }))
+  await user.click(screen.getByRole('button', { name: 'Copy response' }))
+  expect(await navigator.clipboard.readText()).toContain('/audio-2/content')
+})
+
+it('keeps IndexTTS emotion samples, manual weights and random sampling separate', async () => {
+  const user = userEvent.setup()
+  await renderReference('/docs?endpoint=audio-create', {}, [
+    {
+      ...audioModel,
+      description: `${audioModel.description}；emo_calm：平静，数字类型，支持 0–1，默认 0；emo_random：随机情绪，布尔类型，默认 false`,
+    },
+  ])
+  for (const [label, settings] of [
+    ['Emotion reference', { emotion_audio: 'https://example.com/emotion.mp3' }],
+    ['Emotion weights', { emo_random: false, emo_happy: 0.5, emo_calm: 0.3 }],
+    ['Random emotion', { emo_random: true }],
+  ] as const) {
+    await user.click(screen.getByRole('tab', { name: label }))
+    await user.click(screen.getByRole('button', { name: 'Copy request' }))
+    const curl = await navigator.clipboard.readText()
+    expect(JSON.parse(curl.split("--data '")[1].slice(0, -1))).toEqual({
+      model: audioModel.model_name,
+      text: expect.any(String),
+      reference_audio: expect.any(String),
+      ...settings,
+    })
+  }
+})
+
+it('shows the voice requirement and sends only the selected Seed scenario fields', async () => {
+  const user = userEvent.setup()
+  await renderReference(
+    '/docs?endpoint=audio-create&model=gt-seed-audio-1-5',
+    {},
+    [audioModel, seedAudioModel]
+  )
+  const fields = within(
+    screen.getByRole('region', { name: 'Model parameters' })
+  )
+  expect(fields.getByText('voice_id').closest('dt')).toHaveTextContent(
+    'Conditionally required'
+  )
+  expect(fields.getByText('audios').closest('dt')).toHaveTextContent('array')
+  expect(fields.queryByText('reference_audio')).toBeNull()
+  await user.click(screen.getByRole('tab', { name: 'Text reading' }))
+  expect(
+    screen.getByRole('tabpanel', { name: 'Text reading' })
+  ).toHaveTextContent(/voice_id.*300/)
+  await user.click(screen.getByRole('button', { name: 'Copy request' }))
+  const reading = await navigator.clipboard.readText()
+  expect(reading).toContain('"text-reading"')
+  expect(reading).toContain('"voice_id": "7595874500562915867"')
+  expect(reading).not.toContain('"audios"')
+  const voices = screen.getByRole('combobox', { name: 'Voice' })
+  await user.click(voices)
+  await user.type(voices, '天津小哥')
+  expect(screen.getAllByRole('option', { name: /天津小哥/ })).toHaveLength(2)
+  await user.click(screen.getByRole('option', { name: /天津小哥.*情景演绎/ }))
+  await user.click(screen.getByRole('button', { name: 'Copy request' }))
+  expect(await navigator.clipboard.readText()).toContain(
+    '"voice_id": "7595861929160086062"'
+  )
+  await user.click(screen.getByRole('tab', { name: 'Reference audio' }))
+  expect(screen.queryByRole('combobox', { name: 'Voice' })).toBeNull()
+  expect(
+    screen.getByRole('tabpanel', { name: 'Reference audio' })
+  ).toHaveTextContent(/omni-dubbing.*voice_id is optional/)
+  await user.click(screen.getByRole('button', { name: 'Copy request' }))
+  const dubbing = await navigator.clipboard.readText()
+  expect(dubbing).toContain('"omni-dubbing"')
+  expect(dubbing).toContain('"audios"')
+  expect(dubbing).not.toContain('"voice_id"')
+})
+
+it('only uses a manual voice ID when explicitly selected for Seed reading', async () => {
+  const user = userEvent.setup()
+  await renderReference(
+    '/docs?endpoint=audio-create&model=gt-seed-audio-1-5',
+    {},
+    [seedAudioModel]
+  )
+  await user.click(screen.getByRole('tab', { name: 'Text reading' }))
+  const voices = screen.getByRole('combobox', { name: 'Voice' })
+  expect(screen.queryByRole('textbox', { name: 'Voice ID' })).toBeNull()
+  await user.click(voices)
+  await user.type(voices, 'manually')
+  await user.click(
+    screen.getByRole('option', { name: 'Enter a voice ID manually' })
+  )
+  const input = screen.getByRole('textbox', { name: 'Voice ID' })
+  expect(input).toHaveValue('')
+  expect(screen.queryByRole('button', { name: 'Copy request' })).toBeNull()
+  expect(screen.getByRole('tab', { name: 'Response' })).toBeVisible()
+  await user.type(input, 'alloy')
+  expect(input).toHaveAttribute('aria-invalid', 'true')
+  expect(screen.queryByRole('button', { name: 'Copy request' })).toBeNull()
+  await user.click(screen.getByRole('tab', { name: 'Response' }))
+  expect(screen.getByRole('button', { name: 'Copy response' })).toBeVisible()
+  await user.click(screen.getByRole('tab', { name: 'Request' }))
+  await user.clear(input)
+  await user.paste('9223372036854775808')
+  expect(input).toHaveAttribute('aria-invalid', 'true')
+  expect(screen.queryByRole('button', { name: 'Copy request' })).toBeNull()
+  await user.clear(input)
+  await user.click(input)
+  await user.paste(' 7891234567890123456 ')
+  await user.click(screen.getByRole('button', { name: 'Copy request' }))
+  expect(await navigator.clipboard.readText()).toContain(
+    '"voice_id": "7891234567890123456"'
+  )
+  await user.click(voices)
+  await user.type(voices, '天真妹妹')
+  await user.keyboard('{ArrowDown}{Enter}')
+  expect(screen.queryByRole('textbox', { name: 'Voice ID' })).toBeNull()
+  await user.click(screen.getByRole('button', { name: 'Copy request' }))
+  expect(await navigator.clipboard.readText()).toContain(
+    '"voice_id": "7597003244434362926"'
+  )
+})
+
+it('keeps Seed on audio navigation and downloads a single MP3 without clip options', async () => {
+  const user = userEvent.setup()
+  const router = await renderReference(
+    '/docs?endpoint=audio-create&model=gt-seed-audio-1-5',
+    {},
+    [audioModel, seedAudioModel]
+  )
+  await user.click(
+    within(screen.getByRole('navigation', { name: 'API endpoints' })).getByRole(
+      'link',
+      { name: 'Download generated audio' }
+    )
+  )
+  expect(router.state.location.search.model).toBe(seedAudioModel.model_name)
+  expect(screen.queryByText('clip')).toBeNull()
+  await user.click(screen.getByRole('button', { name: 'Copy request' }))
+  expect(await navigator.clipboard.readText()).toContain('--output audio.mp3')
+  const related = within(
+    screen.getByRole('region', { name: 'Related endpoints' })
+  )
+  await user.click(related.getByRole('link', { name: 'Check audio status' }))
+  await user.click(screen.getByRole('tab', { name: 'Response' }))
+  await user.click(screen.getByRole('button', { name: 'Copy response' }))
+  const status = JSON.parse(await navigator.clipboard.readText())
+  expect(status.model).toBe(seedAudioModel.model_name)
+  expect(status.metadata.clips).toBeUndefined()
+})
+
+it('explains the Suno input limits beside each matching example', async () => {
+  const user = userEvent.setup()
+  await renderReference('/docs?endpoint=audio-create', {}, [
+    {
+      ...audioModel,
+      model_name: 'tt-suno-music',
+      description:
+        'gpt_description_prompt：音乐灵感描述，字符串类型，最多 500 个字符；prompt：歌词，字符串类型，最多 5000 个字符；tags：风格，字符串类型；title：标题，字符串类型；task：音乐任务，可选 sound / cover；sound_configs：音效配置，对象类型',
+    },
+  ])
+  expect(
+    screen.getByRole('tabpanel', { name: 'Song description' })
+  ).toHaveTextContent(/gpt_description_prompt.*500/)
+  await user.click(screen.getByRole('tab', { name: 'Custom lyrics' }))
+  expect(
+    screen.getByRole('tabpanel', { name: 'Custom lyrics' })
+  ).toHaveTextContent(/title.*tags.*5000/)
+  await user.click(screen.getByRole('tab', { name: 'Sound effects' }))
+  expect(
+    screen.getByRole('tabpanel', { name: 'Sound effects' })
+  ).toHaveTextContent(/user_tempo.*400/)
+})
 
 it('shows only Docs in the header when documentation has a configured address', async () => {
   await renderReference('/docs', { docs_link: 'https://guide.example.com' })

@@ -1,6 +1,7 @@
 package system_setting
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -59,6 +60,7 @@ func TestLoadTaskArtifactStoreConfigFallsBackToUpstream(t *testing.T) {
 	t.Setenv(TaskArtifactStoreS3PresignTTLEnv, "900")
 	config := LoadTaskArtifactStoreConfig()
 	assert.Equal(t, TaskArtifactStoreModeUpstream, config.Mode)
+	assert.Equal(t, "stolas-media", config.R2.Bucket)
 
 	t.Setenv(TaskArtifactStoreModeEnv, TaskArtifactStoreModeS3)
 	t.Setenv(TaskArtifactStoreS3EndpointEnv, "https://objects.example.com")
@@ -84,4 +86,31 @@ func TestLoadTaskArtifactStoreConfigAcceptsAliyunOSS(t *testing.T) {
 	t.Setenv("TASK_ARTIFACT_STORE_OSS_SECRET_KEY", "test-secret")
 	config := LoadTaskArtifactStoreConfig()
 	assert.Equal(t, "oss", config.Mode)
+}
+
+func TestR2ArtifactConfigUsesConfiguredEndpointAndRegion(t *testing.T) {
+	t.Setenv("STOLAS_MEDIA_ORIGIN", "https://media.example.com")
+	config := R2ArtifactConfig{
+		EndpointURL:    "https://s3.example.com",
+		Region:         "us-east-1",
+		MediaOriginURL: "https://media.example.com",
+		Bucket:         "api-results",
+		Prefix:         "tasks/v1",
+		MaxBytes:       1,
+		Credentials:    "encrypted",
+	}
+
+	assert.Equal(t, "https://s3.example.com", config.Endpoint())
+	assert.Equal(t, "us-east-1", config.RegionName())
+	assert.Equal(t, "https://media.example.com", config.Origin())
+	require.NoError(t, config.Validate())
+
+	config.EndpointURL = "https://s3.example.com/api"
+	assert.ErrorContains(t, config.Validate(), "invalid R2 endpoint")
+}
+
+func TestR2AccountIDFromEndpoint(t *testing.T) {
+	account := strings.Repeat("a", 32)
+	assert.Equal(t, account, R2AccountIDFromEndpoint("https://"+account+".r2.cloudflarestorage.com/"))
+	assert.Empty(t, R2AccountIDFromEndpoint("https://s3.example.com"))
 }

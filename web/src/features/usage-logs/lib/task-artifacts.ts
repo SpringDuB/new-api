@@ -32,7 +32,14 @@ const safeArtifactKeyPattern = /^[A-Za-z0-9][A-Za-z0-9._~-]{0,127}$/
 const taskArtifactContentPathPattern =
   /\/v1\/tasks\/[^/]+\/artifacts\/[^/]+\/content$/
 const taskArtifactAccessTokenPattern = /^[A-Za-z0-9_-]{43}$/
-const archiveStatuses = new Set(['pending', 'archiving', 'completed', 'failed'])
+const archiveStatuses = new Set([
+  'partial',
+  'pending',
+  'archiving',
+  'completed',
+  'failed',
+  'expired',
+])
 const maxTaskArtifacts = 64
 export type TaskPreviewMode =
   | 'plugin'
@@ -111,7 +118,17 @@ function parseContentUrl(value: unknown): string {
   }
 }
 
-function parseTaskArtifact(value: unknown): TaskArtifact {
+function parseArchiveStatus(
+  value: unknown
+): TaskArtifactArchiveStatus | undefined {
+  if (value == null || value === '') return undefined
+  if (typeof value !== 'string' || !archiveStatuses.has(value)) {
+    throw new TaskArtifactApiError('invalid_artifact_response')
+  }
+  return value as TaskArtifactArchiveStatus
+}
+
+function parseTaskArtifact(value: unknown, batch: boolean): TaskArtifact {
   if (!isRecord(value)) {
     throw new TaskArtifactApiError('invalid_artifact')
   }
@@ -126,10 +143,21 @@ function parseTaskArtifact(value: unknown): TaskArtifact {
     throw new TaskArtifactApiError('invalid_artifact')
   }
 
+  const status = parseArchiveStatus(value.archive_status)
   const artifact: TaskArtifact = {
     key,
     type: type as TaskArtifact['type'],
-    content_url: parseContentUrl(value.content_url),
+    content_url: '',
+  }
+  if (status) artifact.archive_status = status
+  if (!status || status === 'completed') {
+    try {
+      artifact.content_url = parseContentUrl(value.content_url)
+    } catch (error) {
+      // A malformed link must never reach a media element or a download.
+      // Keep the slot so other results retain their identity and order.
+      if (!batch || !(error instanceof TaskArtifactApiError)) throw error
+    }
   }
   if (typeof value.mime_type === 'string' && value.mime_type.trim()) {
     const mimeType = value.mime_type.trim()
@@ -182,29 +210,44 @@ export function parseTaskArtifactsResponse(
     throw new TaskArtifactApiError('invalid_artifact_response')
   }
 
-  const artifacts = artifactValues.map(parseTaskArtifact)
+  const artifacts: TaskArtifact[] = []
   const keys = new Set<string>()
-  for (const artifact of artifacts) {
+  for (const value of artifactValues) {
+    let artifact: TaskArtifact
+    try {
+      artifact = parseTaskArtifact(value, artifactValues.length > 1)
+    } catch (error) {
+      if (!(error instanceof TaskArtifactApiError)) throw error
+      // A malformed item has no safe identity to render or request.
+      if (artifactValues.length === 1) throw error
+      continue
+    }
     if (keys.has(artifact.key)) {
       throw new TaskArtifactApiError('duplicate_artifact_key')
     }
     keys.add(artifact.key)
+    artifacts.push(artifact)
+  }
+  if (artifactValues.length && !artifacts.length) {
+    throw new TaskArtifactApiError('invalid_artifact_response')
   }
   const projection: TaskArtifactProjection = { artifacts }
-  const archiveStatus = response.data?.archive_status
-  if (archiveStatus != null && archiveStatus !== '') {
-    if (
-      typeof archiveStatus !== 'string' ||
-      !archiveStatuses.has(archiveStatus)
-    ) {
-      throw new TaskArtifactApiError('invalid_artifact_response')
-    }
-    projection.archiveStatus = archiveStatus as TaskArtifactArchiveStatus
+  if (artifacts.length < artifactValues.length) {
+    projection.hasInvalidArtifacts = true
   }
+  const archiveStatus = parseArchiveStatus(response.data?.archive_status)
+  if (archiveStatus) projection.archiveStatus = archiveStatus
   if (response.data?.legacy_content_url != null) {
-    projection.legacyContentUrl = parseContentUrl(
-      response.data.legacy_content_url
-    )
+    try {
+      projection.legacyContentUrl = parseContentUrl(
+        response.data.legacy_content_url
+      )
+    } catch (error) {
+      // The video fallback is never used when we have projected artifacts.
+      if (!artifacts.length || !(error instanceof TaskArtifactApiError)) {
+        throw error
+      }
+    }
   }
   if (response.data?.legacy_audio_clips != null) {
     projection.legacyAudioClips = parseLegacyAudioClips(
@@ -241,7 +284,13 @@ export function resolveTaskPreviewMode(
   ) {
     return 'discarded'
   }
-  if (hasProjectedArtifacts) return 'plugin'
+  if (
+    hasProjectedArtifacts ||
+    log.artifact_archive_status ||
+    log.image_artifacts_available
+  ) {
+    return 'plugin'
+  }
   if (log.admin_info?.task_plugin) return 'plugin'
   if (log.platform === 'suno') return 'legacy-suno'
   if (log.legacy_video_available) return 'legacy-video'

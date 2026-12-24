@@ -1,7 +1,9 @@
 package service
 
 import (
+	"context"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -9,6 +11,44 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/model"
 )
+
+func TestArkMediaReceiptReplacesVideoAndLastFrameWithoutChangingPollState(t *testing.T) {
+	t.Setenv("TASK_ARTIFACT_STORE_MODE", "r2")
+	previousVideo, previousImage := ResolveTaskVideoDelivery, ResolveTaskImageDelivery
+	t.Cleanup(func() { ResolveTaskVideoDelivery, ResolveTaskImageDelivery = previousVideo, previousImage })
+	task := &model.Task{Status: model.TaskStatusInProgress, Data: []byte(`{"status":"running"}`)}
+	body := []byte(`{"id":"ark-id","status":"succeeded","content":{"video_url":"https://vendor/video","last_frame_url":"https://vendor/frame"},"extra":9007199254740993}`)
+	ResolveTaskVideoDelivery = func(_ context.Context, snapshot *model.Task) (map[string]TaskVideoDelivery, error) {
+		assert.Equal(t, model.TaskStatus(model.TaskStatusSuccess), snapshot.Status)
+		assert.Equal(t, string(body), string(snapshot.Data))
+		return map[string]TaskVideoDelivery{"video": {URL: "https://media.stolas.cc/api/video"}}, nil
+	}
+	ResolveTaskImageDelivery = func(context.Context, *model.Task) (TaskImages, error) {
+		return TaskImages{{Key: "last_frame", URL: "https://media.stolas.cc/api/frame"}}, nil
+	}
+	got, err := ArkMediaReceipt(t.Context(), task, body)
+	require.NoError(t, err)
+	assert.NotContains(t, string(got), "vendor")
+	assert.Contains(t, string(got), "9007199254740993")
+	assert.Contains(t, string(got), `"id":"ark-id"`)
+	assert.Contains(t, string(got), "media.stolas.cc/api/video")
+	assert.Contains(t, string(got), "media.stolas.cc/api/frame")
+	assert.Equal(t, model.TaskStatus(model.TaskStatusInProgress), task.Status)
+	assert.JSONEq(t, `{"status":"running"}`, string(task.Data))
+	ResolveTaskImageDelivery = nil
+	got, err = ArkMediaReceipt(t.Context(), task, body)
+	require.ErrorIs(t, err, ErrTaskImageDelivery)
+	assert.Empty(t, got)
+	task.Status = model.TaskStatusSuccess
+	task.FinishTime = time.Now().Add(-16 * 24 * time.Hour).Unix()
+	task.Action = "text_to_video"
+	_, err = ArkMediaReceipt(t.Context(), task, body)
+	require.ErrorIs(t, err, ErrTaskMediaExpired)
+	t.Setenv("TASK_ARTIFACT_STORE_MODE", "upstream")
+	got, err = ArkMediaReceipt(t.Context(), task, body)
+	require.NoError(t, err)
+	assert.Equal(t, body, got)
+}
 
 func TestBuildTaskPluginViewRewritesOnlyStructuredTaskIDFields(t *testing.T) {
 	const (

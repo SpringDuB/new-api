@@ -5,6 +5,7 @@ import (
 	"context"
 	"net/url"
 	"strings"
+	"time"
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
@@ -12,6 +13,64 @@ import (
 	"github.com/QuantumNous/new-api/model"
 	relaydto "github.com/QuantumNous/new-api/relaykit/dto"
 )
+
+// Ark's native query can finish before the poller. Project the provider
+// receipt on a copy so a read cannot change the persisted task or settlement.
+func ArkMediaReceipt(ctx context.Context, task *model.Task, body []byte) ([]byte, error) {
+	if !TaskUsesR2(task) {
+		return body, nil
+	}
+	if TaskMediaExpired(task) {
+		return nil, ErrTaskMediaExpired
+	}
+	var receipt map[string]common.RawMessage
+	if common.Unmarshal(body, &receipt) != nil {
+		return nil, ErrTaskVideoDelivery
+	}
+	raw, ok := receipt["content"]
+	if !ok || string(raw) == "null" {
+		return body, nil
+	}
+	var content map[string]common.RawMessage
+	if common.Unmarshal(raw, &content) != nil {
+		return nil, ErrTaskVideoDelivery
+	}
+	snapshot := *task
+	snapshot.Data = body
+	if snapshot.Status != model.TaskStatusSuccess {
+		snapshot.Status = model.TaskStatusSuccess
+		snapshot.FinishTime = time.Now().Unix()
+	}
+	for _, field := range []string{"video_url", "last_frame_url"} {
+		value, present := content[field]
+		if !present || string(value) == "null" || string(value) == `""` {
+			continue
+		}
+		var url string
+		if field == "video_url" {
+			if ResolveTaskVideoDelivery == nil {
+				return nil, ErrTaskVideoDelivery
+			}
+			deliveries, err := ResolveTaskVideoDelivery(ctx, &snapshot)
+			if err != nil || deliveries["video"].URL == "" {
+				return nil, ErrTaskVideoDelivery
+			}
+			url = deliveries["video"].URL
+		} else {
+			if ResolveTaskImageDelivery == nil {
+				return nil, ErrTaskImageDelivery
+			}
+			images, err := ResolveTaskImageDelivery(ctx, &snapshot)
+			if err != nil || images.URLFor("last_frame") == "" {
+				return nil, ErrTaskImageDelivery
+			}
+			url = images.URLFor("last_frame")
+		}
+		content[field], _ = common.Marshal(url)
+	}
+	receipt["content"], _ = common.Marshal(content)
+	return common.Marshal(receipt)
+}
 
 // BuildTaskPluginDeliveryView leaves the upstream snapshot intact for polling
 // and content refreshes while presenting usable video addresses to clients.
@@ -39,8 +98,14 @@ func IsVolcengineArkSourceURL(source string) bool {
 // Renewed download signatures retain their resource identity. Callers own value;
 // the persisted upstream data is untouched.
 func ApplyTaskVideoDelivery(ctx context.Context, task *model.Task, value any) (any, error) {
-	if ResolveTaskVideoDelivery == nil || task.Status != model.TaskStatusSuccess || !GetTaskArtifactStore().Enabled() {
+	if TaskMediaExpired(task) {
+		return nil, ErrTaskMediaExpired
+	}
+	if task.Status != model.TaskStatusSuccess || !TaskUsesStoredDelivery(task) {
 		return value, nil
+	}
+	if ResolveTaskVideoDelivery == nil {
+		return nil, ErrTaskVideoDelivery
 	}
 	deliveries, err := ResolveTaskVideoDelivery(ctx, task)
 	if err != nil {
@@ -50,7 +115,7 @@ func ApplyTaskVideoDelivery(ctx context.Context, task *model.Task, value any) (a
 	identities := make(map[string]string)
 	for _, delivery := range deliveries {
 		for _, source := range delivery.SourceURLs {
-			if source != "" && !IsVolcengineArkSourceURL(source) {
+			if source != "" && (delivery.Ref != nil && delivery.Ref.Backend == "r2" || !IsVolcengineArkSourceURL(source)) {
 				replacements[source] = delivery.URL
 				if identity := taskVideoSourceIdentity(source); identity != "" {
 					previous, exists := identities[identity]

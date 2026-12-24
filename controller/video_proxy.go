@@ -88,7 +88,11 @@ func VideoProxy(c *gin.Context) {
 			fmt.Sprintf("Task is not completed yet, current status: %s", task.Status))
 		return
 	}
-	if !service.TaskUsesOSSDelivery(task) {
+	if service.TaskMediaExpired(task) {
+		videoProxyError(c, http.StatusGone, "artifact_expired", "Task media expired")
+		return
+	}
+	if !service.TaskUsesStoredDelivery(task) {
 		if task.Platform == constant.TaskPlatformVideoSpecials {
 			if err := proxyPrimaryTaskVideo(c, task); err != nil {
 				writeTaskMediaProxyError(c, err)
@@ -150,6 +154,9 @@ func VideoProxy(c *gin.Context) {
 }
 
 func proxyPrimaryTaskVideo(c *gin.Context, task *model.Task) error {
+	if service.TaskUsesR2(task) {
+		return service.ErrTaskVideoDelivery
+	}
 	artifacts, err := videoArtifactsForTask(task)
 	if err != nil {
 		return service.ErrTaskVideoDelivery
@@ -169,6 +176,9 @@ func proxyPrimaryTaskVideo(c *gin.Context, task *model.Task) error {
 }
 
 func proxyTaskVideoArtifact(c *gin.Context, task *model.Task, artifact relaychannel.TaskArtifact) error {
+	if service.TaskUsesR2(task) {
+		return service.ErrTaskVideoDelivery
+	}
 	descriptor, err := taskVideoContentRequest(c.Request.Context(), task, artifact, relaychannel.TaskArtifactClientRequest{
 		Method:  c.Request.Method,
 		Headers: taskArtifactClientHeaders(c.Request.Header),
@@ -180,8 +190,8 @@ func proxyTaskVideoArtifact(c *gin.Context, task *model.Task, artifact relaychan
 }
 
 func proxyTaskMedia(c *gin.Context, task *model.Task, descriptor *relaychannel.TaskContentRequest) error {
-	// Private tasks in OSS mode must finish storage before delivery.
-	if task.Platform == constant.TaskPlatformVideoSpecials && service.TaskUsesOSSDelivery(task) {
+	// File and audio artifacts keep their original proxy behavior.
+	if task.Platform == constant.TaskPlatformVideoSpecials && service.TaskUsesStoredDelivery(task) {
 		return service.ErrTaskVideoDelivery
 	}
 	return consumeTaskMedia(c, task, descriptor, nil)

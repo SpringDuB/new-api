@@ -21,7 +21,13 @@ import type { TFunction } from 'i18next'
 import type { PricingModel } from '../types'
 import { parseTags } from './filters'
 
-export const MODEL_CATEGORIES = ['video', 'image', 'chat', 'other'] as const
+export const MODEL_CATEGORIES = [
+  'video',
+  'image',
+  'audio',
+  'chat',
+  'other',
+] as const
 export type ModelCategory = (typeof MODEL_CATEGORIES)[number]
 export type ModelCategoryFilter = ModelCategory | 'all'
 export type ModelCategoryChoice = ModelCategory | 'auto'
@@ -33,6 +39,7 @@ export function getModelCategoryLabels(
   return {
     video: t('Videos'),
     image: t('Images'),
+    audio: t('Audio'),
     chat: t('Conversations'),
     other: t('Other'),
     all: t('All'),
@@ -44,12 +51,13 @@ export function inferModelCategory(model: PricingModel): ModelCategory {
   const output = model.output_modalities ?? []
   if (output.includes('video')) return 'video'
   if (output.includes('image')) return 'image'
-  if (output.includes('audio')) return 'other'
+  if (output.includes('audio')) return 'audio'
   if (output.includes('text')) return 'chat'
 
   const endpoints = model.supported_endpoint_types ?? []
   if (endpoints.includes('openai-video')) return 'video'
   if (endpoints.includes('image-generation')) return 'image'
+  if (endpoints.includes('audio-generation')) return 'audio'
   if (
     endpoints.some((endpoint) =>
       ['embeddings', 'jina-rerank'].includes(endpoint)
@@ -58,7 +66,7 @@ export function inferModelCategory(model: PricingModel): ModelCategory {
     return 'other'
   }
 
-  // Only generation tags describe the output reliably; plain image/video tags
+  // Only generation tags describe the output reliably; plain media tags
   // often mean reference inputs, including image input for video generation.
   const tags = parseTags(model.tags).map((tag) => tag.toLowerCase())
   if (
@@ -89,6 +97,19 @@ export function inferModelCategory(model: PricingModel): ModelCategory {
     )
   ) {
     return 'image'
+  }
+  if (
+    tags.some((tag) =>
+      [
+        'audio-generation',
+        'text-to-audio',
+        'text-to-speech',
+        '音频生成',
+        '语音合成',
+      ].includes(tag)
+    )
+  ) {
+    return 'audio'
   }
   if (
     endpoints.some((endpoint) =>
@@ -123,6 +144,7 @@ export function countModelCategories(
     all: models.length,
     video: 0,
     image: 0,
+    audio: 0,
     chat: 0,
     other: 0,
   }

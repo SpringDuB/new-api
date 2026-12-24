@@ -95,6 +95,13 @@ func UpdateTaskImageLog(ctx context.Context, task *Task) error {
 				}
 			}
 			current.PrivateData.ImageArtifacts = task.PrivateData.ImageArtifacts
+			// A synchronous plugin may have inserted its task before delivery.
+			// Keep the verified manifest with the new keys under the same lock.
+			if current.PrivateData.ResultDiscarded && current.PrivateData.ArtifactArchive == nil &&
+				task.PrivateData.ArtifactArchive != nil && len(task.PrivateData.ArtifactArchive.Artifacts) > 0 &&
+				(task.PrivateData.ArtifactArchive.Status == TaskArchiveCompleted || task.PrivateData.ArtifactArchive.Status == TaskArchiveFailed) {
+				current.PrivateData.ArtifactArchive = task.PrivateData.ArtifactArchive
+			}
 		}
 		if task.Platform == constant.TaskPlatformAsyncImage && task.PrivateData.ImageRequestMode == "asynchronous" && current.Status == task.Status {
 			if task.PrivateData.ArtifactArchive != nil {
@@ -221,6 +228,10 @@ func UpdateTaskArtifactArchive(ctx context.Context, task *Task, archive TaskArti
 		// Merge successful deliveries under the row lock. An older background
 		// worker must not erase an on-demand repair with failed placeholders.
 		if previous := current.PrivateData.ArtifactArchive; previous != nil {
+			if previous.Status == TaskArchiveExpired {
+				task.PrivateData.ArtifactArchive = previous
+				return nil
+			}
 			if archive.Attempt > 0 && previous.Attempt != archive.Attempt {
 				task.PrivateData.ArtifactArchive = previous
 				return nil
@@ -245,13 +256,13 @@ func UpdateTaskArtifactArchive(ctx context.Context, task *Task, archive TaskArti
 			switch artifact.Type {
 			case "video":
 				media = true
-				complete = complete && (artifact.Backend == "oss" || artifact.Direct)
-			case "image":
+				complete = complete && (artifact.InObjectStore() || artifact.Direct)
+			case "image", "audio":
 				media = true
-				complete = complete && artifact.Backend == "oss"
+				complete = complete && artifact.InObjectStore()
 			}
 		}
-		if media && complete {
+		if media && complete && archive.Status != TaskArchiveExpired {
 			archive.Status = TaskArchiveCompleted
 			archive.RetryAt = 0
 		} else if archive.Status == "" {

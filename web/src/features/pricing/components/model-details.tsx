@@ -202,6 +202,16 @@ function ModelHeader(props: { model: PricingModel }) {
         <p className='stolas-model-detail-description'>{description}</p>
       )}
       <div className='mt-5 flex flex-wrap items-center gap-3'>
+        {model.supported_endpoint_types?.includes('audio-generation') && (
+          <Link
+            to='/docs'
+            search={{ endpoint: 'audio-create', model: model.model_name }}
+            className='text-primary text-xs break-all hover:underline'
+          >
+            {t('API Reference')} ·{' '}
+            <span className='font-mono'>POST /v1/audios</span>
+          </Link>
+        )}
         {model.supported_endpoint_types?.includes(ARK_VIDEO_TYPE) && (
           <Link
             to='/docs'

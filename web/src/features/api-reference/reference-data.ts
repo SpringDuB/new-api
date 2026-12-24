@@ -48,6 +48,7 @@ type EndpointExample = {
   title: string
   description: string
   request?: ExampleRequest & {
+    query?: string
     method?: 'HEAD'
     headers?: string[]
     showResponseHeaders?: boolean
@@ -63,7 +64,7 @@ type Endpoint = ExampleRequest & {
   path: `/${string}`
   examplePath?: `/${string}`
   auth: keyof typeof authHeaders
-  catalog?: 'image' | 'video' | 'ark-video'
+  catalog?: 'image' | 'video' | 'ark-video' | 'audio'
   fields?: RequestField[]
   response: ExampleResponse
   responseNote: string
@@ -86,7 +87,10 @@ const geminiOutput = {
   candidates: [{ content: { role: 'model', parts: [{ text: 'Hello!' }] } }],
 }
 
-export function getReferenceSections(t: TFunction): ReferenceSection[] {
+export function getReferenceSections(
+  t: TFunction,
+  audioModel?: string
+): ReferenceSection[] {
   const model = {
     name: 'model',
     type: 'string',
@@ -325,7 +329,7 @@ export function getReferenceSections(t: TFunction): ReferenceSection[] {
         },
       ],
     },
-    ...getMediaReferenceSections(t),
+    ...getMediaReferenceSections(t, audioModel),
   ]
 }
 
@@ -342,11 +346,12 @@ export function getCurlExample(
 ) {
   const request = example?.request ?? endpoint
   const method = example?.request?.method ?? endpoint.method
-  const url = `${origin}${endpoint.examplePath ?? endpoint.path}`
+  const url = `${origin}${endpoint.examplePath ?? endpoint.path}${example?.request?.query ?? ''}`
   const command = [
     'curl',
     request.stream && '-N',
     request.download && '--fail',
+    endpoint.id === 'audio-content' && '--location',
     method === 'HEAD' && '--head',
     example?.request?.showResponseHeaders && '--dump-header -',
     method === 'POST' && '-X POST',

@@ -200,6 +200,10 @@ func UpdateOption(c *gin.Context) {
 		option.Value = fmt.Sprintf("%v", option.Value)
 	}
 	switch option.Key {
+	case system_setting.TaskArtifactStoreOptionKey:
+		// Only the dedicated settings route may replace protected storage profiles.
+		common.ApiErrorT(c, "Invalid task artifact storage configuration")
+		return
 	case "QuotaForInviter", "QuotaForInvitee":
 		if isPositiveOptionValue(option.Value.(string)) && !operation_setting.IsPaymentComplianceConfirmed() {
 			common.ApiErrorT(c, "Payment, redemption, subscription, and invitation reward features are disabled. The administrator must confirm compliance terms before enabling them.")

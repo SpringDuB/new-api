@@ -879,8 +879,11 @@ func presentTaskSubmission(c *gin.Context, outcome *taskSubmissionOutcome) {
 		c.JSON(http.StatusOK, response)
 		return
 	}
-	if (c.GetBool(pluginruntime.ContextKeyPrivateSubmitStream) || service.TaskArtifactOSSRequired()) && model.IsImageTaskAction(outcome.Task.Action) {
+	if (c.GetBool(pluginruntime.ContextKeyPrivateSubmitStream) || service.TaskArtifactStorageRequired()) && model.IsImageTaskAction(outcome.Task.Action) {
 		response, err := service.BuildPublicImageTask(c.Request.Context(), outcome.Task)
+		if archive := outcome.Task.PrivateData.ArtifactArchive; outcome.Task.PrivateData.ResultDiscarded && archive != nil {
+			c.Set(imageDeliveryManifestContextKey, imageDeliveryManifest{taskID: outcome.Task.TaskID, archive: *archive})
+		}
 		if err != nil {
 			respondPluginProtocolError(c, http.StatusBadGateway, "image_delivery_failed", "Image delivery failed")
 			return

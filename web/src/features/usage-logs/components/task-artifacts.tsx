@@ -63,6 +63,8 @@ import {
   TooltipProvider,
   TooltipTrigger,
 } from '@/components/ui/tooltip'
+import { toIntlLocale } from '@/i18n/languages'
+import { formatNumber } from '@/lib/format'
 import { requireServerSuccess } from '@/lib/server-error-message'
 import { cn } from '@/lib/utils'
 
@@ -71,8 +73,14 @@ import {
   resolveTaskPreviewMode,
   shouldLoadTaskArtifacts,
 } from '../lib/task-artifacts'
-import type { TaskArtifact, TaskArtifactType, TaskLog } from '../types'
-import { AudioPreviewDialog } from './dialogs/audio-preview-dialog'
+import type {
+  TaskArtifact,
+  TaskArtifactArchiveStatus,
+  TaskArtifactType,
+  TaskLog,
+} from '../types'
+import { AudioClipList } from './dialogs/audio-preview-dialog'
+import { ImageDialog } from './dialogs/image-dialog'
 
 function artifactIcon(type: TaskArtifactType) {
   switch (type) {
@@ -100,61 +108,31 @@ function artifactTypeLabel(type: TaskArtifactType): string {
   }
 }
 
-// Task lists no longer carry the persisted snapshot, so the legacy Suno clip
-// list is fetched through the artifacts endpoint when the preview opens.
-function LegacyAudioPreview(props: { taskId: string }) {
-  const { t } = useTranslation()
-  const [open, setOpen] = useState(false)
-  const artifactsQuery = useQuery({
-    queryKey: ['usage-logs', 'task-artifacts', props.taskId],
-    queryFn: async () =>
-      requireServerSuccess(await getTaskArtifacts(props.taskId)),
-    enabled: open,
-    retry: false,
-    staleTime: 30_000,
-  })
-
-  return (
-    <>
-      <button
-        type='button'
-        className='group flex items-center gap-1 text-left text-xs'
-        onClick={() => setOpen(true)}
-      >
-        <HugeiconsIcon
-          icon={MusicNote01Icon}
-          className='text-muted-foreground size-3'
-          strokeWidth={2}
-          aria-hidden='true'
-        />
-        <span className='text-foreground leading-snug group-hover:underline'>
-          {t('Click to preview audio')}
-        </span>
-      </button>
-      <AudioPreviewDialog
-        open={open}
-        onOpenChange={setOpen}
-        clips={artifactsQuery.data?.legacyAudioClips ?? []}
-        loading={open && artifactsQuery.isPending}
-      />
-    </>
-  )
-}
-
 function ArtifactMedia(props: {
   artifact: TaskArtifact
   mediaUrl: string
   onError: () => void
+  onPreview: (key: string) => void
 }) {
+  const { t } = useTranslation()
   if (props.artifact.type === 'image') {
     return (
-      <img
-        src={props.mediaUrl}
-        alt={props.artifact.key}
-        loading='lazy'
-        className='max-h-[60vh] w-full rounded-md object-contain'
-        onError={props.onError}
-      />
+      <Button
+        type='button'
+        variant='ghost'
+        className='h-auto w-full cursor-zoom-in p-0'
+        aria-label={`${t('Image Preview')} ${props.artifact.key}`}
+        aria-haspopup='dialog'
+        onClick={() => props.onPreview(props.artifact.key)}
+      >
+        <img
+          src={props.mediaUrl}
+          alt={props.artifact.key}
+          loading='lazy'
+          className='max-h-[60vh] w-full rounded-md object-contain'
+          onError={props.onError}
+        />
+      </Button>
     )
   }
   if (props.artifact.type === 'video') {
@@ -172,6 +150,7 @@ function ArtifactMedia(props: {
     return (
       <audio
         src={props.mediaUrl}
+        aria-label={props.artifact.key}
         controls
         preload='none'
         className='w-full'
@@ -208,10 +187,47 @@ function MediaFailure(props: { onRetry: () => void }) {
   )
 }
 
-function TaskArtifactCard(props: { artifact: TaskArtifact }) {
+function isReady(artifact: TaskArtifact): boolean {
+  return (
+    !!artifact.content_url &&
+    (!artifact.archive_status || artifact.archive_status === 'completed')
+  )
+}
+
+function ArtifactDownload(props: { artifact: TaskArtifact }) {
   const { t } = useTranslation()
-  const [mediaFailed, setMediaFailed] = useState(false)
-  const [mediaRevision, setMediaRevision] = useState(0)
+  return (
+    <Button
+      variant='outline'
+      size='sm'
+      nativeButton={false}
+      aria-label={t('Download')}
+      render={
+        <a
+          href={props.artifact.content_url}
+          download={props.artifact.key}
+          target='_blank'
+          rel='noopener noreferrer'
+        />
+      }
+    >
+      <HugeiconsIcon
+        icon={Download01Icon}
+        data-icon='inline-start'
+        aria-hidden='true'
+      />
+      <span>{t('Download')}</span>
+    </Button>
+  )
+}
+
+function TaskArtifactCard(props: {
+  artifact: TaskArtifact
+  onPreview: (key: string) => void
+  mediaFailed: boolean
+  onMediaFailureChange: (artifact: TaskArtifact, failed: boolean) => void
+}) {
+  const { t } = useTranslation()
   const icon = artifactIcon(props.artifact.type)
   const isVisualArtifact =
     props.artifact.type === 'image' || props.artifact.type === 'video'
@@ -226,22 +242,41 @@ function TaskArtifactCard(props: { artifact: TaskArtifact }) {
       <HugeiconsIcon icon={icon} className='size-6' strokeWidth={1.5} />
     </div>
   )
-  if (mediaFailed) {
+  const status = props.artifact.archive_status
+  const ready = isReady(props.artifact)
+  if (status === 'pending' || status === 'archiving') {
+    cardContent = (
+      <LoadingState inline message={t('Artifacts are being archived')} />
+    )
+  } else if (status && status !== 'completed') {
+    cardContent = (
+      <ErrorState
+        className='min-h-20'
+        title={
+          status === 'expired'
+            ? t('The 15-day retention period for this media has ended.')
+            : t('Artifact archival failed')
+        }
+      />
+    )
+  } else if (!ready) {
+    cardContent = (
+      <ErrorState className='min-h-20' title={t('Preview unavailable')} />
+    )
+  } else if (props.mediaFailed) {
     cardContent = (
       <MediaFailure
-        onRetry={() => {
-          setMediaFailed(false)
-          setMediaRevision((revision) => revision + 1)
-        }}
+        onRetry={() => props.onMediaFailureChange(props.artifact, false)}
       />
     )
   } else if (props.artifact.type !== 'file') {
     cardContent = (
       <ArtifactMedia
-        key={mediaRevision}
+        key={props.artifact.content_url}
         artifact={props.artifact}
         mediaUrl={props.artifact.content_url}
-        onError={() => setMediaFailed(true)}
+        onError={() => props.onMediaFailureChange(props.artifact, true)}
+        onPreview={props.onPreview}
       />
     )
   }
@@ -272,28 +307,11 @@ function TaskArtifactCard(props: { artifact: TaskArtifact }) {
         </CardDescription>
       </CardHeader>
       <CardContent>{cardContent}</CardContent>
-      <CardFooter>
-        <Button
-          variant='outline'
-          size='sm'
-          nativeButton={false}
-          render={
-            <a
-              href={props.artifact.content_url}
-              download={props.artifact.key}
-              target='_blank'
-              rel='noopener noreferrer'
-            />
-          }
-        >
-          <HugeiconsIcon
-            icon={Download01Icon}
-            strokeWidth={2}
-            data-icon='inline-start'
-          />
-          {t('Download')}
-        </Button>
-      </CardFooter>
+      {ready && (
+        <CardFooter>
+          <ArtifactDownload artifact={props.artifact} />
+        </CardFooter>
+      )}
     </Card>
   )
 }
@@ -301,7 +319,31 @@ function TaskArtifactCard(props: { artifact: TaskArtifact }) {
 interface TaskArtifactsProps {
   taskId: string
   enabled: boolean
-  emptyContent?: (legacyContentUrl?: string) => React.ReactNode
+  emptyContent?: (legacyContentUrl: string) => React.ReactNode
+}
+
+function RefreshPreview(props: { pending: boolean; onClick: () => void }) {
+  const { t } = useTranslation()
+  return (
+    <Button
+      type='button'
+      variant='outline'
+      size='sm'
+      disabled={props.pending}
+      onClick={props.onClick}
+    >
+      {props.pending ? (
+        <Spinner data-icon='inline-start' />
+      ) : (
+        <HugeiconsIcon
+          icon={RefreshIcon}
+          data-icon='inline-start'
+          aria-hidden='true'
+        />
+      )}
+      {t('Refresh preview')}
+    </Button>
+  )
 }
 
 export function TaskArtifacts(props: TaskArtifactsProps) {
@@ -312,7 +354,20 @@ export function TaskArtifacts(props: TaskArtifactsProps) {
       requireServerSuccess(await getTaskArtifacts(props.taskId)),
     enabled: props.enabled,
     retry: false,
-    staleTime: 30_000,
+    // A user can open the log before the response observer publishes its
+    // results. Reopening an incomplete batch must fetch its latest state.
+    staleTime: (query) => {
+      const data = query.state.data
+      if (
+        !data?.artifacts.length ||
+        data.hasInvalidArtifacts ||
+        (data.archiveStatus && data.archiveStatus !== 'completed') ||
+        data.artifacts.some((item) => !isReady(item))
+      ) {
+        return 0
+      }
+      return 30_000
+    },
     refetchInterval: (query) => {
       const status = query.state.data?.archiveStatus
       return status === 'pending' || status === 'archiving' ? 2000 : false
@@ -329,7 +384,7 @@ export function TaskArtifacts(props: TaskArtifactsProps) {
     )
   }
 
-  if (artifactsQuery.isError) {
+  if (artifactsQuery.isLoadingError) {
     return (
       <Alert variant='destructive'>
         <HugeiconsIcon icon={Alert02Icon} strokeWidth={2} aria-hidden='true' />
@@ -360,41 +415,197 @@ export function TaskArtifacts(props: TaskArtifactsProps) {
   }
 
   const archiveStatus = artifactsQuery.data.archiveStatus
-  if (archiveStatus === 'pending' || archiveStatus === 'archiving') {
+  if (archiveStatus === 'expired') {
+    return (
+      <p className='text-muted-foreground text-sm'>
+        {t('The 15-day retention period for this media has ended.')}
+      </p>
+    )
+  }
+  const artifacts = artifactsQuery.data.artifacts
+  const refresh = (
+    <RefreshPreview
+      pending={artifactsQuery.isFetching}
+      onClick={() => void artifactsQuery.refetch()}
+    />
+  )
+  // Older gateways only reported the batch status. Both signed content
+  // routes can serve individual results while other items are pending.
+  const running = archiveStatus === 'pending' || archiveStatus === 'archiving'
+  const batch = artifacts.length > 1 || artifactsQuery.data.hasInvalidArtifacts
+  const hasReadyItem = artifacts.some(
+    (item) => isReady(item) && (batch || item.archive_status === 'completed')
+  )
+  if (!hasReadyItem && running) {
     return <LoadingState message={t('Artifacts are being archived')} />
   }
-  if (archiveStatus === 'failed') {
+  if (!hasReadyItem && archiveStatus === 'failed') {
     return (
       <ErrorState
         title={t('Artifact archival failed')}
         description={t('Generation succeeded. Artifact archival failed.')}
+        action={refresh}
       />
     )
   }
 
-  if (artifactsQuery.data.artifacts.length === 0) {
-    return (
-      props.emptyContent?.(artifactsQuery.data.legacyContentUrl) ?? (
-        <EmptyTaskArtifacts />
-      )
-    )
+  if (artifacts.length === 0) {
+    const clips = artifactsQuery.data.legacyAudioClips
+    if (clips?.length && !archiveStatus) {
+      return <AudioClipList clips={clips} />
+    }
+    if (props.emptyContent && artifactsQuery.data.legacyContentUrl) {
+      return props.emptyContent(artifactsQuery.data.legacyContentUrl)
+    }
+    return <EmptyTaskArtifacts action={refresh} />
   }
 
   return (
-    <div
-      className={cn(
-        'grid gap-3',
-        artifactsQuery.data.artifacts.length > 1 && 'lg:grid-cols-2'
+    <ArtifactList
+      key={props.taskId}
+      artifacts={artifacts}
+      archiveStatus={archiveStatus}
+      hasInvalidArtifacts={artifactsQuery.data.hasInvalidArtifacts}
+      refreshing={artifactsQuery.isFetching}
+      refreshFailed={artifactsQuery.isRefetchError}
+      onRefresh={async () => (await artifactsQuery.refetch()).isSuccess}
+    />
+  )
+}
+
+function ArtifactList(props: {
+  artifacts: TaskArtifact[]
+  archiveStatus?: TaskArtifactArchiveStatus
+  hasInvalidArtifacts?: boolean
+  refreshing: boolean
+  refreshFailed: boolean
+  onRefresh: () => Promise<boolean>
+}) {
+  const { t, i18n } = useTranslation()
+  const locale = toIntlLocale(i18n.resolvedLanguage || i18n.language)
+  const [selectedKey, setSelectedKey] = useState<string>()
+  const [failures, setFailures] = useState(
+    () => new Map<string, { url: string; status?: TaskArtifactArchiveStatus }>()
+  )
+  // The signed content URL is stable. A new archive state can make the
+  // same URL usable without changing the image selected in the gallery.
+  function mediaFailed(artifact: TaskArtifact) {
+    const failure = failures.get(artifact.key)
+    return (
+      failure?.url === artifact.content_url &&
+      failure.status === (artifact.archive_status ?? props.archiveStatus)
+    )
+  }
+  function onMediaFailureChange(artifact: TaskArtifact, failed: boolean) {
+    setFailures((previous) => {
+      const next = new Map(previous)
+      if (failed) {
+        next.set(artifact.key, {
+          url: artifact.content_url,
+          status: artifact.archive_status ?? props.archiveStatus,
+        })
+      } else {
+        next.delete(artifact.key)
+      }
+      return next
+    })
+  }
+  const images = props.artifacts.filter(
+    (item) =>
+      item.type === 'image' &&
+      isReady(item) &&
+      (!mediaFailed(item) || item.key === selectedKey)
+  )
+  // New siblings can finish archiving while the viewer is open.
+  const index = images.findIndex((item) => item.key === selectedKey)
+  const current = images[index]
+  const canRefresh =
+    props.archiveStatus === 'partial' ||
+    props.archiveStatus === 'failed' ||
+    props.hasInvalidArtifacts ||
+    props.refreshFailed ||
+    props.artifacts.some(
+      (item) =>
+        mediaFailed(item) ||
+        item.archive_status === 'failed' ||
+        ((!item.archive_status || item.archive_status === 'completed') &&
+          !item.content_url)
+    )
+  return (
+    <div className='flex flex-col gap-3'>
+      {canRefresh && (
+        <div className='flex flex-wrap items-center justify-end gap-3'>
+          {props.hasInvalidArtifacts && (
+            <p className='text-muted-foreground text-sm' role='status'>
+              {t('Preview unavailable')}
+            </p>
+          )}
+          {props.refreshFailed && (
+            <p className='text-muted-foreground text-sm' role='status'>
+              {t('Refresh failed. Showing the last successful snapshot.')}
+            </p>
+          )}
+          <RefreshPreview
+            pending={props.refreshing}
+            onClick={async () => {
+              if (await props.onRefresh()) setFailures(new Map())
+            }}
+          />
+        </div>
       )}
-    >
-      {artifactsQuery.data.artifacts.map((artifact) => (
-        <TaskArtifactCard key={artifact.key} artifact={artifact} />
-      ))}
+      {images.length > 1 && (
+        <Button
+          type='button'
+          variant='outline'
+          size='sm'
+          className='self-start'
+          aria-haspopup='dialog'
+          onClick={() => setSelectedKey(images[0].key)}
+        >
+          <HugeiconsIcon
+            icon={Image01Icon}
+            data-icon='inline-start'
+            aria-hidden='true'
+          />
+          {t('Image Preview')} ({formatNumber(images.length, locale)})
+        </Button>
+      )}
+      <div
+        className={cn(
+          'grid grid-cols-1 gap-3',
+          props.artifacts.length > 1 && 'lg:grid-cols-2'
+        )}
+      >
+        {props.artifacts.map((artifact) => (
+          <TaskArtifactCard
+            key={artifact.key}
+            artifact={artifact}
+            mediaFailed={mediaFailed(artifact)}
+            onMediaFailureChange={onMediaFailureChange}
+            onPreview={setSelectedKey}
+          />
+        ))}
+      </div>
+      {current && (
+        <ImageDialog
+          open
+          onOpenChange={(open) => {
+            if (!open) setSelectedKey(undefined)
+          }}
+          imageUrl={current.content_url}
+          gallery={{
+            index,
+            images,
+            download: <ArtifactDownload artifact={current} />,
+            onSelect: (next) => setSelectedKey(images[next].key),
+          }}
+        />
+      )}
     </div>
   )
 }
 
-function EmptyTaskArtifacts() {
+function EmptyTaskArtifacts(props: { action: React.ReactNode }) {
   const { t } = useTranslation()
   return (
     <Empty>
@@ -405,15 +616,9 @@ function EmptyTaskArtifacts() {
         <EmptyTitle>{t('Artifacts')}</EmptyTitle>
         <EmptyDescription>{t('None')}</EmptyDescription>
       </EmptyHeader>
+      {props.action}
     </Empty>
   )
-}
-
-function LegacyTaskArtifacts(props: { legacyContentUrl?: string }) {
-  if (props.legacyContentUrl) {
-    return <LegacyVideoMedia contentUrl={props.legacyContentUrl} />
-  }
-  return <EmptyTaskArtifacts />
 }
 
 export function TaskArtifactsCell(props: { log: TaskLog }) {
@@ -444,56 +649,47 @@ export function TaskArtifactsCell(props: { log: TaskLog }) {
   if (!shouldLoadTaskArtifacts(props.log, true)) {
     return <span className='text-muted-foreground/60 text-xs'>-</span>
   }
-  if (previewMode === 'legacy-suno') {
-    return <LegacyAudioPreview taskId={props.log.task_id} />
-  }
+  const legacyAudio = previewMode === 'legacy-suno'
+  const legacyVideo = previewMode === 'legacy-video'
+  const legacy = legacyAudio || legacyVideo
+  let title: React.ReactNode = (
+    <span className='flex items-center gap-2'>
+      <HugeiconsIcon
+        icon={File01Icon}
+        className='text-muted-foreground size-4'
+        strokeWidth={2}
+        aria-hidden='true'
+      />
+      {t('Artifacts')}
+    </span>
+  )
+  if (legacy) title = legacyAudio ? t('Audio Preview') : t('Preview')
 
   return (
     <>
-      {previewMode === 'legacy-video' ? (
-        <button
-          type='button'
-          className='text-foreground text-xs hover:underline'
-          onClick={() => setOpen(true)}
-        >
-          {t('Click to preview video')}
-        </button>
-      ) : (
-        <Button
-          type='button'
-          variant='outline'
-          size='xs'
-          onClick={() => setOpen(true)}
-        >
+      <Button
+        type='button'
+        variant={legacy ? 'link' : 'outline'}
+        size='xs'
+        className={legacy ? 'text-foreground px-0' : undefined}
+        onClick={() => setOpen(true)}
+      >
+        {!legacyVideo && (
           <HugeiconsIcon
-            icon={File01Icon}
+            icon={legacyAudio ? MusicNote01Icon : File01Icon}
             strokeWidth={2}
             data-icon='inline-start'
           />
-          {t('Artifacts')}
-        </Button>
-      )}
+        )}
+        {legacyAudio && t('Click to preview audio')}
+        {legacyVideo && t('Click to preview video')}
+        {!legacy && t('Artifacts')}
+      </Button>
       <Dialog
         open={open}
         onOpenChange={setOpen}
-        title={
-          previewMode === 'legacy-video' ? (
-            t('Preview')
-          ) : (
-            <span className='flex items-center gap-2'>
-              <HugeiconsIcon
-                icon={File01Icon}
-                className='text-muted-foreground size-4'
-                strokeWidth={2}
-                aria-hidden='true'
-              />
-              {t('Artifacts')}
-            </span>
-          )
-        }
-        contentClassName={
-          previewMode === 'legacy-video' ? 'sm:max-w-xl' : 'sm:max-w-4xl'
-        }
+        title={title}
+        contentClassName={legacy ? 'sm:max-w-xl' : 'sm:max-w-4xl'}
         contentHeight='auto'
         bodyClassName='pr-2 sm:pr-4'
       >
@@ -501,7 +697,7 @@ export function TaskArtifactsCell(props: { log: TaskLog }) {
           taskId={props.log.detail_id || props.log.task_id}
           enabled={shouldLoadTaskArtifacts(props.log, open)}
           emptyContent={(legacyContentUrl) => (
-            <LegacyTaskArtifacts legacyContentUrl={legacyContentUrl} />
+            <LegacyVideoMedia contentUrl={legacyContentUrl} />
           )}
         />
       </Dialog>

@@ -266,7 +266,7 @@ func beginImageLogCapture(c *gin.Context) func() {
 		if delivered && manifest.taskID == task.TaskID {
 			task.PrivateData.ImageArtifacts = make([]model.TaskImageArtifact, 0, len(manifest.archive.Artifacts))
 			for _, artifact := range manifest.archive.Artifacts {
-				task.PrivateData.ImageArtifacts = append(task.PrivateData.ImageArtifacts, model.TaskImageArtifact{Key: artifact.Key, MimeType: artifact.MimeType, Stored: true})
+				task.PrivateData.ImageArtifacts = append(task.PrivateData.ImageArtifacts, model.TaskImageArtifact{Key: artifact.Key, MimeType: artifact.MimeType, Stored: artifact.InObjectStore()})
 			}
 		} else if !taskHasPluginExecution(task) || task.PrivateData.ResultDiscarded {
 			if task.PrivateData.ResultDiscarded && taskHasPluginExecution(task) {
@@ -306,11 +306,6 @@ func beginImageLogCapture(c *gin.Context) func() {
 			return
 		}
 		if delivered && manifest.taskID == task.TaskID {
-			if task.PrivateData.ArtifactArchive == nil {
-				if _, err := model.UpdateTaskArtifactArchive(writeCtx, task, manifest.archive); err != nil {
-					logger.LogTaskArtifactFailure(ctx, task.TaskID, "image_log", 0)
-				}
-			}
 			return
 		}
 		for i := range task.PrivateData.ImageArtifacts {
@@ -364,9 +359,20 @@ func GetDashboardTaskResponse(c *gin.Context) {
 	}
 	snapshot := task.PrivateData.Response
 	submission := task.PrivateData.SubmissionResponse
-	if task.PrivateData.ArkVideoID == "" && !task.IsSubmissionLog() && (service.IsGeneratedMediaTask(task.Action) || task.Platform == "image") && service.TaskUsesPublicVideoReceipt(task) {
-		// Historical captures can predate the current storage mode. Native
-		// Ark tasks use the upstream receipt in every storage mode.
+	if service.TaskMediaExpired(task) {
+		source := "current_platform_result"
+		if c.Query("source") == "upstream_result" {
+			if c.GetInt("token_id") != 0 || c.GetInt("role") < common.RoleAdminUser {
+				writeTaskArtifactError(c, http.StatusForbidden, "forbidden", "Administrator access required")
+				return
+			}
+			source = "upstream_result"
+		}
+		common.ApiSuccess(c, gin.H{"recorded": false, "snapshot": nil, "source": source, "unavailable": true, "max_bytes": service.MaxTaskClientRequestSnapshotBytes, "retention": "task_lifetime"})
+		return
+	}
+	if (task.PrivateData.ArkVideoID == "" || service.TaskUsesR2(task)) && !task.IsSubmissionLog() && (service.IsGeneratedMediaTask(task.Action) || task.Platform == "image") && service.TaskUsesPublicVideoReceipt(task) {
+		// Rebuild private receipts to avoid stale signatures and older vendor URLs.
 		snapshot, submission = nil, nil
 	}
 	source := "client_response"

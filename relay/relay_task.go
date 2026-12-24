@@ -210,7 +210,7 @@ func RelayTaskSubmit(c *gin.Context, info *relaycommon.RelayInfo) (_ *TaskSubmit
 		platform = GetTaskPlatform(c)
 	}
 	platform, adaptor := getTaskAdaptorForRequest(c, platform)
-	if platform == constant.TaskPlatformVideoSpecials && service.TaskArtifactOSSRequired() && !service.GetTaskArtifactStore().Enabled() {
+	if platform == constant.TaskPlatformVideoSpecials && service.TaskArtifactStorageRequired() && !service.GetTaskArtifactStore().Enabled() {
 		return nil, service.TaskErrorWrapperLocal(errors.New(i18n.T(c, i18n.MsgRelayVideoDeliveryFailed)), "video_delivery_failed", http.StatusServiceUnavailable)
 	}
 	if adaptor == nil {

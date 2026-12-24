@@ -16,6 +16,7 @@ const (
 	TaskArtifactStoreModeUpstream = "upstream"
 	TaskArtifactStoreModeS3       = "s3"
 	TaskArtifactStoreModeOSS      = "oss"
+	TaskArtifactStoreModeR2       = "r2"
 	TaskArtifactStoreOptionKey    = "TaskArtifactStoreSecret"
 
 	DefaultTaskArtifactStorePresignTTLSeconds = 900
@@ -38,10 +39,11 @@ var (
 	taskArtifactStoreRegionPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
 )
 
-// TaskArtifactStoreConfig supports native Aliyun OSS. S3 fields retain their
-// existing reserved contract; unsupported S3 mode falls back to upstream.
+// The R2 and OSS profiles survive switching the active writer independently.
+// The legacy generic S3 fields are reserved and never used for R2 credentials.
 type TaskArtifactStoreConfig struct {
-	Mode                 string `json:"mode"`
+	Mode                 string           `json:"mode"`
+	R2                   R2ArtifactConfig `json:"r2"`
 	S3Endpoint           string
 	S3Bucket             string
 	S3Region             string
@@ -63,6 +65,9 @@ type TaskArtifactStoreConfig struct {
 // settings override. Secrets never appear in generic options responses.
 func LoadTaskArtifactStoreConfig() TaskArtifactStoreConfig {
 	config := TaskArtifactStoreConfig{
+		R2: R2ArtifactConfig{
+			Bucket: "stolas-media", Prefix: "tasks/v1", Region: "auto", MaxBytes: 512 << 20,
+		},
 		Mode:                 common.GetEnvOrDefaultString(TaskArtifactStoreModeEnv, TaskArtifactStoreModeUpstream),
 		S3Endpoint:           common.GetEnvOrDefaultString(TaskArtifactStoreS3EndpointEnv, ""),
 		S3Bucket:             common.GetEnvOrDefaultString(TaskArtifactStoreS3BucketEnv, ""),
@@ -90,8 +95,8 @@ func LoadTaskArtifactStoreConfig() TaskArtifactStoreConfig {
 		}
 	}
 	if err := ValidateTaskArtifactStoreConfig(config); err != nil {
-		if config.Mode == TaskArtifactStoreModeOSS {
-			return config // A misconfigured OSS deployment must not expose its upstream.
+		if config.Mode == TaskArtifactStoreModeOSS || config.Mode == TaskArtifactStoreModeR2 {
+			return config // A misconfigured private store must not expose its upstream.
 		}
 		common.SysError(common.LogText("invalid task artifact store configuration: %s; using upstream mode", err.Error()))
 		config.Mode = TaskArtifactStoreModeUpstream
@@ -107,6 +112,9 @@ func LoadTaskArtifactStoreConfig() TaskArtifactStoreConfig {
 // ValidateTaskArtifactStoreConfig performs syntax checks only. It never
 // resolves hosts, contacts an endpoint, or verifies credentials.
 func ValidateTaskArtifactStoreConfig(config TaskArtifactStoreConfig) error {
+	if config.Mode == TaskArtifactStoreModeR2 {
+		return config.R2.Validate()
+	}
 	if config.Mode == TaskArtifactStoreModeOSS {
 		if config.OSSPresignTTLSeconds <= 0 || config.OSSPresignTTLSeconds > MaxTaskArtifactStorePresignTTLSeconds {
 			return errors.New("invalid OSS signed URL lifetime")
