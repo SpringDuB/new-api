@@ -1772,7 +1772,7 @@ func TestR2PublicMediaLifecycle(t *testing.T) {
 		{"nested image objects", `{"data":{"images":[{"b64_json":"` + testArtifactPNG + `"},{"revised_prompt":"caption"},{"b64_json":"` + gif + `"}]},"input":{"images":[{"b64_json":"ignore"}]}}`},
 		{"nested image URL objects", `{"data":[{"images":[{"image_url":{"url":"data:image/png;base64,` + testArtifactPNG + `"}},{"url":"caption"},{"image_url":"data:image/gif;base64,` + gif + `"}]}]}`},
 	} {
-		t.Run(tc.name+" open through signed dashboard links in output order", func(t *testing.T) {
+		t.Run(tc.name+" redirect to the original R2 URLs in output order", func(t *testing.T) {
 			previous := system_setting.TaskPublicAddress
 			system_setting.TaskPublicAddress = "https://gateway.example"
 			t.Cleanup(func() { system_setting.TaskPublicAddress = previous })
@@ -1806,9 +1806,9 @@ func TestR2PublicMediaLifecycle(t *testing.T) {
 				router.ServeHTTP(reply, httptest.NewRequest(http.MethodGet, item.ContentURL, nil))
 				require.Equal(t, http.StatusTemporaryRedirect, reply.Code)
 				target := reply.Header().Get("Location")
-				expectedPath, _, _ := strings.Cut(delivered.Data[i].URL, "?")
-				require.True(t, strings.HasPrefix(target, expectedPath+"?"))
-				require.True(t, strings.HasPrefix(target, origin+"/api/"))
+				require.Equal(t, delivered.Data[i].URL, target)
+				require.True(t, strings.HasPrefix(target, origin+"/tasks/v1/"))
+				require.NotContains(t, target, "?")
 				resp, err := http.Get(target)
 				require.NoError(t, err)
 				data, err := io.ReadAll(resp.Body)
@@ -1887,7 +1887,7 @@ export function buildContentRequest(ctx){return {url:ctx.artifactKey==="image-1"
 			assert.Equal(t, "completed", item.Status)
 			require.Equal(t, http.StatusTemporaryRedirect, reply.Code)
 			key := persisted.PrivateData.ArtifactArchive.Artifacts[i].ObjectKey
-			assert.True(t, strings.HasPrefix(reply.Header().Get("Location"), origin+"/api/"+base64.RawURLEncoding.EncodeToString([]byte(key))+"?"))
+			assert.Equal(t, origin+"/"+key, reply.Header().Get("Location"))
 			if i > 1 {
 				assert.Equal(t, "audio/mpeg", item.Mime)
 				assert.Equal(t, "ID3/"+expected, string(objects[key]))
@@ -1953,8 +1953,7 @@ export function buildContentRequest(ctx){return {url:"data:image/png;base64,"+ct
 			content.Params = gin.Params{{Key: "key", Value: batch.TaskID}, {Key: "artifact_key", Value: item.Key}}
 			TaskArtifactContent(content)
 			require.Equal(t, http.StatusTemporaryRedirect, response.Code)
-			target, _, _ := strings.Cut(receipt.Data[i].URL, "?")
-			assert.True(t, strings.HasPrefix(response.Header().Get("Location"), target+"?"))
+			assert.Equal(t, receipt.Data[i].URL, response.Header().Get("Location"))
 		}
 	})
 	t.Run("inline URL batches keep the media type of each archived image", func(t *testing.T) {
@@ -2035,7 +2034,7 @@ export function buildContentRequest(ctx){return {url:"data:image/png;base64,"+ct
 		require.Len(t, response.Data, 2)
 		for i, position := range []int{0, 2} {
 			key := persisted.PrivateData.ArtifactArchive.Artifacts[position].ObjectKey
-			assert.True(t, strings.HasPrefix(response.Data[i].URL, origin+"/api/"+base64.RawURLEncoding.EncodeToString([]byte(key))+"?"))
+			assert.Equal(t, origin+"/"+key, response.Data[i].URL)
 		}
 	})
 	t.Run("settled plugin keeps partial preview even if dashboard opened before delivery", func(t *testing.T) {
