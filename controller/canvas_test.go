@@ -775,6 +775,8 @@ func TestCanvasLecAPIImageReferenceLimits(t *testing.T) {
 		{"nw-nano-banana-2-1", 9},
 		{"tinysnow-banana-3-1", 9},
 		{"tinysnow-banana-3", 9},
+		{"tinysnow-nano-banana-3", 9},
+		{"ty-nano-banana-3", 9},
 		{"ty-seedream-5-5", 8},
 	} {
 		t.Run(tc.model, func(t *testing.T) {
@@ -784,6 +786,14 @@ func TestCanvasLecAPIImageReferenceLimits(t *testing.T) {
 				capabilities, params, _, _ := canvasMediaCapabilities(generation, tc.model, defaults.Description[lang], []*model.Channel{channel})
 				require.Equal(t, []string{"image"}, capabilities)
 				assert.Equal(t, tc.max, params["images"].Max, lang)
+				if tc.model == "tinysnow-nano-banana-3" {
+					assert.Contains(t, params["background"].Values, "auto", lang)
+					assert.Contains(t, params["thinking_level"].Values, "high", lang)
+				}
+				if tc.model == "ty-nano-banana-3" {
+					assert.NotContains(t, params, "background", lang)
+					assert.NotContains(t, params, "thinking_level", lang)
+				}
 			}
 		})
 	}
@@ -797,6 +807,51 @@ func TestCanvasLecAPIImageReferenceLimits(t *testing.T) {
 	} {
 		_, params, _, _ := canvasMediaCapabilities(generation, tc.model, tc.description, []*model.Channel{channel})
 		assert.Equal(t, tc.max, params["images"].Max, tc.model+": "+tc.description)
+	}
+}
+
+func TestCanvasLayeredImageWireContract(t *testing.T) {
+	const name = "tinysnow-nano-banana-3"
+	plugin, ok := jsplugin.DefaultRegistry.Generation().Get("lecapi")
+	require.True(t, ok)
+	controls, _ := canvasRouteContract(plugin.Meta, name, name, "Custom display description", "image", &model.Channel{})
+	assert.Contains(t, controls["background"].Values, "auto")
+	assert.Contains(t, controls["thinking_level"].Values, "high")
+	declared, ok := plugin.Meta.DefaultsForModel(name)
+	require.True(t, ok)
+	mapping := `{"tinysnow-nano-banana-3":"alias","alias":"lec-ty-nano-banana-3"}`
+	controls, _ = canvasRouteContract(plugin.Meta, name, name, declared.Description["en"], "image", &model.Channel{ModelMapping: &mapping})
+	assert.NotContains(t, controls, "background")
+	assert.NotContains(t, controls, "thinking_level")
+	for _, operation := range []string{"generate", "edit"} {
+		t.Run(operation, func(t *testing.T) {
+			path := "/v1/images/generations"
+			body := map[string]any{
+				"model": name, "prompt": "Three aligned layers", "aspect_ratio": "16:9",
+				"resolution": "2K", "background": "auto", "thinking_level": "high",
+			}
+			if operation == "edit" {
+				path = "/v1/images/edits"
+				body["images"] = []any{"https://media.example/scene.png"}
+			}
+			binding, found := jsplugin.DefaultRegistry.Generation().LookupEndpoint(http.MethodPost, path, name)
+			require.True(t, found)
+			require.Equal(t, "openai_image", binding.Protocol)
+			decoder := map[string]any{"operation": operation, "model": name, "body": map[string]any{"kind": "json", "value": body}}
+			var intent struct{ RequestBody map[string]any }
+			require.NoError(t, binding.Plugin.Engine.CallPathInto(t.Context(), &intent, "protocols", []string{binding.Protocol, "decodeRequest"}, decoder))
+			var submit struct{ Body map[string]any }
+			require.NoError(t, binding.Plugin.Engine.CallInto(t.Context(), &submit, "buildSubmitRequest", map[string]any{
+				"model": name, "upstreamModel": name, "baseUrl": "https://vendor.example", "requestBody": intent.RequestBody,
+			}))
+			assert.Equal(t, "high", submit.Body["thinking_level"])
+			assert.Equal(t, "auto", submit.Body["background"])
+			assert.Equal(t, "2K", submit.Body["resolution"])
+			assert.Equal(t, "16:9", submit.Body["aspect_ratio"])
+			assert.Equal(t, body["images"], submit.Body["images"])
+			assert.NotContains(t, submit.Body, "num_layers")
+			assert.NotContains(t, submit.Body, "n")
+		})
 	}
 }
 
