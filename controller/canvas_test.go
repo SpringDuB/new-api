@@ -468,6 +468,24 @@ func TestCanvasModelCatalogDatabaseMatrix(t *testing.T) {
 			assert.Equal(t, []canvasCatalogModel{image, video}, catalog(), "a backup route keeps the same published ID")
 			require.NoError(t, db.Model(&model.Channel{}).Where("id = ?", channels[1].Id).Update("status", common.ChannelStatusManuallyDisabled).Error)
 			assert.Equal(t, []canvasCatalogModel{image}, catalog(), "the last disabled route withdraws the model, even with warm pricing metadata")
+			require.NoError(t, ratio_setting.UpdateModelPriceByJSONString(`{"gpt-image-1":1,"gemini-nano-banana-3":1,"gemini-3.1-flash-image-preview":1,"gemini-text":1,"image-alias":1,"gemini-nano-banana-2.1":1}`))
+			geminiMapping := `{"image-alias":"gemini-3-pro-image-preview","gemini-nano-banana-3":"nano-banana-3"}`
+			native := model.Channel{Name: "native", Key: "fixture", Type: constant.ChannelTypeGemini, Group: "default", Models: "gemini-nano-banana-3,gemini-3.1-flash-image-preview,gemini-text,image-alias", ModelMapping: &geminiMapping, Status: common.ChannelStatusEnabled}
+			require.NoError(t, native.Insert())
+			otherGroup := model.Channel{Name: "not visible", Key: "fixture", Type: constant.ChannelTypeGemini, Group: "private", Models: "gemini-nano-banana-2.1", Status: common.ChannelStatusEnabled}
+			require.NoError(t, otherGroup.Insert())
+			model.InvalidatePricingCache()
+			var nativeIDs []string
+			for _, item := range catalog() {
+				if item.ID == image.ID {
+					assert.Empty(t, item.ImageProtocols)
+					continue
+				}
+				assert.Equal(t, []string{"image"}, item.Capabilities)
+				assert.Equal(t, []string{"gemini"}, item.ImageProtocols)
+				nativeIDs = append(nativeIDs, item.ID)
+			}
+			assert.ElementsMatch(t, []string{"gemini-nano-banana-3", "gemini-3.1-flash-image-preview", "image-alias"}, nativeIDs)
 			require.NoError(t, db.Model(token).Updates(map[string]any{"model_limits_enabled": true, "model_limits": "jw-seedance-2-0-fast"}).Error)
 			assert.Equal(t, []canvasCatalogModel{}, catalog(), "model limits can produce a successful empty result")
 			require.NoError(t, db.Model(token).Update("expired_time", time.Now().Add(-time.Minute).Unix()).Error)

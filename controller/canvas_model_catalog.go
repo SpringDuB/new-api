@@ -15,6 +15,7 @@ import (
 	"github.com/QuantumNous/new-api/relay/helper"
 	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/service"
+	"github.com/QuantumNous/new-api/setting/model_setting"
 	"github.com/QuantumNous/new-api/setting/ratio_setting"
 	"github.com/gin-gonic/gin"
 )
@@ -29,6 +30,7 @@ type canvasCatalogModel struct {
 	Family                  string                          `json:"family,omitempty"`
 	Icon                    string                          `json:"icon,omitempty"`
 	Capabilities            []string                        `json:"capabilities"`
+	ImageProtocols          []string                        `json:"image_protocols,omitempty"`
 	Featured                bool                            `json:"featured,omitempty"`
 	Parameters              map[string]canvasMediaParameter `json:"parameters,omitempty"`
 	AudioOptions            map[string]canvasAudioOption    `json:"audio_options,omitempty"`
@@ -75,6 +77,8 @@ func CanvasModelCatalog(c *gin.Context) {
 			continue
 		}
 		if !common.IsImageGenerationModel(name) &&
+			!canvasGeminiImageModel(name) &&
+			!slices.Contains(item.SupportedEndpointTypes, constant.EndpointTypeGemini) &&
 			!slices.Contains(item.SupportedEndpointTypes, constant.EndpointTypeImageGeneration) &&
 			!slices.Contains(item.SupportedEndpointTypes, constant.EndpointTypeOpenAIVideo) &&
 			!slices.Contains(item.SupportedEndpointTypes, constant.EndpointTypeAudioGeneration) {
@@ -102,6 +106,15 @@ func CanvasModelCatalog(c *gin.Context) {
 			item = catalogMappedOffer(item, channels[item.ModelName], p)
 		}
 		capabilities, parameters, plugins, tokenEstimate := canvasMediaCapabilities(generation, item.ModelName, item.Description, channels[item.ModelName])
+		var imageProtocols []string
+		if canvasGeminiImageAvailable(item.ModelName, channels[item.ModelName]) {
+			if slices.Contains(capabilities, "image") {
+				imageProtocols = []string{"canvas", "gemini"}
+			} else if len(capabilities) == 0 {
+				capabilities = []string{"image"}
+				imageProtocols = []string{"gemini"}
+			}
+		}
 		if len(capabilities) == 0 {
 			continue
 		}
@@ -110,7 +123,7 @@ func CanvasModelCatalog(c *gin.Context) {
 		entry := canvasCatalogModel{
 			ID: item.ModelName, DisplayName: item.DisplayName, Description: canvasCatalogDescription(item.Description), Tags: canvasCatalogTags(decoration), Icon: canvasModelIcon(family, item.Icon),
 			Family:       family,
-			Capabilities: capabilities, Parameters: parameters, Featured: decoration.Highlight,
+			Capabilities: capabilities, ImageProtocols: imageProtocols, Parameters: parameters, Featured: decoration.Highlight,
 		}
 		if slices.Contains(capabilities, "audio") {
 			entry.AudioOptions = canvasDocumentedAudioOptions(item.Description)
@@ -136,6 +149,23 @@ func CanvasModelCatalog(c *gin.Context) {
 		return cmp.Or(cmp.Compare(aPos, bPos), cmp.Compare(a.ID, b.ID))
 	})
 	c.JSON(http.StatusOK, gin.H{"success": true, "data": result})
+}
+
+func canvasGeminiImageModel(name string) bool {
+	return model_setting.IsGeminiModelSupportImagine(name) || strings.HasPrefix(strings.TrimPrefix(name, "gemini-"), "nano-banana-")
+}
+
+func canvasGeminiImageAvailable(name string, routes []*model.Channel) bool {
+	for _, route := range routes {
+		if route.Type != constant.ChannelTypeGemini {
+			continue
+		}
+		upstream, ok := canvasUpstreamModel(name, route)
+		if ok && canvasGeminiImageModel(upstream) {
+			return helper.HasModelBillingConfig(name)
+		}
+	}
+	return false
 }
 
 func canvasCatalogDescription(description string) string {
@@ -410,17 +440,25 @@ func canvasRouteContract(meta jsplugin.Meta, name, lookup, description, kind str
 	return params, nil
 }
 
-func canvasPluginVideoContract(meta jsplugin.Meta, name string, route *model.Channel) (jsplugin.ModelDefaults, int) {
+func canvasUpstreamModel(name string, route *model.Channel) (string, bool) {
 	if raw := route.GetModelMapping(); raw != "" && raw != "{}" {
 		var mapping map[string]string
 		if common.UnmarshalJsonStr(raw, &mapping) != nil {
-			return jsplugin.ModelDefaults{}, 0
+			return "", false
 		}
 		var cycle bool
 		name, cycle = model.FollowChannelModelMapping(mapping, name)
 		if cycle {
-			return jsplugin.ModelDefaults{}, 0
+			return "", false
 		}
+	}
+	return name, true
+}
+
+func canvasPluginVideoContract(meta jsplugin.Meta, name string, route *model.Channel) (jsplugin.ModelDefaults, int) {
+	name, ok := canvasUpstreamModel(name, route)
+	if !ok {
+		return jsplugin.ModelDefaults{}, 0
 	}
 	defaults, ok := meta.DefaultsForModel(name, strings.TrimPrefix(name, "lec-"))
 	if !ok {
