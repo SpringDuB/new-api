@@ -158,6 +158,11 @@ func canvasDocumentedParameters(description, kind string, imageReferenceLimit in
 				param.Min = 1
 			}
 			param.Inline = strings.Contains(note, "Base64 data URL")
+		case "background", "thinking_level":
+			// Optional image controls, not defaults for ordinary generations.
+			if kind != "image" || len(param.Values) == 0 {
+				continue
+			}
 		case "aspect_ratio", "resolution", "quality", "output_format":
 			if kind == "video" && name == "aspect_ratio" && len(param.Values) == 0 {
 				param.Values = canvasVideoPoolRatios(note)

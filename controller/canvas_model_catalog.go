@@ -408,6 +408,23 @@ func canvasRouteContract(meta jsplugin.Meta, name, lookup, description, kind str
 		}
 	}
 	params := canvasDocumentedParameters(description, kind, limit)
+	if kind == "image" && meta.Key == "lecapi" {
+		// A display description can be edited independently of the request
+		// contract. Both the public decoder and the mapped SKU must accept
+		// these optional controls before Canvas can offer layer generation.
+		controls := canvasDocumentedParameters(defaults.Description["en"], kind, limit)
+		if raw := route.GetModelMapping(); raw != "" && raw != "{}" {
+			mapped, _ := canvasPluginRouteDefaults(meta, name, route)
+			controls = canvasCommonParameters(controls, canvasDocumentedParameters(mapped.Description["en"], kind, limit))
+		}
+		for _, field := range []string{"background", "thinking_level"} {
+			if value, ok := controls[field]; ok {
+				params[field] = value
+			} else {
+				delete(params, field)
+			}
+		}
+	}
 	if len(defaults.ImageSpecs) != 0 && len(params) == 0 {
 		// A flat image form can represent ordinary generation, not a blend,
 		// upscale or a source-task action. Keep row-dependent bounds common.
@@ -455,12 +472,16 @@ func canvasUpstreamModel(name string, route *model.Channel) (string, bool) {
 	return name, true
 }
 
-func canvasPluginVideoContract(meta jsplugin.Meta, name string, route *model.Channel) (jsplugin.ModelDefaults, int) {
+func canvasPluginRouteDefaults(meta jsplugin.Meta, name string, route *model.Channel) (jsplugin.ModelDefaults, bool) {
 	name, ok := canvasUpstreamModel(name, route)
 	if !ok {
-		return jsplugin.ModelDefaults{}, 0
+		return jsplugin.ModelDefaults{}, false
 	}
-	defaults, ok := meta.DefaultsForModel(name, strings.TrimPrefix(name, "lec-"))
+	return meta.DefaultsForModel(name, strings.TrimPrefix(name, "lec-"))
+}
+
+func canvasPluginVideoContract(meta jsplugin.Meta, name string, route *model.Channel) (jsplugin.ModelDefaults, int) {
+	defaults, ok := canvasPluginRouteDefaults(meta, name, route)
 	if !ok {
 		return jsplugin.ModelDefaults{}, 0
 	}
