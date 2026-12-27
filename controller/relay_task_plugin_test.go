@@ -1253,6 +1253,7 @@ func TestMediaSubmissionErrors(t *testing.T) {
 		{"local quota", 403, "insufficient_user_quota", "private route", "insufficient_user_quota", "check_account", false},
 		{"provider quota", 403, "fail_to_fetch_task", `{"error":{"code":"insufficient_user_quota","message":"private route"}}`, "service_unavailable", "retry_later", true},
 		{"known limit", 400, "fail_to_fetch_task", `{"code":"InvalidParameter","message":"n must be 1","request_id":"private-id"}`, "invalid_image_count", "change_request", true},
+		{"unavailable reference image", 400, "fail_to_fetch_task", `{"code":"fail_to_fetch_task","message":"{\"code\":\"PROVIDER_REJECTED\",\"message\":\"第 1 张参考图无法下载：连接图片服务器失败。请确认图片地址可以公开访问，或换一个更稳定的图片地址\",\"data\":null,\"diagnostic\":{\"code\":\"PROVIDER_REJECTED\",\"phase\":\"PROVIDER_CREATE\"}}","data":null}`, "reference_unavailable", "change_request", true},
 		{"flat", 400, "fail_to_fetch_task", `{"error_code":"DataInspectionFailed","error_message":"private route"}`, "content_policy_violation", "change_request", true},
 		{"chained", 400, "fail_to_fetch_task", `{"error":{"code":"fail_to_fetch_task","message":"{\"code\":\"fail_to_fetch_task\",\"message\":\"{\\\"error_code\\\":\\\"VIDEO_CANVAS_MEDIA_COUNT_LIMIT\\\"}\"}"}}`, "reference_media_limit_exceeded", "change_request", true},
 		{"invalid field", 422, "fail_to_fetch_task", `{"error":{"code":"invalid_value","param":"seconds","metadata":{"cost":88}}}`, "invalid_duration", "change_request", true},
@@ -1300,6 +1301,8 @@ func TestMediaSubmissionErrors(t *testing.T) {
 				assert.NotEmpty(t, result.Error.Message)
 				assert.Equal(t, "req_local", result.RequestID)
 				assert.NotContains(t, rec.Body.String(), "private")
+				assert.NotContains(t, rec.Body.String(), "无法下载")
+				assert.NotContains(t, rec.Body.String(), "PROVIDER_REJECTED")
 				assert.NotContains(t, rec.Body.String(), "metadata")
 				assert.NotContains(t, rec.Body.String(), "status_url")
 				if tc.status >= 500 {

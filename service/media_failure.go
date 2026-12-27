@@ -142,6 +142,12 @@ func upstreamMediaFailure(code, kind, message, param string) string {
 		code = kind
 	}
 	message = strings.TrimSpace(message)
+	// LecAPI may wrap a failed reference-image download in a generic
+	// PROVIDER_REJECTED envelope. Match the stable, user-actionable phrase and
+	// return our fixed message instead of exposing provider diagnostics.
+	if code == "provider_rejected" && strings.Contains(message, "张参考图无法下载：连接图片服务器失败。请确认图片地址可以公开访问") {
+		return "reference_unavailable"
+	}
 	// Pricing/configuration details can contain the provider's model alias,
 	// identifiers and balances. Only this explicit constraint is actionable.
 	if (code == "model_price_error" || code == "invalid_request") && strings.HasPrefix(message, "unsupported image resolution for user quality pricing:") {

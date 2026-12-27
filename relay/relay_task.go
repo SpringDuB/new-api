@@ -409,6 +409,12 @@ func RelayTaskSubmit(c *gin.Context, info *relaycommon.RelayInfo) (_ *TaskSubmit
 				failure.NoRetry = true
 				return nil, failure
 			}
+			if reason := service.MediaFailureFromResponse(reply.Body); reason != "" {
+				return nil, &dto.TaskError{
+					Code: "fail_to_fetch_task", Message: http.StatusText(reply.Status), StatusCode: reply.Status,
+					MediaFailure: reason, NoRetry: true,
+				}
+			}
 			return nil, &dto.TaskError{
 				Code: "fail_to_fetch_task", Message: http.StatusText(reply.Status), StatusCode: reply.Status,
 				UpstreamReply: reply, NoRetry: true,

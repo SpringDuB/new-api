@@ -672,6 +672,59 @@ export function parseTaskResult() { return {status:"SUCCESS"}; }
 	}
 }
 
+func TestRelayTaskSubmitNormalizesKnownNativeArkVideoFailure(t *testing.T) {
+	service.InitHttpClient()
+	const source = `
+export const meta = {apiVersion:1,key:"doubao",name:"Doubao Test",version:"1.0.0",author:{name:"Test"},models:["declared-model"],fetchMode:"per_task"};
+export function buildSubmitRequest(ctx) { return {url: ctx.baseUrl+"/submit", method:"POST", body:{prompt:"test"}, action:"text_to_video"}; }
+export function parseSubmitResponse(ctx, response) { return {taskId: response.body.id}; }
+export function buildQueryRequest(ctx) { return {url: ctx.baseUrl+"/query"}; }
+export function parseTaskResult() { return {status:"SUCCESS"}; }
+`
+	const providerError = `{"code":"fail_to_fetch_task","message":"{\"code\":\"PROVIDER_REJECTED\",\"message\":\"第 1 张参考图无法下载：连接图片服务器失败。请确认图片地址可以公开访问，或换一个更稳定的图片地址\",\"data\":null,\"diagnostic\":{\"code\":\"PROVIDER_REJECTED\",\"phase\":\"PROVIDER_CREATE\"}}","data":null}`
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusBadRequest)
+		_, _ = w.Write([]byte(providerError))
+	}))
+	defer server.Close()
+
+	saveBillingConfig(t)
+	require.NoError(t, config.GlobalConfig.LoadFromDB(map[string]string{
+		"billing_setting.billing_mode": `{"declared-model":"tiered_expr"}`,
+		"billing_setting.billing_expr": `{"declared-model":"tier(\"flat\", 3)"}`,
+	}))
+	plugin, err := pluginruntime.NewRegistry().RegisterFactory(source, pluginruntime.Options{Key: "doubao"})
+	require.NoError(t, err)
+	c, info := newTaskSubmitContext(t, "declared-model", "")
+	common.SetContextKey(c, constant.ContextKeyChannelBaseUrl, server.URL)
+	c.Set("group", "default")
+	c.Set(pluginruntime.ContextKeyPinnedPlugin, pluginruntime.PinnedPlugin{Plugin: plugin})
+	c.Set(pluginruntime.ContextKeyPinnedRoute, pluginruntime.PinnedRoute{
+		Plugin: plugin,
+		Route:  pluginruntime.Route{Type: pluginruntime.RouteTypeSubmit, Method: http.MethodPost, Path: "/api/v3/contents/generations/tasks"},
+	})
+	c.Set(pluginruntime.ContextKeyRouteRequest, pluginruntime.RouteRequestContext{
+		Path: "/api/v3/contents/generations/tasks", Method: http.MethodPost,
+		Body:     map[string]any{"model": "declared-model", "prompt": "test"},
+		BodyText: []byte(`{"model":"declared-model","prompt":"test"}`),
+	})
+	c.Set("task_request", map[string]any{"model": "declared-model", "prompt": "test"})
+	info.UserGroup, info.UsingGroup = "default", "default"
+	info.OriginModelName = "declared-model"
+	info.Billing = &imageReservation{limit: 1 << 30}
+
+	result, taskErr := RelayTaskSubmit(c, info)
+	require.Nil(t, result)
+	require.NotNil(t, taskErr)
+	assert.Equal(t, "fail_to_fetch_task", taskErr.Code)
+	assert.Equal(t, http.StatusText(http.StatusBadRequest), taskErr.Message, "native Ark errors should reach the normalization branch")
+	assert.Equal(t, "reference_unavailable", taskErr.MediaFailure)
+	assert.Nil(t, taskErr.UpstreamReply, "recognized media failures should use the safe host error response")
+	assert.True(t, taskErr.NoRetry)
+	assert.True(t, taskErr.UpstreamSubmit)
+}
+
 // A retry prices the plugin it lands on from scratch and holds that price
 // before the upstream sees the request. Plugin A fails upstream on the first
 // attempt; the retry runs on plugin B, pinned the way
