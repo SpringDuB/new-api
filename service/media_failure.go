@@ -395,6 +395,11 @@ func SubmissionMediaFailure(err *dto.TaskError, fallback string) string {
 	return fallback
 }
 
+func IsMediaRequestChangeFailure(reason string) bool {
+	failure, known := mediaErrors[reason]
+	return known && failure.Action == "change_request"
+}
+
 // RecordTaskMediaFailure runs before the winning status write. FailReason is
 // preserved for diagnostics and existing provider health classification.
 func RecordTaskMediaFailure(task *model.Task, result *relaycommon.TaskInfo) {

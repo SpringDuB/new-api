@@ -1329,6 +1329,17 @@ func TestKnownMediaFailureUsesMediaResponseWithoutTaskAction(t *testing.T) {
 	assert.NotContains(t, rec.Body.String(), "provider detail")
 }
 
+func TestTaskRetryStopsOnClassifiedMediaRequestFailure(t *testing.T) {
+	rec := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(rec)
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/videos", nil)
+	decision := decideTaskRetry(c, &dto.TaskError{
+		Code: "fail_to_fetch_task", MediaFailure: "invalid_seconds", StatusCode: http.StatusUnprocessableEntity, UpstreamSubmit: true,
+	}, 3)
+
+	assert.Equal(t, service.PolicyDecision{Action: "stop", Reason: "media_request_rejected", Source: "system"}, decision)
+}
+
 func TestMediaFailureReceiptsDatabase(t *testing.T) {
 	db, dialect := openTaskDialectDatabase(t, &model.Task{})
 	originalDB, main, log := model.DB, common.MainDatabaseType(), common.LogDatabaseType()
