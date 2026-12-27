@@ -722,6 +722,49 @@ func TestOpenaiImageStreamHandlerRecordsUpstreamErrorEvent(t *testing.T) {
 	require.NotContains(t, recorder.Body.String(), "stream ID 77")
 }
 
+func TestOpenAIImageErrorEnvelopes(t *testing.T) {
+	oldTimeout := constant.StreamingTimeout
+	constant.StreamingTimeout = 30
+	t.Cleanup(func() { constant.StreamingTimeout = oldTimeout })
+	for _, body := range []string{
+		`{"error":{"code":"invalid_image_size","message":"private"}}`,
+		`{"error_code":"unknown_provider_code","error_message":"private"}`,
+		`{"data":{"error":{"message":"private"}}}`,
+		`{"data":[{"error":{"code":"invalid_image_size","message":"private"}}]}`,
+	} {
+		c, rec, resp, info := newImageTestContext(t, body, "application/json", false)
+		usage, err := OpenaiImageHandler(c, info, resp)
+		require.NotNil(t, err, body)
+		assert.Nil(t, usage)
+		assert.Empty(t, rec.Body.String())
+	}
+	for _, tc := range []struct{ body, contentType string }{
+		{`{"error":null,"error_code":0,"data":[{"url":"https://example.org/good.png","error":null}]}`, "application/json"},
+		{`{"error":{"message":"private"},"metadata":"private","data":[{"url":"https://example.org/good.png","error":{"message":"private"},"metadata":"private"}]}`, "application/json"},
+		{`data: {"type":"image_generation.completed","url":"https://example.org/good.png","error":{"message":"private"},"metadata":"private"}
+
+data: [DONE]
+
+`, "text/event-stream"},
+	} {
+		stream := tc.contentType == "text/event-stream"
+		c, rec, resp, info := newImageTestContext(t, tc.body, tc.contentType, stream)
+		handler := OpenaiImageHandler
+		if stream {
+			handler = OpenaiImageStreamHandler
+		}
+		usage, err := handler(c, info, resp)
+		require.Nil(t, err)
+		require.NotNil(t, usage)
+		assert.Contains(t, rec.Body.String(), "good.png")
+		assert.NotContains(t, rec.Body.String(), "private")
+		if stream {
+			assert.Contains(t, rec.Body.String(), "event: image_generation.completed")
+			assert.Equal(t, 1, strings.Count(rec.Body.String(), "data: [DONE]"))
+		}
+	}
+}
+
 func TestOpenAIImagePartialFailureKeepsOutputAndCount(t *testing.T) {
 	const body = `{"data":[{"url":"https://example.org/good.png"},{"error":{"code":"OutputImageSensitiveContentDetected","message":"private-url"},"metadata":"private-cost"}]}`
 	for _, stream := range []bool{false, true} {

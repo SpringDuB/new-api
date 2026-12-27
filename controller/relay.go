@@ -856,7 +856,7 @@ func presentTaskSubmission(c *gin.Context, outcome *taskSubmissionOutcome) {
 	pinned, _ := pinnedValue.(pluginruntime.PinnedEndpoint)
 	openAIVideoCreate := pinned.Protocol == "openai_video" && pinned.Operation.Name == "create"
 	if (openAIVideoCreate || service.IsVideoTask(outcome.Task.Action)) && service.TaskUsesPublicVideoReceipt(outcome.Task) {
-		response, err := service.BuildPublicVideoTask(c.Request.Context(), outcome.Task)
+		response, err := service.VideoTaskReceipt(c, outcome.Task)
 		if err != nil {
 			// Preserve the completed task receipt. Clients retrieve the media from
 			// the gateway content route, which can proxy the provider result if OSS
@@ -866,14 +866,12 @@ func presentTaskSubmission(c *gin.Context, outcome *taskSubmissionOutcome) {
 		if !openAIVideoCreate {
 			response.TaskID = response.ID
 		}
-		response.Error, response.RequestID = service.MediaReceiptError(c, outcome.Task, "video_generation_failed")
 		c.Header("Cache-Control", "private, no-store")
 		c.JSON(http.StatusOK, response)
 		return
 	}
 	if (c.GetBool(pluginruntime.ContextKeyPrivateSubmitStream) || service.TaskArtifactStorageRequired()) && model.IsImageTaskAction(outcome.Task.Action) {
-		response, err := service.BuildPublicImageTask(c.Request.Context(), outcome.Task)
-		response.Error, response.RequestID = service.MediaReceiptError(c, outcome.Task, "image_generation_failed")
+		response, err := service.ImageTaskReceipt(c, outcome.Task)
 		if archive := outcome.Task.PrivateData.ArtifactArchive; outcome.Task.PrivateData.ResultDiscarded && archive != nil {
 			c.Set(imageDeliveryManifestContextKey, imageDeliveryManifest{taskID: outcome.Task.TaskID, archive: *archive})
 		}
@@ -926,13 +924,21 @@ func presentTaskSubmission(c *gin.Context, outcome *taskSubmissionOutcome) {
 		createdAt = outcome.Task.SubmitTime
 	}
 	diagnostics.present(outcome.Task, "host_fallback")
-	c.JSON(http.StatusOK, map[string]any{
+	response := gin.H{
 		"id":         outcome.Task.TaskID,
 		"task_id":    outcome.Task.TaskID,
 		"status":     "queued",
 		"model":      outcome.RelayInfo.OriginModelName,
 		"created_at": createdAt,
-	})
+	}
+	if outcome.Task.Status == model.TaskStatusFailure && service.IsGeneratedMediaTask(outcome.Task.Action) {
+		failure, id := service.MediaReceiptError(c, outcome.Task, mediaTaskFallback(outcome.Task))
+		response["status"], response["error"] = "failed", failure
+		if id != "" {
+			response["request_id"] = id
+		}
+	}
+	c.JSON(http.StatusOK, response)
 }
 
 func respondTaskSubmissionError(c *gin.Context, taskErr *taskdto.TaskError) {

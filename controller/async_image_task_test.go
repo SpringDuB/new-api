@@ -567,6 +567,35 @@ func TestGetAsyncImageTaskFollowsLinkedUpstreamTask(t *testing.T) {
 	require.Equal(t, "completed", response.Status)
 	require.Len(t, response.Data, 1)
 	assert.Contains(t, response.Data[0].URL, "/v1/tasks/"+wrapper.TaskID+"/artifacts/outer-image/content")
+
+	// A timed-out wait does not determine the linked generation outcome.
+	wrapper.Status = model.TaskStatusFailure
+	wrapper.PrivateData.ImageArtifacts = nil
+	wrapper.PrivateData.MediaFailure = "task_timeout"
+	require.NoError(t, model.DB.Save(wrapper).Error)
+	source.Status = model.TaskStatusFailure
+	source.PrivateData.MediaFailure = "reference_unavailable"
+	require.NoError(t, model.DB.Save(source).Error)
+	for _, tc := range []struct {
+		path    string
+		handler gin.HandlerFunc
+	}{
+		{"/v1/images/tasks/" + wrapper.TaskID, GetAsyncImageTask},
+		{"/v1/tasks/" + wrapper.TaskID, GetTask},
+		{"/v1/tasks/" + wrapper.TaskID + "/artifacts", GetTaskArtifacts},
+	} {
+		rec := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(rec)
+		c.Request = httptest.NewRequest(http.MethodGet, tc.path, nil)
+		c.Params = gin.Params{{Key: "task_id", Value: wrapper.TaskID}, {Key: "key", Value: wrapper.TaskID}}
+		c.Set("id", wrapper.UserId)
+		tc.handler(c)
+		require.Equal(t, http.StatusOK, rec.Code)
+		assert.Contains(t, rec.Body.String(), wrapper.TaskID)
+		assert.NotContains(t, rec.Body.String(), source.TaskID)
+		assert.Contains(t, rec.Body.String(), `"code":"reference_unavailable"`)
+		assert.NotContains(t, rec.Body.String(), `"action":"poll"`)
+	}
 }
 
 func TestAsyncImageTaskBillingPersistenceDatabase(t *testing.T) {

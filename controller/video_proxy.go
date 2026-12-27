@@ -84,7 +84,7 @@ func VideoProxy(c *gin.Context) {
 		videoProxyError(c, http.StatusNotFound, "invalid_request_error", "Task not found")
 		return
 	}
-	if writeFailedMediaTask(c, task) {
+	if writeFailedMediaTask(c, task, http.StatusBadRequest) {
 		return
 	}
 	if task.Status != model.TaskStatusSuccess {

@@ -27,6 +27,7 @@ import (
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	relayconstant "github.com/QuantumNous/new-api/relay/constant"
 	"github.com/QuantumNous/new-api/service"
+	"github.com/QuantumNous/new-api/setting/system_setting"
 	"github.com/QuantumNous/new-api/types"
 	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
@@ -1296,7 +1297,8 @@ func TestMediaFailureReceiptsDatabase(t *testing.T) {
 			{"/v1/tasks/task_receipt", GetTask, 200},
 			{"/v1/videos/task_receipt", func(c *gin.Context) { require.Nil(t, relay.RelayTaskFetch(c, relayconstant.RelayModeVideoFetchByID)) }, 200},
 			{"/v1/videos/task_receipt/content", VideoProxy, 400},
-			{"/v1/tasks/task_receipt/artifacts/video/content", TaskArtifactContent, 400},
+			{"/v1/tasks/task_receipt/artifacts", GetTaskArtifacts, 200},
+			{"/v1/tasks/task_receipt/artifacts/video/content", TaskArtifactContent, 409},
 		} {
 			rec := httptest.NewRecorder()
 			c, _ := gin.CreateTestContext(rec)
@@ -1350,4 +1352,37 @@ func TestMediaFailureReceiptsDatabase(t *testing.T) {
 	image, err = service.BuildPublicImageTask(t.Context(), &legacy)
 	require.NoError(t, err)
 	assert.Nil(t, image.Error)
+
+	// The worker stores only the index and the stable key. A subsequent read
+	// must localize the reason without losing the already available image.
+	previousAddress := system_setting.TaskPublicAddress
+	system_setting.TaskPublicAddress = "https://gateway.example"
+	t.Cleanup(func() { system_setting.TaskPublicAddress = previousAddress })
+	partial := &model.Task{
+		TaskID: "task_partial", UserId: task.UserId, Action: asyncImageAction, Platform: constant.TaskPlatformAsyncImage,
+		Status: model.TaskStatusSuccess, Progress: "100%", FinishTime: time.Now().Unix(),
+		PrivateData: model.TaskPrivateData{
+			ImageItemFailures: []model.ImageItemFailure{{Index: 1, Reason: "invalid_image_size"}},
+			ImageArtifacts:    []model.TaskImageArtifact{{Key: "image-1", Stored: true, MimeType: "image/png"}},
+		},
+	}
+	require.NoError(t, db.Create(partial).Error)
+	rec := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(rec)
+	c.Request = httptest.NewRequest(http.MethodGet, "/v1/images/tasks/"+partial.TaskID, nil)
+	c.Request.Header.Set("Accept-Language", "zh-CN")
+	c.Set("id", partial.UserId)
+	c.Params = gin.Params{{Key: "task_id", Value: partial.TaskID}}
+	GetAsyncImageTask(c)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	var response asyncImageTaskResponse
+	require.NoError(t, common.Unmarshal(rec.Body.Bytes(), &response))
+	require.Equal(t, "completed", response.Status)
+	require.Len(t, response.Data, 1)
+	require.Len(t, response.ImageErrors, 1)
+	assert.Nil(t, response.Error)
+	assert.Equal(t, 1, response.ImageErrors[0].Index)
+	require.NotNil(t, response.ImageErrors[0].Error)
+	assert.Equal(t, "invalid_image_size", response.ImageErrors[0].Error.Code)
+	assert.Contains(t, response.ImageErrors[0].Error.Message, "尺寸")
 }

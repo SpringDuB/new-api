@@ -566,13 +566,12 @@ func videoFetchByIDRespBodyBuilder(c *gin.Context) (respBody []byte, taskResp *d
 		if originTask.Status != model.TaskStatusSuccess && originTask.Status != model.TaskStatusFailure {
 			tryRealtimeFetch(originTask, true)
 		}
-		response, err := service.BuildPublicVideoTask(c.Request.Context(), originTask)
+		response, err := service.VideoTaskReceipt(c, originTask)
 		if err != nil {
 			// Keep the task terminal state visible. The content endpoint performs
 			// the guarded upstream proxy fallback if archival cannot serve the video.
 			logger.LogTaskArtifactFailure(c.Request.Context(), originTask.TaskID, "delivery_proxy_fallback", 0)
 		}
-		response.Error, response.RequestID = service.MediaReceiptError(c, originTask, "video_generation_failed")
 		c.Header("Cache-Control", "private, no-store")
 		if isOpenAIVideoAPI {
 			respBody, err = common.Marshal(response)
@@ -668,9 +667,7 @@ func tryRealtimeFetch(task *model.Task, isOpenAIVideoAPI bool) []byte {
 	if finished && snap.Status != model.TaskStatusSuccess && snap.Status != model.TaskStatusFailure {
 		// Finishing a task settles or refunds it. Let the poller record the
 		// final status, as it does for every other task, so that happens once.
-		upstreamID := task.GetUpstreamTaskID()
-		_ = service.UpdateVideoTasks(context.Background(), task.Platform,
-			map[int][]string{task.ChannelId: {upstreamID}}, map[string]*model.Task{upstreamID: task})
+		_ = service.PollMediaTask(context.Background(), task)
 	} else {
 		// 将上游最新状态更新到 task
 		if ti.Status != "" {

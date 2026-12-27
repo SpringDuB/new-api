@@ -1129,30 +1129,69 @@ func TestLecAPIPollingRequiresFiveMissingResults(t *testing.T) {
 	assert.Equal(t, "replacement-upstream-task", task.GetUpstreamTaskID())
 }
 
+func TestMediaPollReturnsWinnerAfterConcurrentCompletion(t *testing.T) {
+	truncate(t)
+	ch := &model.Channel{Id: 512, Type: constant.ChannelTypeKling, Name: "poll", Key: "sk-test", Status: common.ChannelStatusEnabled}
+	require.NoError(t, model.DB.Create(ch).Error)
+	task := &model.Task{
+		TaskID: "task_concurrent_poll", UserId: 512, ChannelId: ch.Id, Platform: "kling",
+		Status: model.TaskStatusInProgress, Action: constant.TaskActionTextToVideo,
+		PrivateData: model.TaskPrivateData{UpstreamTaskID: "upstream_concurrent_poll"},
+	}
+	require.NoError(t, model.DB.Create(task).Error)
+	stale := *task
+	task.Status = model.TaskStatusSuccess
+	task.Progress = "100%"
+	won, err := task.UpdateWithStatus(model.TaskStatusInProgress)
+	require.NoError(t, err)
+	require.True(t, won)
+	previousFactory := GetTaskAdaptorFunc
+	GetTaskAdaptorFunc = func(constant.TaskPlatform) TaskPollingAdaptor {
+		return &scriptedPollingAdaptor{parse: &relaycommon.TaskInfo{Status: model.TaskStatusFailure, UpstreamErrorCode: "invalid_duration"}}
+	}
+	t.Cleanup(func() { GetTaskAdaptorFunc = previousFactory })
+
+	require.NoError(t, PollMediaTask(t.Context(), &stale))
+	assert.EqualValues(t, model.TaskStatusSuccess, stale.Status)
+	assert.Equal(t, "100%", stale.Progress)
+	assert.Empty(t, stale.FailReason)
+	assert.Zero(t, countLogs(t))
+}
+
 func TestUpdateVideoSingleTaskPollClassification(t *testing.T) {
 	testCases := []struct {
-		name          string
-		statusCode    int
-		fetchErr      error
-		parse         *relaycommon.TaskInfo
-		parseErr      error
-		priorFailures int
-		priorState    string
-		maxFailures   int
-		wantStatus    model.TaskStatus
-		wantFailures  int
-		wantRefund    bool
-		wantReason    string
-		wantState     string
-		wantUnchanged bool
+		name           string
+		wantPublicCode string
+		statusCode     int
+		fetchErr       error
+		parse          *relaycommon.TaskInfo
+		parseErr       error
+		priorFailures  int
+		priorState     string
+		maxFailures    int
+		wantStatus     model.TaskStatus
+		wantFailures   int
+		wantRefund     bool
+		wantReason     string
+		wantState      string
+		wantUnchanged  bool
 	}{
 		{
-			name:          "404 fails immediately and refunds",
-			statusCode:    http.StatusNotFound,
-			wantStatus:    model.TaskStatusFailure,
-			wantRefund:    true,
-			wantReason:    "Upstream task not found",
-			wantUnchanged: false,
+			name:           "rejected media keeps its public error after refund",
+			statusCode:     http.StatusOK,
+			parse:          &relaycommon.TaskInfo{Status: model.TaskStatusFailure, UpstreamErrorCode: "VIDEO_CANVAS_MEDIA_COUNT_LIMIT", Reason: "private diagnostic"},
+			wantStatus:     model.TaskStatusFailure,
+			wantRefund:     true,
+			wantPublicCode: "reference_media_limit_exceeded",
+		},
+		{
+			name:           "404 fails immediately and refunds",
+			wantPublicCode: "task_status_unavailable",
+			statusCode:     http.StatusNotFound,
+			wantStatus:     model.TaskStatusFailure,
+			wantRefund:     true,
+			wantReason:     "Upstream task not found",
+			wantUnchanged:  false,
 		},
 		{
 			name:          "401 increments without changing status",
@@ -1162,14 +1201,15 @@ func TestUpdateVideoSingleTaskPollClassification(t *testing.T) {
 			wantUnchanged: true,
 		},
 		{
-			name:          "429 reaches threshold and refunds",
-			statusCode:    http.StatusTooManyRequests,
-			priorFailures: 2,
-			maxFailures:   3,
-			wantStatus:    model.TaskStatusFailure,
-			wantFailures:  3,
-			wantRefund:    true,
-			wantReason:    "Failed to query the upstream task status",
+			name:           "429 reaches threshold and refunds",
+			wantPublicCode: "task_status_unavailable",
+			statusCode:     http.StatusTooManyRequests,
+			priorFailures:  2,
+			maxFailures:    3,
+			wantStatus:     model.TaskStatusFailure,
+			wantFailures:   3,
+			wantRefund:     true,
+			wantReason:     "Failed to query the upstream task status",
 		},
 		{
 			name:          "UNKNOWN increments",
@@ -1233,6 +1273,7 @@ func TestUpdateVideoSingleTaskPollClassification(t *testing.T) {
 
 			task := makeTask(userID, channelID, preConsumed, tokenID, BillingSourceWallet, 0)
 			task.TaskID = "task_poll_class"
+			task.Action = constant.TaskActionTextToVideo
 			task.PrivateData.UpstreamTaskID = "upstream_poll_class"
 			task.PrivateData.PollFailures = testCase.priorFailures
 			if testCase.priorState != "" {
@@ -1249,6 +1290,14 @@ func TestUpdateVideoSingleTaskPollClassification(t *testing.T) {
 			require.NoError(t, model.DB.First(&persisted, task.ID).Error)
 			assert.EqualValues(t, testCase.wantStatus, persisted.Status)
 			assert.Equal(t, testCase.wantFailures, persisted.PrivateData.PollFailures)
+			failure, _ := MediaReceiptError(nil, &persisted, "video_generation_failed")
+			if testCase.wantPublicCode != "" {
+				require.NotNil(t, failure)
+				assert.Equal(t, testCase.wantPublicCode, failure.Code)
+				assert.NotContains(t, failure.Message, "private")
+			} else {
+				assert.Nil(t, failure)
+			}
 			if testCase.wantUnchanged {
 				assert.Empty(t, persisted.FailReason)
 			}

@@ -1554,6 +1554,9 @@ func (a *TaskAdaptor) ConvertToOpenAIVideo(task *model.Task) ([]byte, error) {
 	if !claimed {
 		return nil, fmt.Errorf("plugin does not claim openai_video")
 	}
+	if task.Status == model.TaskStatusFailure && (service.IsVideoTask(task.Action) || service.TaskMediaFailure(task) != "") {
+		return common.Marshal(service.PublicUpstreamVideoTask(task, false))
+	}
 	view, err := service.BuildTaskPluginDeliveryView(context.Background(), task)
 	if err != nil {
 		return nil, err
@@ -1576,9 +1579,6 @@ func (a *TaskAdaptor) ConvertToOpenAIVideo(task *model.Task) ([]byte, error) {
 	// Keep provider extensions intact while the host owns the public task's
 	// identity and lifecycle, including completion timestamps after settlement.
 	host := task.ToOpenAIVideo()
-	if task.Status == model.TaskStatusFailure && (service.IsVideoTask(task.Action) || service.TaskMediaFailure(task) != "") {
-		return common.Marshal(service.PublicUpstreamVideoTask(task, false))
-	}
 	rendered["id"] = host.ID
 	rendered["object"] = host.Object
 	delete(rendered, "task_id")

@@ -15,9 +15,6 @@ import (
 )
 
 func mediaTaskFallback(task *model.Task) string {
-	if reason := service.TaskMediaFailure(task); reason != "" {
-		return reason
-	}
 	if model.IsImageTaskAction(task.Action) {
 		return "image_generation_failed"
 	}
@@ -25,11 +22,15 @@ func mediaTaskFallback(task *model.Task) string {
 }
 
 // Signed artifact links retain their existing indistinguishable 404 response.
-func writeFailedMediaTask(c *gin.Context, task *model.Task) bool {
+func writeFailedMediaTask(c *gin.Context, task *model.Task, status int) bool {
 	if task.Status != model.TaskStatusFailure || !service.IsGeneratedMediaTask(task.Action) || middleware.IsTaskArtifactAccess(c) {
 		return false
 	}
-	writeMediaError(c, http.StatusBadRequest, mediaTaskFallback(task), nil)
+	reason := service.TaskMediaFailure(task)
+	if reason == "" {
+		reason = mediaTaskFallback(task)
+	}
+	writeMediaError(c, status, reason, nil)
 	return true
 }
 

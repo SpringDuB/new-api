@@ -27,7 +27,18 @@ type ImageItemError struct {
 
 func ImageItemErrors(c *gin.Context) []ImageItemError {
 	value, _ := c.Get(ImageItemErrorsContextKey)
-	failures, _ := value.([]ImageItemError)
+	items, _ := value.([]model.ImageItemFailure)
+	return PublicImageItemErrors(c, items)
+}
+
+func PublicImageItemErrors(c *gin.Context, items []model.ImageItemFailure) []ImageItemError {
+	if len(items) == 0 {
+		return nil
+	}
+	failures := make([]ImageItemError, 0, len(items))
+	for _, item := range items {
+		failures = append(failures, ImageItemError{Index: item.Index, Error: PublicMediaError(c, item.Reason)})
+	}
 	return failures
 }
 
@@ -85,6 +96,9 @@ func PublicMediaError(c *gin.Context, reason string) *relaydto.MediaError {
 // and numeric provider-specific codes say nothing about the caller's account.
 func upstreamMediaFailure(code, kind, message, param string) string {
 	if policy := common.MediaPolicyFailureCode(code, message); policy != "" {
+		return policy
+	}
+	if policy := common.MediaPolicyFailureCode(kind, ""); policy != "" {
 		return policy
 	}
 	if code == "" || code == "unknown_error" {
@@ -282,6 +296,11 @@ func RecordTaskMediaFailure(task *model.Task, result *relaycommon.TaskInfo) {
 func TaskMediaFailure(task *model.Task) string {
 	if task.Status != model.TaskStatusFailure && task.Status != model.TaskStatusSubmitFailed {
 		return ""
+	}
+	if task.PrivateData.MediaFailure == "task_timeout" {
+		// A linked async source can disappear after its retention window.
+		// A failed receipt cannot promise that polling will recover it.
+		return "task_status_unavailable"
 	}
 	if reason := task.PrivateData.MediaFailure; mediaErrors[reason].Code != "" {
 		return reason

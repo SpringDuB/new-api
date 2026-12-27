@@ -37,21 +37,23 @@ type asyncImageTaskContextKey struct{}
 type asyncImageResultContextKey struct{}
 
 type asyncImageRunResult struct {
-	MediaFailure string
-	ChannelID    int
-	Model        string
-	Quota        int
+	ImageItemFailures []model.ImageItemFailure
+	MediaFailure      string
+	ChannelID         int
+	Model             string
+	Quota             int
 }
 
 type asyncImageTaskResponse struct {
-	ID        string               `json:"id"`
-	Object    string               `json:"object"`
-	Status    string               `json:"status"`
-	CreatedAt int64                `json:"created_at"`
-	Progress  string               `json:"progress,omitempty"`
-	RequestID string               `json:"request_id,omitempty"`
-	Error     *relaydto.MediaError `json:"error,omitempty"`
-	Data      []asyncImageTaskData `json:"data,omitempty"`
+	ImageErrors []service.ImageItemError `json:"image_errors,omitempty"`
+	ID          string                   `json:"id"`
+	Object      string                   `json:"object"`
+	Status      string                   `json:"status"`
+	CreatedAt   int64                    `json:"created_at"`
+	Progress    string                   `json:"progress,omitempty"`
+	RequestID   string                   `json:"request_id,omitempty"`
+	Error       *relaydto.MediaError     `json:"error,omitempty"`
+	Data        []asyncImageTaskData     `json:"data,omitempty"`
 }
 
 type asyncImageTaskData struct {
@@ -174,7 +176,8 @@ func CreateAsyncImageTask(c *gin.Context) {
 // Follow generation on the durable source, but never turn a failed outer
 // delivery into a successful receipt with no artifacts.
 func imageTaskForReceipt(task *model.Task) (*model.Task, error) {
-	if task.PrivateData.AsyncImageSourceTaskID == "" || task.Status == model.TaskStatusSuccess && len(hostImageTaskArtifacts(task)) > 0 ||
+	if task.Platform != constant.TaskPlatformAsyncImage || task.PrivateData.AsyncImageSourceTaskID == "" ||
+		task.Status == model.TaskStatusSuccess && len(hostImageTaskArtifacts(task)) > 0 ||
 		task.PrivateData.MediaFailure == "image_delivery_failed" {
 		return task, nil
 	}
@@ -214,6 +217,7 @@ func GetAsyncImageTask(c *gin.Context) {
 			writeTaskArtifactError(c, http.StatusGone, "artifact_expired", "Task media expired")
 			return
 		}
+		response.ImageErrors = service.PublicImageItemErrors(c, responseTask.PrivateData.ImageItemFailures)
 		artifacts := hostImageTaskArtifacts(responseTask)
 		if len(artifacts) == 0 {
 			artifacts, err = projectTaskArtifacts(responseTask)
@@ -376,6 +380,7 @@ func processAsyncImageTaskWithHandler(ctx context.Context, task *model.Task, han
 		}
 		task.PrivateData.ImageArtifacts = artifacts
 	}
+	task.PrivateData.ImageItemFailures = result.ImageItemFailures
 	task.ChannelId = result.ChannelID
 	if result.Model != "" {
 		task.Properties.UpstreamModelName = result.Model
@@ -500,6 +505,8 @@ func asyncImageRelayHandler() http.Handler {
 				c.Next()
 				if result, ok := c.Request.Context().Value(asyncImageResultContextKey{}).(*asyncImageRunResult); ok {
 					result.MediaFailure = c.GetString(service.MediaFailureContextKey)
+					items, _ := c.Get(service.ImageItemErrorsContextKey)
+					result.ImageItemFailures, _ = items.([]model.ImageItemFailure)
 				}
 			},
 			middleware.RouteTag("relay"),

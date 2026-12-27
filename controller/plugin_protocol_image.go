@@ -107,6 +107,7 @@ func serveTaskPluginImageProtocol(c *gin.Context, pinned pluginruntime.PinnedEnd
 		if taskErr = waitTaskPluginImageTask(c, task, deps); taskErr != nil {
 			if c.Request.Context().Err() == nil {
 				if taskErr.Code == "task_timeout" {
+					service.RecordRequestPolicyTermination(c, taskSubmissionAPIError(taskErr))
 					writeMediaError(c, taskErr.StatusCode, "task_timeout", task)
 					return
 				}
@@ -126,26 +127,26 @@ func serveTaskPluginImageProtocol(c *gin.Context, pinned pluginruntime.PinnedEnd
 	view, err := service.BuildTaskPluginView(task)
 	if err != nil {
 		logger.LogError(c, common.LogText("build task protocol view failed: %s", err.Error()))
-		respondPluginProtocolError(c, http.StatusInternalServerError, "task_protocol_error", "Task protocol request failed")
+		writeMediaError(c, http.StatusInternalServerError, "image_delivery_failed", task)
 		return
 	}
 	viewValue, err := taskPluginProtocolJSONValue(view)
 	if err != nil {
 		logger.LogError(c, common.LogText("encode task protocol view failed: %s", err.Error()))
-		respondPluginProtocolError(c, http.StatusInternalServerError, "task_protocol_error", "Task protocol request failed")
+		writeMediaError(c, http.StatusInternalServerError, "image_delivery_failed", task)
 		return
 	}
 	payload, err := pinned.Plugin.Engine.CallPathWithAdmissionTimeout(c.Request.Context(), deps.admissionTimeout, "protocols", []string{pinned.Protocol, "render"}, protocolRequest.JSValue(), viewValue)
 	if err != nil {
 		logger.LogError(c, common.LogText("task protocol image render hook failed: %s", err.Error()))
-		respondPluginProtocolError(c, http.StatusInternalServerError, "task_protocol_error", "Task protocol request failed")
+		writeMediaError(c, http.StatusInternalServerError, "image_delivery_failed", task)
 		return
 	}
 	response, ok := payload.(map[string]any)
 	_, hasData := response["data"].([]any)
 	if !ok || !hasData {
 		logger.LogError(c, common.LogText("task protocol image render hook must return an object with a data array"))
-		respondPluginProtocolError(c, http.StatusInternalServerError, "task_protocol_error", "Task protocol request failed")
+		writeMediaError(c, http.StatusInternalServerError, "image_delivery_failed", task)
 		return
 	}
 	if _, present := response["created"]; !present {
@@ -209,17 +210,6 @@ func waitTaskPluginImageTask(c *gin.Context, task *model.Task, deps pluginProtoc
 			return nil
 		}
 	}
-}
-
-// pollTaskPluginImageTask runs one poll round for a single task through the
-// same code path as the scheduled task poller, including status CAS and
-// completion settlement.
-func pollTaskPluginImageTask(ctx context.Context, task *model.Task) error {
-	upstreamID := task.GetUpstreamTaskID()
-	if upstreamID == "" {
-		return errors.New("task has no upstream id")
-	}
-	return service.UpdateVideoTasks(ctx, task.Platform, map[int][]string{task.ChannelId: {upstreamID}}, map[string]*model.Task{upstreamID: task})
 }
 
 // respondTaskPluginImageError never serializes upstream error details.

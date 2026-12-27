@@ -70,7 +70,7 @@ func buildDashboardTaskQueryResponse(c *gin.Context, task *model.Task) (*model.T
 		queryPath = "/v1/videos/" + task.TaskID
 		if publicVideoReceipt {
 			var response service.PublicVideoTask
-			response, err = service.BuildPublicVideoTask(c.Request.Context(), task)
+			response, err = service.VideoTaskReceipt(c, task)
 			if err == nil {
 				body, err = common.Marshal(response)
 			}
@@ -84,11 +84,11 @@ func buildDashboardTaskQueryResponse(c *gin.Context, task *model.Task) (*model.T
 	case "/v1/video/generations":
 		queryPath = "/v1/video/generations/" + task.TaskID
 		if !publicVideoReceipt {
-			body, err = common.Marshal(service.PublicUpstreamVideoTask(task, true))
+			body, err = common.Marshal(service.UpstreamVideoReceipt(c, task, true))
 			break
 		}
 		var response service.PublicVideoTask
-		response, err = service.BuildPublicVideoTask(c.Request.Context(), task)
+		response, err = service.VideoTaskReceipt(c, task)
 		if err == nil {
 			response.TaskID = response.ID
 			body, err = common.Marshal(dto.TaskResponse[any]{Code: "success", Data: response})
@@ -97,7 +97,7 @@ func buildDashboardTaskQueryResponse(c *gin.Context, task *model.Task) (*model.T
 		if model.IsImageTaskAction(task.Action) && service.TaskUsesStoredDelivery(task) {
 			queryPath = "/v1/tasks/" + task.TaskID + "/artifacts"
 			var response service.PublicImageTask
-			response, err = service.BuildPublicImageTask(c.Request.Context(), task)
+			response, err = service.ImageTaskReceipt(c, task)
 			if err == nil {
 				body, err = common.Marshal(response)
 			}
@@ -119,6 +119,9 @@ func buildDashboardTaskQueryResponse(c *gin.Context, task *model.Task) (*model.T
 		var value any
 		switch task.Status {
 		case model.TaskStatusFailure:
+			if service.IsGeneratedMediaTask(task.Action) {
+				machine.SetMediaFailure(service.MediaReceiptError(c, task, mediaTaskFallback(task)))
+			}
 			value, err = machine.FinalResponse(nil, string(task.Status))
 		case model.TaskStatusSuccess:
 			pinned := pluginruntime.PinnedEndpoint{Generation: generation, Plugin: plugin, Protocol: "openai_responses", Model: task.Properties.OriginModelName}
@@ -152,7 +155,7 @@ func buildDashboardTaskQueryResponse(c *gin.Context, task *model.Task) (*model.T
 			queryPath += "?" + query
 		}
 		var value any
-		value, err = middleware.BuildTaskPluginQueryResult(c.Request.Context(), plugin, request, []*model.Task{task}, renderer, false)
+		value, err = middleware.BuildTaskPluginQueryResult(c, plugin, request, []*model.Task{task}, renderer, false)
 		if err == nil {
 			var reply middleware.NativeReply
 			reply, err = middleware.BuildNativeReply(http.StatusOK, value)

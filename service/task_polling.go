@@ -419,6 +419,33 @@ func updateBatchTasks(ctx context.Context, adaptor BatchTaskPollingAdaptor, chan
 	return nil
 }
 
+// PollMediaTask uses the scheduled poller for synchronous readers as well.
+// The poller mutates its input even if another worker wins the status write.
+// Only publish the terminal state that was actually stored.
+func PollMediaTask(ctx context.Context, task *model.Task) error {
+	upstreamID := task.GetUpstreamTaskID()
+	if upstreamID == "" {
+		return errors.New("task has no upstream id")
+	}
+	current := *task
+	if err := UpdateVideoTasks(ctx, task.Platform, map[int][]string{task.ChannelId: {upstreamID}}, map[string]*model.Task{upstreamID: &current}); err != nil {
+		return err
+	}
+	if current.Status != model.TaskStatusSuccess && current.Status != model.TaskStatusFailure {
+		*task = current
+		return nil
+	}
+	stored, exists, err := model.GetTaskForProtocolObservation(ctx, task.UserId, task.Platform, task.TaskID)
+	if err != nil {
+		return err
+	}
+	if !exists {
+		return errors.New("task is no longer available")
+	}
+	*task = *stored
+	return nil
+}
+
 // UpdateVideoTasks 按渠道更新所有视频任务
 func UpdateVideoTasks(ctx context.Context, platform constant.TaskPlatform, taskChannelM map[int][]string, taskM map[string]*model.Task) error {
 	channelIDs := make([]int, 0, len(taskChannelM))
@@ -621,15 +648,9 @@ func updateVideoSingleTask(ctx context.Context, adaptor TaskPollingAdaptor, ch *
 		taskResult.Progress = t.Progress
 		taskResult.Reason = t.FailReason
 		if t.Status == model.TaskStatusFailure && IsGeneratedMediaTask(task.Action) {
-			var receipt struct {
-				Data struct {
-					Error struct {
-						Code string `json:"code"`
-					} `json:"error"`
-				} `json:"data"`
-			}
-			if common.Unmarshal(responseBody, &receipt) == nil {
-				taskResult.UpstreamErrorCode = receipt.Data.Error.Code
+			code := ojson.GetBytesNoCopy(responseBody, "data.error.code")
+			if code.Type == ojson.String && len(code.Str) <= 128 {
+				taskResult.UpstreamErrorCode = strings.Clone(code.Str)
 			}
 		}
 		task.Data = t.Data

@@ -87,9 +87,12 @@ func GetTaskArtifacts(c *gin.Context) {
 		writeTaskArtifactError(c, http.StatusNotFound, "artifact_not_found", "Task or artifact not found")
 		return
 	}
-	if !writeFailedMediaTask(c, task) {
-		writeTaskArtifacts(c, task, false)
+	task, err = imageTaskForReceipt(task)
+	if err != nil {
+		writeTaskArtifactError(c, http.StatusInternalServerError, "artifact_internal_error", "Failed to query task")
+		return
 	}
+	writeTaskArtifacts(c, task, false)
 }
 
 func GetDashboardTaskArtifacts(c *gin.Context) {
@@ -229,6 +232,19 @@ func writeTaskArtifacts(c *gin.Context, task *model.Task, dashboard bool) {
 		})
 	}
 	response := gin.H{"task_id": task.TaskID, "artifacts": items}
+	if !dashboard {
+		response["task_id"] = c.Param("key")
+		if task.Status == model.TaskStatusFailure && service.IsGeneratedMediaTask(task.Action) {
+			failure, id := service.MediaReceiptError(c, task, mediaTaskFallback(task))
+			response["error"] = failure
+			if id != "" {
+				response["request_id"] = id
+			}
+		}
+		if task.Status == model.TaskStatusSuccess && len(task.PrivateData.ImageItemFailures) > 0 {
+			response["image_errors"] = service.PublicImageItemErrors(c, task.PrivateData.ImageItemFailures)
+		}
+	}
 	if dashboard && task.Status == model.TaskStatusSuccess && task.Platform == constant.TaskPlatformSuno {
 		response["legacy_audio_clips"] = legacySunoAudioClips(task.Data)
 	}
@@ -472,8 +488,12 @@ func TaskArtifactContent(c *gin.Context) {
 		writeTaskArtifactError(c, http.StatusNotFound, "artifact_not_found", "Task or artifact not found")
 		return
 	}
-	if writeFailedMediaTask(c, task) {
-		return
+	if !middleware.IsTaskArtifactAccess(c) && strings.HasPrefix(c.Request.URL.Path, "/v1/") {
+		task, err = imageTaskForReceipt(task)
+		if err != nil {
+			writeTaskArtifactError(c, http.StatusInternalServerError, "artifact_internal_error", "Failed to query task")
+			return
+		}
 	}
 	artifactKey := strings.TrimSpace(c.Param("artifact_key"))
 	if service.TaskMediaExpired(task) {
@@ -517,6 +537,9 @@ func TaskArtifactContent(c *gin.Context) {
 		return
 	}
 	if task.Status != model.TaskStatusSuccess {
+		if strings.HasPrefix(c.Request.URL.Path, "/v1/") && writeFailedMediaTask(c, task, http.StatusConflict) {
+			return
+		}
 		writeTaskArtifactError(c, http.StatusConflict, "artifact_not_ready", "Task artifacts are not ready")
 		return
 	}

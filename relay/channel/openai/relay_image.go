@@ -2,7 +2,6 @@ package openai
 
 import (
 	"bytes"
-	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -11,6 +10,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/logger"
+	"github.com/QuantumNous/new-api/model"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	"github.com/QuantumNous/new-api/relay/helper"
 	"github.com/QuantumNous/new-api/relaykit/dto"
@@ -37,24 +37,12 @@ func OpenaiImageHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.
 		return nil, types.NewOpenAIError(err, types.ErrorCodeBadResponseBody, http.StatusInternalServerError)
 	}
 
-	if apiErr := openAIImageFailure(c, responseBody, usageResp.GetOpenAIError(), resp.StatusCode); apiErr != nil {
+	count := openaiImageResponseCount(responseBody)
+	responseBody, apiErr := publicImageResponse(c, responseBody, usageResp.GetOpenAIError(), resp.StatusCode, count)
+	if apiErr != nil {
 		return nil, apiErr
 	}
-
-	info.UpdateImageCount(openaiImageResponseCount(responseBody))
-
-	// Preserve every good payload in a partial batch. Replace failed slots
-	// before writing so provider diagnostics cannot escape in data[i].error.
-	for _, item := range service.ImageItemErrors(c) {
-		safe, err := common.Marshal(gin.H{"error": item.Error})
-		if err != nil {
-			return nil, types.NewOpenAIError(err, types.ErrorCodeBadResponseBody, http.StatusInternalServerError)
-		}
-		responseBody, err = ojson.SetRawBytes(responseBody, fmt.Sprintf("data.%d", item.Index), safe)
-		if err != nil {
-			return nil, types.NewOpenAIError(err, types.ErrorCodeBadResponseBody, http.StatusInternalServerError)
-		}
-	}
+	info.UpdateImageCount(count)
 	service.IOCopyBytesGracefully(c, resp, responseBody)
 
 	normalizeOpenAIUsage(&usageResp.Usage)
@@ -62,48 +50,118 @@ func OpenaiImageHandler(c *gin.Context, info *relaycommon.RelayInfo, resp *http.
 	return &usageResp.Usage, nil
 }
 
-// Error envelopes can arrive with HTTP 200 and no error.type. Keep the
-// original diagnostic for internal handling, and render a separate public error.
-func openAIImageFailure(c *gin.Context, body []byte, upstream *types.OpenAIError, status int) *types.NewAPIError {
-	if upstream != nil && (upstream.Type != "" || upstream.Code != nil || upstream.Message != "") {
-		if reason := service.MediaFailureFromResponse(body); reason != "" {
+// A completed payload can also contain an error or diagnostic fields. Keep
+// the actual image and its protocol fields without copying those diagnostics.
+func cleanImageOutput(item ojson.Result) ([]byte, error) {
+	fields := make(map[string]common.RawMessage)
+	for _, key := range []string{"type", "created", "created_at", "background", "output_format", "size", "quality", "usage",
+		"url", "b64_json", "revised_prompt", "image_url", "image_urls", "images", "data"} {
+		if field := item.Get(key); field.Exists() {
+			fields[key] = common.StringToByteSlice(field.Raw)
+		}
+	}
+	return common.Marshal(fields)
+}
+
+// Some providers send errors in HTTP 200 responses, including individual
+// data slots. Never replace a usable image with a failure or bill a failed
+// slot. The original count is shared with the normal settlement path.
+func publicImageResponse(c *gin.Context, body []byte, upstream *types.OpenAIError, status int, count int64) ([]byte, *types.NewAPIError) {
+	if upstream == nil && !bytes.Contains(body, []byte(`"error`)) && !bytes.Contains(body, []byte(`"code"`)) {
+		return body, nil
+	}
+	code := ojson.GetBytesNoCopy(body, "error_code").String()
+	hasError := upstream != nil && (upstream.Type != "" || upstream.Code != nil || upstream.Message != "") || code != "" && code != "0"
+	if count == 0 {
+		reason := service.MediaFailureFromResponse(body)
+		if reason != "" {
 			c.Set(service.MediaFailureContextKey, reason)
 		}
-		return types.WithOpenAIError(*upstream, status)
-	}
-	if !bytes.Contains(body, []byte(`"error`)) && !bytes.Contains(body, []byte(`"code"`)) {
-		return nil
-	}
-	if openaiImageResponseCount(body) == 0 {
-		if reason := service.MediaFailureFromResponse(body); reason != "" {
-			c.Set(service.MediaFailureContextKey, reason)
-			return types.WithOpenAIError(common.UpstreamTaskError(body), status)
+		if hasError || reason != "" {
+			if upstream != nil {
+				return nil, types.WithOpenAIError(*upstream, status)
+			}
+			if len(body) <= 64<<10 {
+				return nil, types.WithOpenAIError(common.UpstreamTaskError(body), status)
+			}
+			return nil, types.WithOpenAIError(types.OpenAIError{Type: "upstream_error", Message: "Image generation failed"}, status)
+		}
+	} else if hasError {
+		var err error
+		body, err = cleanImageOutput(ojson.GetBytesNoCopy(body, "@this"))
+		if err != nil {
+			return nil, types.NewOpenAIError(err, types.ErrorCodeBadResponseBody, http.StatusInternalServerError)
 		}
 	}
 	items := ojson.GetBytesNoCopy(body, "data")
-	if !items.IsArray() {
-		return nil
+	if !items.IsArray() && !items.IsObject() {
+		return body, nil
 	}
-	var failures []service.ImageItemError
+	var failures []model.ImageItemFailure
+	var doc *ojson.Doc
+	var apiErr *types.NewAPIError
 	index := 0
-	items.ForEach(func(_, item ojson.Result) bool {
-		if failure := item.Get("error"); failure.Exists() && failure.Raw != "null" {
-			reason := service.MediaFailureFromResponse(common.StringToByteSlice(item.Raw))
-			if reason == "" {
-				reason = "image_generation_failed"
-			}
-			failures = append(failures, service.ImageItemError{Index: index, Error: service.PublicMediaError(c, reason)})
-		}
+	visit := func(_, item ojson.Result) bool {
+		slot := index
 		index++
-		return index <= dto.MaxImageN
-	})
-	if len(failures) > 0 {
-		if openaiImageResponseCount(body) == 0 {
-			return types.WithOpenAIError(common.UpstreamTaskError(common.StringToByteSlice(items.Get(fmt.Sprint(failures[0].Index)).Raw)), status)
+		if failure := item.Get("error"); !failure.Exists() || failure.Raw == "null" {
+			return true
 		}
+		raw := common.StringToByteSlice(item.Raw)
+		reason := service.MediaFailureFromResponse(raw)
+		if reason == "" {
+			reason = "image_generation_failed"
+		}
+		if count == 0 {
+			c.Set(service.MediaFailureContextKey, reason)
+			diagnostic := types.OpenAIError{Type: "upstream_error", Message: "Image generation failed"}
+			if len(raw) <= 64<<10 {
+				diagnostic = common.UpstreamTaskError(raw)
+			}
+			apiErr = types.WithOpenAIError(diagnostic, status)
+			return false
+		}
+		if doc == nil {
+			doc = ojson.NewDoc(body)
+		}
+		path := "data"
+		if items.IsArray() {
+			path = fmt.Sprintf("data.%d", slot)
+		}
+		var safe []byte
+		var err error
+		for range service.OpenAIImagePayloads(item) {
+			safe, err = cleanImageOutput(item)
+			break
+		}
+		if safe == nil && err == nil {
+			failures = append(failures, model.ImageItemFailure{Index: slot, Reason: reason})
+			safe, err = common.Marshal(gin.H{"error": service.PublicMediaError(c, reason)})
+		}
+		if err == nil {
+			err = doc.SetRawBytes(path, safe)
+		}
+		if err != nil {
+			apiErr = types.NewOpenAIError(err, types.ErrorCodeBadResponseBody, http.StatusInternalServerError)
+			return false
+		}
+		return true
+	}
+	if items.IsArray() {
+		items.ForEach(visit)
+	} else {
+		visit(ojson.Result{}, items)
+	}
+	if apiErr != nil {
+		return nil, apiErr
+	}
+	if len(failures) > 0 {
 		c.Set(service.ImageItemErrorsContextKey, failures)
 	}
-	return nil
+	if doc != nil {
+		body = doc.Bytes()
+	}
+	return body, nil
 }
 
 // openaiImageResponseCount counts billable images in an OpenAI-format image
@@ -184,11 +242,6 @@ func OpenaiImageStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp 
 		raw := common.StringToByteSlice(data)
 		lastStreamData = raw
 		isError := isOpenAIImageStreamErrorEvent(raw)
-		if isError {
-			// Record the error as a soft error; the scanner drives the final
-			// EndReason. HasErrors() flags the failure for logging/handling.
-			sr.Error(fmt.Errorf("%s", extractOpenAIImageStreamErrorMessage(raw)))
-		}
 		var chunk struct {
 			Type  string    `json:"type"`
 			Usage dto.Usage `json:"usage"`
@@ -200,9 +253,19 @@ func OpenaiImageStreamHandler(c *gin.Context, info *relaycommon.RelayInfo, resp 
 			}
 			if chunk.Type == "image_generation.completed" || chunk.Type == "image_edit.completed" {
 				completedImages++
+				if isError {
+					item := ojson.GetBytesNoCopy(raw, "@this")
+					for range service.OpenAIImagePayloads(item) {
+						if safe, err := cleanImageOutput(item); err == nil {
+							raw, isError = safe, false
+						}
+						break
+					}
+				}
 			}
 		}
 		if isError {
+			sr.Error(fmt.Errorf("%s", extractOpenAIImageStreamErrorMessage(raw)))
 			reason := service.MediaFailureFromResponse(raw)
 			if reason == "" {
 				reason = "image_generation_failed"
@@ -269,8 +332,8 @@ func writeOpenaiImageStreamChunk(c *gin.Context, data []byte) error {
 // treated as an error to avoid false positives.
 func isOpenAIImageStreamErrorEvent(data []byte) bool {
 	var payload struct {
-		Type  string          `json:"type"`
-		Error json.RawMessage `json:"error"`
+		Type  string            `json:"type"`
+		Error common.RawMessage `json:"error"`
 	}
 	if err := common.Unmarshal(data, &payload); err != nil {
 		return false
@@ -280,12 +343,12 @@ func isOpenAIImageStreamErrorEvent(data []byte) bool {
 }
 
 func extractOpenAIImageStreamErrorMessage(data []byte) string {
-	if len(data) == 0 || !json.Valid(data) {
+	if len(data) == 0 {
 		return "upstream image stream returned error event"
 	}
 	var payload struct {
-		Message string          `json:"message"`
-		Error   json.RawMessage `json:"error"`
+		Message string            `json:"message"`
+		Error   common.RawMessage `json:"error"`
 	}
 	if err := common.Unmarshal(data, &payload); err != nil {
 		return "upstream image stream returned error event"
@@ -325,13 +388,15 @@ func openaiImageJSONAsStreamHandler(c *gin.Context, info *relaycommon.RelayInfo,
 	if err := common.Unmarshal(responseBody, &usageResp); err != nil {
 		return nil, types.NewOpenAIError(err, types.ErrorCodeBadResponseBody, http.StatusInternalServerError)
 	}
-	if apiErr := openAIImageFailure(c, responseBody, usageResp.GetOpenAIError(), resp.StatusCode); apiErr != nil {
+	count := openaiImageResponseCount(responseBody)
+	responseBody, apiErr := publicImageResponse(c, responseBody, usageResp.GetOpenAIError(), resp.StatusCode, count)
+	if apiErr != nil {
 		return nil, apiErr
 	}
 	normalizeOpenAIUsage(&usageResp.Usage)
 	applyUsagePostProcessing(info, &usageResp.Usage, responseBody)
 
-	info.UpdateImageCount(openaiImageResponseCount(responseBody))
+	info.UpdateImageCount(count)
 
 	helper.SetEventStreamHeaders(c)
 	c.Status(http.StatusOK)
@@ -354,12 +419,13 @@ func openaiImageJSONAsStreamHandler(c *gin.Context, info *relaycommon.RelayInfo,
 	}
 
 	emitted := 0
+	failures := service.ImageItemErrors(c)
 	for image := range service.OpenAIImagePayloads(service.OpenAIImageOutput(responseBody)) {
 		payload := ojson.NewDocString(`{"type":"image_generation.completed"}`)
 		if err := payload.Set("created_at", created); err != nil {
 			return nil, types.NewOpenAIError(err, types.ErrorCodeBadResponseBody, http.StatusInternalServerError)
 		}
-		if failures := service.ImageItemErrors(c); emitted == 0 && len(failures) > 0 {
+		if emitted == 0 && len(failures) > 0 {
 			encoded, _ := common.Marshal(failures)
 			if err := payload.SetRawBytes("image_errors", encoded); err != nil {
 				return nil, types.NewOpenAIError(err, types.ErrorCodeBadResponseBody, http.StatusInternalServerError)

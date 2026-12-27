@@ -86,7 +86,7 @@ func defaultPluginProtocolBridgeDeps() pluginProtocolBridgeDeps {
 		getByTaskId:        model.GetByTaskId,
 		resolvePlugin:      resolveTaskPluginForProtocolRetrieve,
 		imagePollInterval:  taskPluginImagePollInterval,
-		pollTask:           pollTaskPluginImageTask,
+		pollTask:           service.PollMediaTask,
 	}
 }
 
@@ -370,6 +370,11 @@ func serveTaskPluginProtocol(
 				outcome.Task.TaskID,
 				taskPluginDebugStatus(string(outcome.Task.Status)),
 			)
+			if outcome.Task.Status == model.TaskStatusFailure && service.IsGeneratedMediaTask(outcome.Task.Action) {
+				machine.SetMediaFailure(service.MediaReceiptError(c, outcome.Task, mediaTaskFallback(outcome.Task)))
+				writeTaskPluginProtocolFailureResponse(c, machine, string(outcome.Task.Status))
+				return
+			}
 			c.JSON(http.StatusOK, machine.PendingResponse(string(outcome.Task.Status)))
 			return
 		}

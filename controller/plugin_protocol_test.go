@@ -1021,6 +1021,42 @@ func TestServeTaskPluginProtocolBackgroundNonStreamReturnsPendingWithoutObservat
 	assert.NotEqual(t, "text/event-stream", recorder.Header().Get("Content-Type"))
 }
 
+func TestServeTaskPluginProtocolBackgroundImmediateMediaFailure(t *testing.T) {
+	pinned := compilePluginProtocolTestEndpoint(t, "background-failure", `
+		export const protocols = {openai_responses: {
+			renderEvents: function() { throw new Error("unexpected observation"); },
+			renderFinal: function() { throw new Error("unexpected render"); }
+		}};
+	`)
+	c, recorder := newPluginProtocolTestContext(false, false)
+	setProtocolRequestBackground(c, true)
+	c.Set(common.RequestIdKey, "request-background")
+	deps := pluginProtocolTestDeps()
+	deps.submit = func(_ *gin.Context, info *relaycommon.RelayInfo) (*taskSubmissionOutcome, *dto.TaskError) {
+		outcome := pluginProtocolTestOutcome(info, pinned.Plugin.Meta.Key, "task_background", nil)
+		outcome.Task.Status = model.TaskStatusFailure
+		outcome.Task.Action = constant.TaskActionTextToVideo
+		outcome.Task.PrivateData.MediaFailure = "invalid_seconds"
+		outcome.Task.FailReason = "private diagnostic"
+		return outcome, nil
+	}
+	serveTaskPluginProtocol(c, pinned, deps)
+	require.Equal(t, http.StatusOK, recorder.Code)
+	var response struct {
+		Status   string
+		Metadata map[string]any
+		Error    struct{ Code, Message string }
+	}
+	require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &response))
+	assert.Equal(t, "failed", response.Status)
+	assert.Equal(t, "server_error", response.Error.Code)
+	assert.NotEmpty(t, response.Error.Message)
+	assert.Equal(t, "invalid_duration", response.Metadata["media_error_code"])
+	assert.Equal(t, "seconds", response.Metadata["media_error_param"])
+	assert.Equal(t, "request-background", response.Metadata["request_id"])
+	assert.NotContains(t, recorder.Body.String(), "private")
+}
+
 func TestServeTaskPluginProtocolBackgroundStreamEntersObservation(t *testing.T) {
 	pinned := compilePluginProtocolTestEndpoint(t, "background-stream", `
 		export const protocols = {openai_responses: {
