@@ -1313,6 +1313,22 @@ func TestMediaSubmissionErrors(t *testing.T) {
 	}
 }
 
+func TestKnownMediaFailureUsesMediaResponseWithoutTaskAction(t *testing.T) {
+	rec := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(rec)
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/videos", nil)
+	c.Request.Header.Set("Accept-Language", "zh-CN")
+	c.Set(common.RequestIdKey, "req_local")
+	respondTaskSubmissionError(c, &dto.TaskError{
+		Code: "fail_to_fetch_task", Message: `{"code":"PROVIDER_REJECTED","message":"provider detail"}`,
+		MediaFailure: "reference_unavailable", StatusCode: http.StatusBadRequest, UpstreamSubmit: true,
+	})
+
+	require.Equal(t, http.StatusBadRequest, rec.Code)
+	assert.JSONEq(t, `{"error":{"code":"reference_unavailable","type":"invalid_request_error","action":"change_request","message":"无法读取参考文件，请重新上传或提供可访问的链接。"},"request_id":"req_local"}`, rec.Body.String())
+	assert.NotContains(t, rec.Body.String(), "provider detail")
+}
+
 func TestMediaFailureReceiptsDatabase(t *testing.T) {
 	db, dialect := openTaskDialectDatabase(t, &model.Task{})
 	originalDB, main, log := model.DB, common.MainDatabaseType(), common.LogDatabaseType()

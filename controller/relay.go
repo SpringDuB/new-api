@@ -956,7 +956,8 @@ func respondTaskSubmissionError(c *gin.Context, taskErr *taskdto.TaskError) {
 		middleware.WriteArkVideoReply(c, taskErr.UpstreamReply)
 		return
 	}
-	if c.GetBool(pluginruntime.ContextKeyPrivateSubmitStream) || service.IsGeneratedMediaTask(c.GetString("task_action")) {
+	generatedMedia := service.IsGeneratedMediaTask(c.GetString("task_action"))
+	if c.GetBool(pluginruntime.ContextKeyPrivateSubmitStream) || generatedMedia || taskErr.MediaFailure != "" {
 		status := taskErr.StatusCode
 		if status < 400 || status > 599 {
 			status = http.StatusBadGateway
