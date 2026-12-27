@@ -981,6 +981,19 @@ func PrepareTaskPluginEndpoint() gin.HandlerFunc {
 			}
 		}
 		if len(accepted) == 0 {
+			if pinned.Protocol == pluginruntime.ProtocolOpenAIImage || pinned.Protocol == "openai_video" {
+				// Candidates may name private models or return different limits.
+				// Only provide a specific correction when their rules agree.
+				reason := "invalid_request"
+				if len(failures) == 1 {
+					reason = service.MediaValidationFailure(failures[0])
+				}
+				c.Set(service.MediaFailureContextKey, reason)
+				failure := service.PublicMediaError(c, reason)
+				failure.Type = "invalid_request_error"
+				c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": failure, "request_id": c.GetString(common.RequestIdKey)})
+				return
+			}
 			if len(candidates) > 1 {
 				for index, detail := range failures {
 					failures[index] = strings.Join(rejectedPlugins[detail], ", ") + ": " + detail
@@ -1521,7 +1534,7 @@ func renderTaskPluginQuery(
 		ordered = append(ordered, task)
 	}
 	renderStarted := time.Now()
-	result, err := BuildTaskPluginQueryResult(c.Request.Context(), pinned.Plugin, requestContext, ordered, renderer, multiple)
+	result, err := BuildTaskPluginQueryResult(c, pinned.Plugin, requestContext, ordered, renderer, multiple)
 	if err != nil {
 		logger.LogDebug(
 			c,
@@ -1563,7 +1576,8 @@ func renderTaskPluginQuery(
 
 // BuildTaskPluginQueryResult uses the native query presenter for already
 // authorized tasks. The dashboard and public query route share this boundary.
-func BuildTaskPluginQueryResult(ctx context.Context, plugin *pluginruntime.LoadedPlugin, requestContext pluginruntime.RouteRequestContext, tasks []*model.Task, renderer string, multiple bool) (any, error) {
+func BuildTaskPluginQueryResult(c *gin.Context, plugin *pluginruntime.LoadedPlugin, requestContext pluginruntime.RouteRequestContext, tasks []*model.Task, renderer string, multiple bool) (any, error) {
+	ctx := c.Request.Context()
 	if slices.ContainsFunc(tasks, func(task *model.Task) bool {
 		return service.IsGeneratedMediaTask(task.Action) && service.TaskUsesStoredDelivery(task)
 	}) {
@@ -1573,9 +1587,9 @@ func BuildTaskPluginQueryResult(ctx context.Context, plugin *pluginruntime.Loade
 			var err error
 			switch {
 			case service.IsVideoTask(task.Action):
-				result, err = service.BuildPublicVideoTask(ctx, task)
+				result, err = service.VideoTaskReceipt(c, task)
 			case model.IsImageTaskAction(task.Action):
-				result, err = service.BuildPublicImageTask(ctx, task)
+				result, err = service.ImageTaskReceipt(c, task)
 			default:
 				result = gin.H{"task_id": task.TaskID, "status": task.Status}
 			}

@@ -86,7 +86,7 @@ func defaultPluginProtocolBridgeDeps() pluginProtocolBridgeDeps {
 		getByTaskId:        model.GetByTaskId,
 		resolvePlugin:      resolveTaskPluginForProtocolRetrieve,
 		imagePollInterval:  taskPluginImagePollInterval,
-		pollTask:           pollTaskPluginImageTask,
+		pollTask:           service.PollMediaTask,
 	}
 }
 
@@ -370,6 +370,11 @@ func serveTaskPluginProtocol(
 				outcome.Task.TaskID,
 				taskPluginDebugStatus(string(outcome.Task.Status)),
 			)
+			if outcome.Task.Status == model.TaskStatusFailure && service.IsGeneratedMediaTask(outcome.Task.Action) {
+				machine.SetMediaFailure(service.MediaReceiptError(c, outcome.Task, mediaTaskFallback(outcome.Task)))
+				writeTaskPluginProtocolFailureResponse(c, machine, string(outcome.Task.Status))
+				return
+			}
 			c.JSON(http.StatusOK, machine.PendingResponse(string(outcome.Task.Status)))
 			return
 		}
@@ -497,6 +502,14 @@ func streamTaskPluginProtocol(
 				taskPluginDebugStatus(lastStatus),
 				loadElapsed.Milliseconds(),
 			)
+		}
+		if task.Status == model.TaskStatusFailure && service.IsGeneratedMediaTask(task.Action) {
+			machine.SetMediaFailure(service.MediaReceiptError(c, task, mediaTaskFallback(task)))
+			events, err := machine.ApplyTick(relay.ProtocolEventResult{}, lastStatus)
+			if err == nil && len(events) == 1 {
+				_ = writeTaskPluginProtocolEvent(c, events[0])
+			}
+			return
 		}
 		view, viewErr := taskPluginResponsesView(task)
 		if viewErr != nil {
@@ -741,6 +754,9 @@ func waitTaskPluginProtocol(
 		}
 		if !loadOverloaded && (task.Status == model.TaskStatusSuccess || task.Status == model.TaskStatusFailure) {
 			if task.Status == model.TaskStatusFailure {
+				if service.IsGeneratedMediaTask(task.Action) {
+					machine.SetMediaFailure(service.MediaReceiptError(c, task, mediaTaskFallback(task)))
+				}
 				writeTaskPluginProtocolFailureResponse(c, machine, string(task.Status))
 				return
 			}
@@ -1024,6 +1040,9 @@ func retrieveTaskPluginResponse(c *gin.Context, deps pluginProtocolBridgeDeps) {
 
 	if task.Status == model.TaskStatusFailure {
 		logger.LogDebug(c, "task_plugin subsystem=protocol event=retrieve_final generation=%d plugin=%q public_task_id=%q status=%q", generationNumber, plugin.Meta.Key, task.TaskID, taskPluginDebugStatus(string(task.Status)))
+		if service.IsGeneratedMediaTask(task.Action) {
+			machine.SetMediaFailure(service.MediaReceiptError(c, task, mediaTaskFallback(task)))
+		}
 		writeTaskPluginProtocolFailureResponse(c, machine, string(task.Status))
 		return
 	}
@@ -1246,6 +1265,10 @@ func writeTaskPluginProtocolEvent(c *gin.Context, event dto.PluginResponsesStrea
 }
 
 func respondPluginProtocolSubmissionError(c *gin.Context, taskErr *dto.TaskError) {
+	if taskErr != nil && service.IsGeneratedMediaTask(c.GetString("task_action")) {
+		respondTaskSubmissionError(c, taskErr)
+		return
+	}
 	status := http.StatusInternalServerError
 	if taskErr != nil && taskErr.StatusCode >= 400 && taskErr.StatusCode <= 599 {
 		status = taskErr.StatusCode

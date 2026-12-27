@@ -415,9 +415,12 @@ export function getMediaReferenceSections(
               response: {
                 ...imageTask,
                 status: 'failed',
+                request_id: 'req_query_example',
                 error: {
-                  code: 'image_generation_failed',
-                  message: 'Image generation failed',
+                  code: 'submission_status_unknown',
+                  action: 'contact_support',
+                  message:
+                    'Submission could not be confirmed. Do not resubmit. Contact support with the request ID.',
                 },
               },
             },
@@ -942,9 +945,12 @@ export function getMediaReferenceSections(
               response: {
                 ...videoTask,
                 status: 'failed',
+                request_id: 'req_query_example',
                 error: {
-                  code: 'video_generation_failed',
-                  message: 'Video generation failed.',
+                  code: 'reference_media_limit_exceeded',
+                  action: 'change_request',
+                  message:
+                    'Too many reference videos and audio files combined. Remove some files and try again.',
                 },
               },
             },
@@ -1003,6 +1009,23 @@ export function getMediaReferenceSections(
                 'Use HEAD to inspect the file type and, when available, its size without downloading it.'
               ),
               request: { method: 'HEAD' },
+            },
+            {
+              id: 'download-failed',
+              title: t('Retry download'),
+              description: t(
+                'HTTP 502. Retry this GET for the completed video. Do not submit a new generation request.'
+              ),
+              response: {
+                error: {
+                  code: 'video_delivery_failed',
+                  action: 'retry_download',
+                  type: 'new_api_error',
+                  message:
+                    'Video delivery failed. Retry downloading the original video without generating again.',
+                },
+                request_id: 'req_download_example',
+              },
             },
           ],
         },
@@ -1189,6 +1212,48 @@ export function getCatalogReference(
         })
       }
     }
+  }
+  if (requests && endpoint.id === 'image-generate') {
+    examples.push({
+      id: 'wait-timeout',
+      title: t('Wait timeout'),
+      description: t(
+        'HTTP 504 with action poll. Use GET on status_url with the same API key, then fetch the task artifacts. Do not repeat the POST.'
+      ),
+      request: { payload: { json: requests.basic } },
+      response: {
+        error: {
+          type: 'new_api_error',
+          code: 'task_timeout',
+          action: 'poll',
+          message:
+            'Generation is still running. Check the original task instead of submitting again.',
+        },
+        task_id: taskId,
+        status_url: `/v1/tasks/${taskId}`,
+        request_id: 'req_submit_example',
+      },
+    })
+  }
+  if (requests && endpoint.id === 'image-task-create') {
+    examples.push({
+      id: 'invalid-size',
+      title: t('Invalid parameters'),
+      description: t(
+        'HTTP 400. Correct the field named by error.param before sending another request.'
+      ),
+      request: { payload: { json: { ...requests.basic, size: '1024×1024' } } },
+      response: {
+        error: {
+          type: 'invalid_request_error',
+          code: 'invalid_image_size',
+          param: 'size',
+          action: 'change_request',
+          message: 'Use a lowercase x in size, for example 1024x1024.',
+        },
+        request_id: 'req_submit_example',
+      },
+    })
   }
   if (native) {
     const catalogFields: Record<string, string[]> = {

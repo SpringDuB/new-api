@@ -247,6 +247,10 @@ func beginImageLogCapture(c *gin.Context) func() {
 			if writer.Status() >= 400 || writer.streamError || streamFailed || failure.Exists() && failure.Type != gjson.Null {
 				task.Status = model.TaskStatusFailure
 				task.FailReason = "Image generation failed"
+				if reason := c.GetString(service.MediaFailureContextKey); reason != "" {
+					task.PrivateData.MediaFailure = reason
+					task.FailReason = service.PublicMediaError(nil, reason).Message
+				}
 			}
 		}
 		if delivered && manifest.taskID == task.TaskID {

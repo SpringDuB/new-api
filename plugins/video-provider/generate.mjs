@@ -7,7 +7,7 @@ const driver = await readFile(new URL('driver.js', import.meta.url), 'utf8');
 const references = (await readFile(new URL('video-references.js', import.meta.url), 'utf8')).trimEnd();
 const priceBook = (await readFile(new URL('price-book.js', import.meta.url), 'utf8')).trimEnd();
 const modelConfig = (await readFile(new URL('model-config.js', import.meta.url), 'utf8')).replaceAll('\r\n', '\n').trimEnd();
-const versions = { miliapi: '1.7.0', 'ling-light': '1.9.0', zenveo: '1.7.0', mjapi: '1.7.0' };
+const versions = { miliapi: '1.7.1', 'ling-light': '1.9.1', zenveo: '1.7.1', mjapi: '1.7.1' };
 for (const [key, version] of Object.entries(versions)) {
   const provider = (await readFile(new URL(`${key}.js`, import.meta.url), 'utf8')).trimEnd();
   const sources = key === 'mjapi' ? provider : `${provider}\n\n${driver.trimEnd()}`;

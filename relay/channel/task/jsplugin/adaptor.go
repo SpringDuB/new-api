@@ -264,6 +264,10 @@ func (a *TaskAdaptor) ValidateRequestAndSetAction(c *gin.Context, info *relaycom
 		// installed plugin may point at private hosts.
 		taskErr := service.TaskErrorWrapper(err, "plugin_request_invalid", http.StatusBadRequest, append(common.UpstreamAddresses(c), a.plugin.Meta.AllowedHosts...)...)
 		taskErr.LocalError = true
+		var hook *pluginruntime.HookError
+		if errors.As(err, &hook) {
+			taskErr.MediaFailure = service.MediaValidationFailure(hook.Message)
+		}
 		return taskErr
 	}
 	if _, native := c.Get(pluginruntime.ContextKeyPinnedRoute); native && descriptor.ResponseType == "sse" && !a.relaysSubmitEvents(c, info) {
@@ -888,7 +892,9 @@ func (a *TaskAdaptor) ParseResponse(c *gin.Context, resp *http.Response, info *r
 			resp.StatusCode,
 			time.Since(started).Milliseconds(),
 		)
-		return nil, service.TaskErrorWrapper(err, "plugin_submit_response_failed", http.StatusBadGateway, common.UpstreamAddresses(c)...)
+		failure := service.TaskErrorWrapper(err, "plugin_submit_response_failed", http.StatusBadGateway, common.UpstreamAddresses(c)...)
+		failure.MediaFailure = service.MediaFailureFromResponse(rawJSON)
+		return nil, failure
 	}
 	if object, ok := value.(map[string]any); ok {
 		if _, forbidden := object["clientResponse"]; forbidden {
@@ -1548,6 +1554,9 @@ func (a *TaskAdaptor) ConvertToOpenAIVideo(task *model.Task) ([]byte, error) {
 	if !claimed {
 		return nil, fmt.Errorf("plugin does not claim openai_video")
 	}
+	if task.Status == model.TaskStatusFailure && (service.IsVideoTask(task.Action) || service.TaskMediaFailure(task) != "") {
+		return common.Marshal(service.PublicUpstreamVideoTask(task, false))
+	}
 	view, err := service.BuildTaskPluginDeliveryView(context.Background(), task)
 	if err != nil {
 		return nil, err
@@ -1570,9 +1579,6 @@ func (a *TaskAdaptor) ConvertToOpenAIVideo(task *model.Task) ([]byte, error) {
 	// Keep provider extensions intact while the host owns the public task's
 	// identity and lifecycle, including completion timestamps after settlement.
 	host := task.ToOpenAIVideo()
-	if task.Status == model.TaskStatusFailure && service.TaskMediaPolicyFailureCode(task) != "" {
-		rendered["error"] = service.PublicVideoTaskError(task)
-	}
 	rendered["id"] = host.ID
 	rendered["object"] = host.Object
 	delete(rendered, "task_id")

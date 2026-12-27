@@ -112,7 +112,15 @@ func (m Properties) Value() (driver.Value, error) {
 	return string(b), nil
 }
 
+type ImageItemFailure struct {
+	Index  int    `json:"index"`
+	Reason string `json:"reason"`
+}
+
 type TaskPrivateData struct {
+	ImageItemFailures []ImageItemFailure `json:"image_item_failures,omitempty"`
+	// MediaFailure is a gateway-owned message key, never a provider diagnostic.
+	MediaFailure   string `json:"media_failure,omitempty"`
 	Key            string `json:"key,omitempty"`
 	UpstreamTaskID string `json:"upstream_task_id,omitempty"` // 上游真实 task ID
 	// ArkVideoID is the ID sent back on a built-in Ark native video submission.
@@ -329,7 +337,7 @@ func (p *TaskPrivateData) Scan(val any) error {
 }
 
 func (p TaskPrivateData) Value() (driver.Value, error) {
-	if p.Key == "" && p.UpstreamTaskID == "" && p.ArkVideoID == "" && p.ResultURL == "" && p.AsyncImageSourceTaskID == "" && p.AsyncImageClientIP == "" &&
+	if len(p.ImageItemFailures) == 0 && p.MediaFailure == "" && p.Key == "" && p.UpstreamTaskID == "" && p.ArkVideoID == "" && p.ResultURL == "" && p.AsyncImageSourceTaskID == "" && p.AsyncImageClientIP == "" &&
 		p.Execution == nil && p.ClientRequest == nil && p.Response == nil && p.ImageRequestMode == "" && len(p.ImageArtifacts) == 0 && p.ArtifactArchive == nil && p.BillingSource == "" && p.SubscriptionId == 0 &&
 		p.TokenId == 0 && p.NodeName == "" && p.BillingContext == nil &&
 		!p.ResponsesBackground && len(p.PluginState) == 0 && p.PollFailures == 0 &&

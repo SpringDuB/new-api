@@ -11,7 +11,6 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/dto"
-	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/model"
 	pluginruntime "github.com/QuantumNous/new-api/pkg/jsplugin"
@@ -107,42 +106,47 @@ func serveTaskPluginImageProtocol(c *gin.Context, pinned pluginruntime.PinnedEnd
 	if task.Status != model.TaskStatusSuccess && task.Status != model.TaskStatusFailure {
 		if taskErr = waitTaskPluginImageTask(c, task, deps); taskErr != nil {
 			if c.Request.Context().Err() == nil {
+				if taskErr.Code == "task_timeout" {
+					service.RecordRequestPolicyTermination(c, taskSubmissionAPIError(taskErr))
+					writeMediaError(c, taskErr.StatusCode, "task_timeout", task)
+					return
+				}
 				respondTaskPluginImageError(c, taskErr)
 			}
 			return
 		}
 	}
 	if task.Status == model.TaskStatusFailure {
-		code, message := "image_generation_failed", "Image generation failed"
-		if policyCode := service.TaskMediaPolicyFailureCode(task); policyCode != "" {
-			code, message = policyCode, i18n.MediaPolicyMessage(c, policyCode)
+		reason := service.TaskMediaFailure(task)
+		if reason == "" {
+			reason = "image_generation_failed"
 		}
-		respondPluginProtocolError(c, http.StatusBadRequest, code, message)
+		writeMediaError(c, http.StatusBadRequest, reason, nil)
 		return
 	}
 	view, err := service.BuildTaskPluginView(task)
 	if err != nil {
 		logger.LogError(c, common.LogText("build task protocol view failed: %s", err.Error()))
-		respondPluginProtocolError(c, http.StatusInternalServerError, "task_protocol_error", "Task protocol request failed")
+		writeMediaError(c, http.StatusInternalServerError, "image_delivery_failed", task)
 		return
 	}
 	viewValue, err := taskPluginProtocolJSONValue(view)
 	if err != nil {
 		logger.LogError(c, common.LogText("encode task protocol view failed: %s", err.Error()))
-		respondPluginProtocolError(c, http.StatusInternalServerError, "task_protocol_error", "Task protocol request failed")
+		writeMediaError(c, http.StatusInternalServerError, "image_delivery_failed", task)
 		return
 	}
 	payload, err := pinned.Plugin.Engine.CallPathWithAdmissionTimeout(c.Request.Context(), deps.admissionTimeout, "protocols", []string{pinned.Protocol, "render"}, protocolRequest.JSValue(), viewValue)
 	if err != nil {
 		logger.LogError(c, common.LogText("task protocol image render hook failed: %s", err.Error()))
-		respondPluginProtocolError(c, http.StatusInternalServerError, "task_protocol_error", "Task protocol request failed")
+		writeMediaError(c, http.StatusInternalServerError, "image_delivery_failed", task)
 		return
 	}
 	response, ok := payload.(map[string]any)
 	_, hasData := response["data"].([]any)
 	if !ok || !hasData {
 		logger.LogError(c, common.LogText("task protocol image render hook must return an object with a data array"))
-		respondPluginProtocolError(c, http.StatusInternalServerError, "task_protocol_error", "Task protocol request failed")
+		writeMediaError(c, http.StatusInternalServerError, "image_delivery_failed", task)
 		return
 	}
 	if _, present := response["created"]; !present {
@@ -159,10 +163,7 @@ func serveTaskPluginImageProtocol(c *gin.Context, pinned pluginruntime.PinnedEnd
 	body, err := common.Marshal(response)
 	format := imageDeliveryFormat{inlineBase64: taskPluginWantsInlineImage(protocolRequest)}
 	if err != nil || writeStoredImages(c, task, service.GetTaskArtifactStore(), body, nil, format) != nil {
-		if task.ResultRetrievable() {
-			c.Header("X-New-Api-Task-Id", task.TaskID)
-		}
-		respondPluginProtocolError(c, http.StatusBadGateway, "image_delivery_failed", "Image delivery failed")
+		writeMediaError(c, http.StatusBadGateway, "image_delivery_failed", task)
 	}
 }
 
@@ -211,17 +212,6 @@ func waitTaskPluginImageTask(c *gin.Context, task *model.Task, deps pluginProtoc
 	}
 }
 
-// pollTaskPluginImageTask runs one poll round for a single task through the
-// same code path as the scheduled task poller, including status CAS and
-// completion settlement.
-func pollTaskPluginImageTask(ctx context.Context, task *model.Task) error {
-	upstreamID := task.GetUpstreamTaskID()
-	if upstreamID == "" {
-		return errors.New("task has no upstream id")
-	}
-	return service.UpdateVideoTasks(ctx, task.Platform, map[int][]string{task.ChannelId: {upstreamID}}, map[string]*model.Task{upstreamID: task})
-}
-
 // respondTaskPluginImageError never serializes upstream error details.
 func respondTaskPluginImageError(c *gin.Context, taskErr *dto.TaskError) {
 	service.RecordRequestPolicyTermination(c, taskSubmissionAPIError(taskErr))
@@ -229,21 +219,5 @@ func respondTaskPluginImageError(c *gin.Context, taskErr *dto.TaskError) {
 	if taskErr.StatusCode >= 400 && taskErr.StatusCode <= 599 {
 		status = taskErr.StatusCode
 	}
-	code := taskErr.Code
-	message := taskErr.Message
-	if !taskErr.LocalError {
-		code, message = "image_generation_failed", "Image generation failed"
-		if policyCode := taskSubmissionMediaPolicyCode(taskErr); policyCode != "" {
-			code, message = policyCode, i18n.MediaPolicyMessage(c, policyCode)
-		}
-	}
-	errorType := "new_api_error"
-	if status < http.StatusInternalServerError {
-		errorType = "invalid_request_error"
-	}
-	c.JSON(status, gin.H{"error": gin.H{
-		"message": common.MessageWithRequestId(message, c.GetString(common.RequestIdKey)),
-		"type":    errorType,
-		"code":    code,
-	}})
+	writeMediaError(c, status, service.SubmissionMediaFailure(taskErr, "image_generation_failed"), nil)
 }

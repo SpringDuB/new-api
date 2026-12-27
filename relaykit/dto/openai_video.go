@@ -26,6 +26,7 @@ type OpenAIVideo struct {
 	Seconds            string            `json:"seconds,omitempty"`
 	Size               string            `json:"size,omitempty"`
 	RemixedFromVideoID string            `json:"remixed_from_video_id,omitempty"`
+	RequestID          string            `json:"request_id,omitempty"`
 	Error              *OpenAIVideoError `json:"error,omitempty"`
 	Metadata           map[string]any    `json:"metadata,omitempty"`
 }
@@ -47,7 +48,13 @@ func NewOpenAIVideo() *OpenAIVideo {
 	}
 }
 
-type OpenAIVideoError struct {
+type OpenAIVideoError = MediaError
+
+// MediaError is shared by video and image receipts.
+type MediaError struct {
+	Action  string `json:"action,omitempty"`
+	Param   string `json:"param,omitempty"`
+	Type    string `json:"type,omitempty"`
 	Message string `json:"message"`
 	Code    string `json:"code"`
 }

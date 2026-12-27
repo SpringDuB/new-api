@@ -321,7 +321,13 @@ export function parseTaskResult(ctx, data) {
     case "queued": case "pending": case "submitted": return { status: "QUEUED" };
     case "processing": case "running": case "in_progress": return { status: "IN_PROGRESS" };
     case "succeeded": case "completed": return { status: "SUCCESS", progress: "100%" };
-    case "failed": case "cancelled": case "canceled": case "expired": return { status: "FAILURE", reason: "Video generation failed" };
+    case "failed": case "cancelled": case "canceled": case "expired": {
+      const result = { status: "FAILURE", reason: "Video generation failed" };
+      const code = data.error?.code || data.error_code;
+      if (typeof code === "string") result.errorCode = code;
+      if (typeof data.error?.type === "string") result.errorType = data.error.type;
+      return result;
+    }
     default: return { status: "UNKNOWN" };
   }
 }

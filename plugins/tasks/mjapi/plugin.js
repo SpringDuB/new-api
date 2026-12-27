@@ -73,7 +73,7 @@ function validateConfigVideoSpec(spec, key, previous) {
 const ratios = ["16:9", "9:16", "1:1", "4:3", "3:4", "21:9"];
 // A versioned, data-only override for flat Seedance video offers. The admin editor
 // replaces only this JSON literal. Keep technical capability profiles in the driver.
-const offerBook = /*@offer-book*/{"version":"1.7.0","changes":[]}/*@end-offer-book*/;
+const offerBook = /*@offer-book*/{"version":"1.7.1","changes":[]}/*@end-offer-book*/;
 const offerRows = [];
 const offerOverrides = new Map(offerBook.changes.map(change => [change.wire + "\n" + change.resolution, change]));
 // Separate launch prices for each Seedance 2.0 variant, in CNY fen.
@@ -501,7 +501,13 @@ export function parseTaskResult(ctx, data) {
     case "queued": case "pending": case "submitted": return { status: "QUEUED" };
     case "processing": case "running": case "in_progress": return { status: "IN_PROGRESS" };
     case "succeeded": case "completed": return { status: "SUCCESS", progress: "100%" };
-    case "failed": case "cancelled": case "canceled": case "expired": return { status: "FAILURE", reason: "Video generation failed" };
+    case "failed": case "cancelled": case "canceled": case "expired": {
+      const result = { status: "FAILURE", reason: "Video generation failed" };
+      const code = data.error?.code || data.error_code;
+      if (typeof code === "string") result.errorCode = code;
+      if (typeof data.error?.type === "string") result.errorType = data.error.type;
+      return result;
+    }
     default: return { status: "UNKNOWN" };
   }
 }

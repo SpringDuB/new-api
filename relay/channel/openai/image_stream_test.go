@@ -687,7 +687,7 @@ func TestOpenaiImageHandlersReturnJSONError(t *testing.T) {
 
 // TestOpenaiImageStreamHandlerRecordsUpstreamErrorEvent verifies that an error
 // event inside the SSE stream is recorded as a soft error while the payload is
-// still forwarded to the client.
+// replaced with a public error before forwarding.
 func TestOpenaiImageStreamHandlerRecordsUpstreamErrorEvent(t *testing.T) {
 	oldMode := gin.Mode()
 	gin.SetMode(gin.TestMode)
@@ -716,9 +716,75 @@ func TestOpenaiImageStreamHandlerRecordsUpstreamErrorEvent(t *testing.T) {
 	require.True(t, info.StreamStatus.HasErrors())
 	require.Equal(t, 1, info.StreamStatus.TotalErrorCount())
 	require.Contains(t, info.StreamStatus.Errors[0].Message, "INTERNAL_ERROR")
-	// The scanner strips the upstream "event: error" line; the event name is
-	// rebuilt from the JSON "type" field (upstream_error). The error message
-	// is still forwarded in the data: payload (stream ID 77).
 	require.Contains(t, recorder.Body.String(), `event: upstream_error`)
-	require.Contains(t, recorder.Body.String(), `stream ID 77`)
+	require.Contains(t, recorder.Body.String(), `"code":"image_generation_failed"`)
+	require.Contains(t, recorder.Body.String(), `"action":"contact_support"`)
+	require.NotContains(t, recorder.Body.String(), "stream ID 77")
+}
+
+func TestOpenAIImageErrorEnvelopes(t *testing.T) {
+	oldTimeout := constant.StreamingTimeout
+	constant.StreamingTimeout = 30
+	t.Cleanup(func() { constant.StreamingTimeout = oldTimeout })
+	for _, body := range []string{
+		`{"error":{"code":"invalid_image_size","message":"private"}}`,
+		`{"error_code":"unknown_provider_code","error_message":"private"}`,
+		`{"data":{"error":{"message":"private"}}}`,
+		`{"data":[{"error":{"code":"invalid_image_size","message":"private"}}]}`,
+	} {
+		c, rec, resp, info := newImageTestContext(t, body, "application/json", false)
+		usage, err := OpenaiImageHandler(c, info, resp)
+		require.NotNil(t, err, body)
+		assert.Nil(t, usage)
+		assert.Empty(t, rec.Body.String())
+	}
+	for _, tc := range []struct{ body, contentType string }{
+		{`{"error":null,"error_code":0,"data":[{"url":"https://example.org/good.png","error":null}]}`, "application/json"},
+		{`{"error":{"message":"private"},"metadata":"private","data":[{"url":"https://example.org/good.png","error":{"message":"private"},"metadata":"private"}]}`, "application/json"},
+		{`data: {"type":"image_generation.completed","url":"https://example.org/good.png","error":{"message":"private"},"metadata":"private"}
+
+data: [DONE]
+
+`, "text/event-stream"},
+	} {
+		stream := tc.contentType == "text/event-stream"
+		c, rec, resp, info := newImageTestContext(t, tc.body, tc.contentType, stream)
+		handler := OpenaiImageHandler
+		if stream {
+			handler = OpenaiImageStreamHandler
+		}
+		usage, err := handler(c, info, resp)
+		require.Nil(t, err)
+		require.NotNil(t, usage)
+		assert.Contains(t, rec.Body.String(), "good.png")
+		assert.NotContains(t, rec.Body.String(), "private")
+		if stream {
+			assert.Contains(t, rec.Body.String(), "event: image_generation.completed")
+			assert.Equal(t, 1, strings.Count(rec.Body.String(), "data: [DONE]"))
+		}
+	}
+}
+
+func TestOpenAIImagePartialFailureKeepsOutputAndCount(t *testing.T) {
+	const body = `{"data":[{"url":"https://example.org/good.png"},{"error":{"code":"OutputImageSensitiveContentDetected","message":"private-url"},"metadata":"private-cost"}]}`
+	for _, stream := range []bool{false, true} {
+		c, rec, resp, info := newImageTestContext(t, body, "application/json", stream)
+		info.PriceData.UsePrice = true
+		info.PriceData.AddOtherRatio("n", 2)
+		handler := OpenaiImageHandler
+		if stream {
+			handler = OpenaiImageStreamHandler
+		}
+		usage, err := handler(c, info, resp)
+		require.Nil(t, err)
+		require.NotNil(t, usage)
+		assert.Contains(t, rec.Body.String(), "good.png")
+		assert.Contains(t, rec.Body.String(), "content_policy_violation")
+		assert.NotContains(t, rec.Body.String(), "private")
+		assert.Equal(t, 1.0, info.PriceData.OtherRatios()["n"])
+		if stream {
+			assert.Equal(t, 1, strings.Count(rec.Body.String(), "data: [DONE]"))
+			assert.Contains(t, rec.Body.String(), `"index":1`)
+		}
+	}
 }

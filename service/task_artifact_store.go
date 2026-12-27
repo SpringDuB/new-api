@@ -210,9 +210,17 @@ type PublicVideoTask struct {
 }
 
 func BuildPublicVideoTask(ctx context.Context, task *model.Task) (PublicVideoTask, error) {
+	return buildPublicVideoTask(ctx, nil, task)
+}
+
+func VideoTaskReceipt(c *gin.Context, task *model.Task) (PublicVideoTask, error) {
+	return buildPublicVideoTask(c.Request.Context(), c, task)
+}
+
+func buildPublicVideoTask(ctx context.Context, c *gin.Context, task *model.Task) (PublicVideoTask, error) {
 	response := PublicVideoTask{OpenAIVideo: task.ToOpenAIVideo()}
 	if task.Status == model.TaskStatusFailure {
-		response.Error = PublicVideoTaskError(task)
+		response.Error, response.RequestID = MediaReceiptError(c, task, "video_generation_failed")
 	}
 	if task.Status != model.TaskStatusSuccess || TaskMediaExpired(task) {
 		return response, nil
@@ -247,11 +255,14 @@ var ResolveTaskImageDelivery func(context.Context, *model.Task) (TaskImages, err
 var ResolveTaskArtifactURL func(context.Context, *model.Task, types.TaskArtifact) (string, error)
 
 type PublicImageTask struct {
-	ID     string     `json:"id"`
-	TaskID string     `json:"task_id"`
-	Status string     `json:"status"`
-	Model  string     `json:"model"`
-	Data   TaskImages `json:"data,omitempty"`
+	ImageErrors []ImageItemError     `json:"image_errors,omitempty"`
+	RequestID   string               `json:"request_id,omitempty"`
+	Error       *relaydto.MediaError `json:"error,omitempty"`
+	ID          string               `json:"id"`
+	TaskID      string               `json:"task_id"`
+	Status      string               `json:"status"`
+	Model       string               `json:"model"`
+	Data        TaskImages           `json:"data,omitempty"`
 }
 
 type TaskImages []TaskImageURL
@@ -271,7 +282,16 @@ func (images TaskImages) URLFor(key string) string {
 }
 
 func BuildPublicImageTask(ctx context.Context, task *model.Task) (PublicImageTask, error) {
+	return buildPublicImageTask(ctx, nil, task)
+}
+
+func ImageTaskReceipt(c *gin.Context, task *model.Task) (PublicImageTask, error) {
+	return buildPublicImageTask(c.Request.Context(), c, task)
+}
+
+func buildPublicImageTask(ctx context.Context, c *gin.Context, task *model.Task) (PublicImageTask, error) {
 	response := PublicImageTask{ID: task.TaskID, TaskID: task.TaskID, Status: string(task.Status), Model: task.Properties.OriginModelName}
+	response.Error, response.RequestID = MediaReceiptError(c, task, "image_generation_failed")
 	if task.Status != model.TaskStatusSuccess || TaskMediaExpired(task) {
 		return response, nil
 	}
@@ -282,6 +302,7 @@ func BuildPublicImageTask(ctx context.Context, task *model.Task) (PublicImageTas
 	if err != nil || len(urls) == 0 {
 		return response, ErrTaskImageDelivery
 	}
+	response.ImageErrors = PublicImageItemErrors(c, task.PrivateData.ImageItemFailures)
 	response.Data = urls
 	return response, nil
 }

@@ -98,6 +98,9 @@ func sweepTimedOutTasks(ctx context.Context) {
 			task.Progress = "100%"
 			task.FinishTime = now
 			task.FailReason = reason
+			if IsGeneratedMediaTask(task.Action) {
+				task.PrivateData.MediaFailure = "submission_status_unknown"
+			}
 			if _, err := task.UpdateWithStatus(model.TaskStatusSubmitting); err != nil {
 				logger.LogError(ctx, common.LogText("Failed to expire task submission %s: %v", task.TaskID, err))
 			}
@@ -109,6 +112,9 @@ func sweepTimedOutTasks(ctx context.Context) {
 		task.Status = model.TaskStatusFailure
 		task.Progress = "100%"
 		task.FinishTime = now
+		if IsGeneratedMediaTask(task.Action) {
+			task.PrivateData.MediaFailure = "task_status_unavailable"
+		}
 		if isLegacy {
 			task.FailReason = legacyReason
 			// 旧系统任务明确不退款，随终态 CAS 一并清掉 quota，
@@ -377,6 +383,7 @@ func updateBatchTasks(ctx context.Context, adaptor BatchTaskPollingAdaptor, chan
 		if responseItem.TaskInfo.Reason != "" || task.Status == model.TaskStatusFailure {
 			logger.LogInfo(ctx, common.LogText("%s failed: %s", task.TaskID, task.FailReason))
 			task.Status = model.TaskStatusFailure
+			RecordTaskMediaFailure(task, &responseItem.TaskInfo)
 			task.Progress = "100%"
 		}
 		if responseItem.TaskInfo.Status == model.TaskStatusSuccess {
@@ -409,6 +416,33 @@ func updateBatchTasks(ctx context.Context, adaptor BatchTaskPollingAdaptor, chan
 			finalizeTerminalTask(ctx, adaptor, task, &responseItem.TaskInfo)
 		}
 	}
+	return nil
+}
+
+// PollMediaTask uses the scheduled poller for synchronous readers as well.
+// The poller mutates its input even if another worker wins the status write.
+// Only publish the terminal state that was actually stored.
+func PollMediaTask(ctx context.Context, task *model.Task) error {
+	upstreamID := task.GetUpstreamTaskID()
+	if upstreamID == "" {
+		return errors.New("task has no upstream id")
+	}
+	current := *task
+	if err := UpdateVideoTasks(ctx, task.Platform, map[int][]string{task.ChannelId: {upstreamID}}, map[string]*model.Task{upstreamID: &current}); err != nil {
+		return err
+	}
+	if current.Status != model.TaskStatusSuccess && current.Status != model.TaskStatusFailure {
+		*task = current
+		return nil
+	}
+	stored, exists, err := model.GetTaskForProtocolObservation(ctx, task.UserId, task.Platform, task.TaskID)
+	if err != nil {
+		return err
+	}
+	if !exists {
+		return errors.New("task is no longer available")
+	}
+	*task = *stored
 	return nil
 }
 
@@ -613,6 +647,12 @@ func updateVideoSingleTask(ctx context.Context, adaptor TaskPollingAdaptor, ch *
 		taskResult.Url = t.GetResultURL()
 		taskResult.Progress = t.Progress
 		taskResult.Reason = t.FailReason
+		if t.Status == model.TaskStatusFailure && IsGeneratedMediaTask(task.Action) {
+			code := ojson.GetBytesNoCopy(responseBody, "data.error.code")
+			if code.Type == ojson.String && len(code.Str) <= 128 {
+				taskResult.UpstreamErrorCode = strings.Clone(code.Str)
+			}
+		}
 		task.Data = t.Data
 	} else if taskResult, err = adaptor.ParseTaskResult(task, resp, responseBody); err != nil {
 		return recordPollFailure(ctx, adaptor, task, snap.Status, pollClassHookError, resp.StatusCode, err.Error())
@@ -718,6 +758,7 @@ func finishOrRetryVideoTask(ctx context.Context, adaptor TaskPollingAdaptor, tas
 			task.Status = model.TaskStatusSubmitted
 			task.Progress = taskcommon.ProgressSubmitted
 			task.FailReason = ""
+			task.PrivateData.MediaFailure = ""
 			task.PrivateData.PollFailures = 0
 			task.PrivateData.LecAPIPoll = model.LecAPIPollState{
 				Revision:      task.PrivateData.LecAPIPoll.Revision,
@@ -765,6 +806,7 @@ func finishOrRetryVideoTask(ctx context.Context, adaptor TaskPollingAdaptor, tas
 			task.Progress = taskcommon.ProgressComplete
 			task.FinishTime = time.Now().Unix()
 			task.FailReason = failureReason
+			RecordTaskMediaFailure(task, taskResult)
 			task.PrivateData.LecAPIPoll = model.LecAPIPollState{Revision: task.PrivateData.LecAPIPoll.Revision}
 			won, updateErr = task.UpdateWithStatus(model.TaskStatusSubmitted)
 			if updateErr != nil {
@@ -975,6 +1017,7 @@ func failTaskFromPoll(ctx context.Context, adaptor TaskPollingAdaptor, task *mod
 		task.FinishTime = now
 	}
 	task.FailReason = result.Reason
+	RecordTaskMediaFailure(task, result)
 	result.Progress = taskcommon.ProgressComplete
 	won, err := task.UpdateWithStatus(fromStatus)
 	if err != nil {

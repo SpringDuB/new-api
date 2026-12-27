@@ -25,7 +25,9 @@ import (
 	"github.com/QuantumNous/new-api/relay"
 	pluginadaptor "github.com/QuantumNous/new-api/relay/channel/task/jsplugin"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
+	relayconstant "github.com/QuantumNous/new-api/relay/constant"
 	"github.com/QuantumNous/new-api/service"
+	"github.com/QuantumNous/new-api/setting/system_setting"
 	"github.com/QuantumNous/new-api/types"
 	"github.com/gin-gonic/gin"
 	"github.com/glebarez/sqlite"
@@ -325,7 +327,7 @@ func TestTaskSubmissionMarketplaceSummary(t *testing.T) {
 		require.Equal(t, model.TaskStatusFailure, result.Status)
 		perfmetrics.RecordTaskResult(task, result)
 	}
-	// Video Specials keeps the public failure generic, even for media limits.
+	// Video Specials keeps the diagnostic generic and supplies a separate reason code.
 	videoSource, err := builtinplugins.Source("g7zy")
 	require.NoError(t, err)
 	videoPlugin, err := pluginruntime.NewRegistry().RegisterFactory(videoSource, pluginruntime.Options{Key: "g7zy"})
@@ -1188,4 +1190,199 @@ func TestTaskSubmissionLogLifecycle(t *testing.T) {
 		assert.Zero(t, rows[0].Quota)
 		assert.False(t, model.HasUnfinishedSyncTasks())
 	})
+}
+
+func TestMediaSubmissionErrors(t *testing.T) {
+	previous := constant.ErrorLogEnabled
+	constant.ErrorLogEnabled = false
+	t.Cleanup(func() { constant.ErrorLogEnabled = previous })
+	for _, tc := range []struct {
+		name                     string
+		status                   int
+		code, body, want, action string
+		upstream                 bool
+	}{
+		{"local quota", 403, "insufficient_user_quota", "private route", "insufficient_user_quota", "check_account", false},
+		{"provider quota", 403, "fail_to_fetch_task", `{"error":{"code":"insufficient_user_quota","message":"private route"}}`, "service_unavailable", "retry_later", true},
+		{"known limit", 400, "fail_to_fetch_task", `{"code":"InvalidParameter","message":"n must be 1","request_id":"private-id"}`, "invalid_image_count", "change_request", true},
+		{"flat", 400, "fail_to_fetch_task", `{"error_code":"DataInspectionFailed","error_message":"private route"}`, "content_policy_violation", "change_request", true},
+		{"chained", 400, "fail_to_fetch_task", `{"error":{"code":"fail_to_fetch_task","message":"{\"code\":\"fail_to_fetch_task\",\"message\":\"{\\\"error_code\\\":\\\"VIDEO_CANVAS_MEDIA_COUNT_LIMIT\\\"}\"}"}}`, "reference_media_limit_exceeded", "change_request", true},
+		{"invalid field", 422, "fail_to_fetch_task", `{"error":{"code":"invalid_value","param":"seconds","metadata":{"cost":88}}}`, "invalid_duration", "change_request", true},
+		{"rate limit", 429, "fail_to_fetch_task", "private", "rate_limit_exceeded", "retry_later", true},
+		{"timeout", 502, "do_request_failed", "private route", "submission_status_unknown", "contact_support", true},
+		{"no acknowledgement", 502, "plugin_submit_response_invalid", "private route", "submission_status_unknown", "contact_support", true},
+		{"internal failure", 500, "fail_to_fetch_task", `{"code":"content_filter"}`, "submission_status_unknown", "contact_support", true},
+		{"untrusted text", 400, "fail_to_fetch_task", `{"code":"server_error","message":"private moderation failed","request":{"code":"content_filter"},"param":"private"}`, "media_generation_failed", "contact_support", true},
+		{"oversize", 400, "fail_to_fetch_task", `{"code":"content_filter","message":"` + strings.Repeat("a", 65536) + `"}`, "media_generation_failed", "contact_support", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, path := range []string{"/v1/videos", "/v1/images/generations"} {
+				rec := httptest.NewRecorder()
+				c, _ := gin.CreateTestContext(rec)
+				c.Request = httptest.NewRequest(http.MethodPost, path, nil)
+				c.Request.Header.Set("Accept-Language", "zh-CN")
+				c.Set(common.RequestIdKey, "req_local")
+				c.Set("task_action", constant.TaskActionTextToVideo)
+				taskErr := &dto.TaskError{Code: tc.code, Message: tc.body, StatusCode: tc.status, UpstreamSubmit: tc.upstream}
+				want := tc.want
+				if path == "/v1/videos" {
+					respondTaskSubmissionError(c, taskErr)
+				} else {
+					respondTaskPluginImageError(c, taskErr)
+					if want == "media_generation_failed" {
+						want = "image_generation_failed"
+					}
+				}
+				require.Equal(t, tc.status, rec.Code)
+				var result struct {
+					Error     struct{ Code, Message, Action, Param string }
+					RequestID string `json:"request_id"`
+				}
+				require.NoError(t, common.Unmarshal(rec.Body.Bytes(), &result))
+				assert.Equal(t, want, result.Error.Code)
+				assert.Equal(t, tc.action, result.Error.Action)
+				assert.NotEmpty(t, result.Error.Message)
+				assert.Equal(t, "req_local", result.RequestID)
+				assert.NotContains(t, rec.Body.String(), "private")
+				assert.NotContains(t, rec.Body.String(), "metadata")
+				assert.NotContains(t, rec.Body.String(), "status_url")
+				if tc.status >= 500 {
+					assert.Equal(t, "false", rec.Header().Get("x-should-retry"))
+				}
+			}
+		})
+	}
+}
+
+func TestMediaFailureReceiptsDatabase(t *testing.T) {
+	db, dialect := openTaskDialectDatabase(t, &model.Task{})
+	originalDB, main, log := model.DB, common.MainDatabaseType(), common.LogDatabaseType()
+	model.DB = db
+	common.SetDatabaseTypes(dialect, log)
+	t.Cleanup(func() { model.DB = originalDB; common.SetDatabaseTypes(main, log) })
+	task := &model.Task{TaskID: "task_receipt", UserId: 21, Action: constant.TaskActionTextToVideo, Platform: constant.TaskPlatformVideoSpecials, Status: model.TaskStatusSubmitted}
+	task.PrivateData.UpstreamTaskID = "private-id"
+	task.Properties.OriginModelName = "public"
+	require.NoError(t, db.Create(task).Error)
+	stale := *task
+	source, err := builtinplugins.Source("g7zy")
+	require.NoError(t, err)
+	plugin, err := pluginruntime.NewRegistry().RegisterFactory(source, pluginruntime.Options{Key: "g7zy"})
+	require.NoError(t, err)
+	body := []byte(`{"id":"private-id","status":"failed","error_code":"VIDEO_CANVAS_MEDIA_COUNT_LIMIT","error_message":"private-message","actual_cost":19,"metadata":{"route":"private-route"}}`)
+	result, err := pluginadaptor.New(plugin).ParseTaskResult(task, &http.Response{StatusCode: http.StatusOK}, body)
+	require.NoError(t, err)
+	require.Equal(t, model.TaskStatusFailure, result.Status)
+	task.Status = model.TaskStatusFailure
+	task.FailReason = result.Reason
+	service.RecordTaskMediaFailure(task, result)
+	won, err := task.UpdateWithStatus(model.TaskStatusSubmitted)
+	require.NoError(t, err)
+	require.True(t, won)
+	stale.Status = model.TaskStatusSuccess
+	won, err = stale.UpdateWithStatus(model.TaskStatusSubmitted)
+	require.NoError(t, err)
+	require.False(t, won)
+	var stored model.Task
+	require.NoError(t, db.First(&stored, task.ID).Error)
+	// There is deliberately no upstream snapshot to fall back to.
+	require.Empty(t, stored.Data)
+	for _, lang := range []string{"zh-CN", "zh-TW", "en"} {
+		var message string
+		for _, test := range []struct {
+			path   string
+			handle gin.HandlerFunc
+			status int
+		}{
+			{"/v1/tasks/task_receipt", GetTask, 200},
+			{"/v1/videos/task_receipt", func(c *gin.Context) { require.Nil(t, relay.RelayTaskFetch(c, relayconstant.RelayModeVideoFetchByID)) }, 200},
+			{"/v1/videos/task_receipt/content", VideoProxy, 400},
+			{"/v1/tasks/task_receipt/artifacts", GetTaskArtifacts, 200},
+			{"/v1/tasks/task_receipt/artifacts/video/content", TaskArtifactContent, 409},
+		} {
+			rec := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(rec)
+			c.Request = httptest.NewRequest(http.MethodGet, test.path, nil)
+			c.Request.Header.Set("Accept-Language", lang)
+			c.Set("id", task.UserId)
+			c.Set(common.RequestIdKey, "request-current")
+			c.Params = gin.Params{{Key: "task_id", Value: task.TaskID}, {Key: "key", Value: task.TaskID}, {Key: "artifact_key", Value: "video"}}
+			test.handle(c)
+			require.Equal(t, test.status, rec.Code, rec.Body.String())
+			var receipt struct {
+				Error     struct{ Code, Message, Action string }
+				Reason    string `json:"fail_reason"`
+				RequestID string `json:"request_id"`
+			}
+			require.NoError(t, common.Unmarshal(rec.Body.Bytes(), &receipt))
+			require.Equal(t, "reference_media_limit_exceeded", receipt.Error.Code, rec.Body.String())
+			require.Equal(t, "change_request", receipt.Error.Action)
+			assert.Equal(t, "request-current", receipt.RequestID)
+			assert.NotContains(t, rec.Body.String(), "private")
+			if message == "" {
+				message = receipt.Reason
+				require.NotEmpty(t, message)
+				assert.Contains(t, message, map[string]string{"en": "reference videos", "zh-CN": "参考音视频", "zh-TW": "參考影音"}[lang])
+			}
+			assert.Equal(t, message, receipt.Error.Message)
+		}
+	}
+	assert.Contains(t, tasksToDto([]*model.Task{&stored}, false, common.RoleCommonUser)[0].FailReason, "reference videos")
+	// Legacy records may retain only the original snapshot. A failed
+	// receipt must not clone arbitrary provider fields in upstream mode.
+	stored.PrivateData.MediaFailure = ""
+	stored.Data = body
+	require.NoError(t, db.Save(&stored).Error)
+	var legacy model.Task
+	require.NoError(t, db.First(&legacy, stored.ID).Error)
+	encoded, err := common.Marshal(service.PublicUpstreamVideoTask(&legacy, true))
+	require.NoError(t, err)
+	assert.Contains(t, string(encoded), "reference_media_limit_exceeded")
+	assert.NotContains(t, string(encoded), "private")
+	assert.NotContains(t, string(encoded), "actual_cost")
+	legacy.Action = asyncImageAction
+	legacy.Platform = constant.TaskPlatformAsyncImage
+	legacy.PrivateData.MediaFailure = "private-invalid-key"
+	image, err := service.BuildPublicImageTask(t.Context(), &legacy)
+	require.NoError(t, err)
+	require.NotNil(t, image.Error)
+	assert.Equal(t, "image_generation_failed", image.Error.Code)
+	assert.NotContains(t, image.Error.Message, "private")
+	legacy.Status = model.TaskStatusInProgress
+	image, err = service.BuildPublicImageTask(t.Context(), &legacy)
+	require.NoError(t, err)
+	assert.Nil(t, image.Error)
+
+	// The worker stores only the index and the stable key. A subsequent read
+	// must localize the reason without losing the already available image.
+	previousAddress := system_setting.TaskPublicAddress
+	system_setting.TaskPublicAddress = "https://gateway.example"
+	t.Cleanup(func() { system_setting.TaskPublicAddress = previousAddress })
+	partial := &model.Task{
+		TaskID: "task_partial", UserId: task.UserId, Action: asyncImageAction, Platform: constant.TaskPlatformAsyncImage,
+		Status: model.TaskStatusSuccess, Progress: "100%", FinishTime: time.Now().Unix(),
+		PrivateData: model.TaskPrivateData{
+			ImageItemFailures: []model.ImageItemFailure{{Index: 1, Reason: "invalid_image_size"}},
+			ImageArtifacts:    []model.TaskImageArtifact{{Key: "image-1", Stored: true, MimeType: "image/png"}},
+		},
+	}
+	require.NoError(t, db.Create(partial).Error)
+	rec := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(rec)
+	c.Request = httptest.NewRequest(http.MethodGet, "/v1/images/tasks/"+partial.TaskID, nil)
+	c.Request.Header.Set("Accept-Language", "zh-CN")
+	c.Set("id", partial.UserId)
+	c.Params = gin.Params{{Key: "task_id", Value: partial.TaskID}}
+	GetAsyncImageTask(c)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	var response asyncImageTaskResponse
+	require.NoError(t, common.Unmarshal(rec.Body.Bytes(), &response))
+	require.Equal(t, "completed", response.Status)
+	require.Len(t, response.Data, 1)
+	require.Len(t, response.ImageErrors, 1)
+	assert.Nil(t, response.Error)
+	assert.Equal(t, 1, response.ImageErrors[0].Index)
+	require.NotNil(t, response.ImageErrors[0].Error)
+	assert.Equal(t, "invalid_image_size", response.ImageErrors[0].Error.Code)
+	assert.Contains(t, response.ImageErrors[0].Error.Message, "尺寸")
 }

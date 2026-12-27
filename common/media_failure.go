@@ -1,6 +1,12 @@
 package common
 
-import "strings"
+import (
+	"cmp"
+	"strings"
+
+	"github.com/QuantumNous/new-api/relaykit/dto"
+	"github.com/QuantumNous/new-api/relaykit/types"
+)
 
 const (
 	MediaContentPolicyViolation   = "content_policy_violation"
@@ -30,23 +36,47 @@ func MediaPolicyFailureCode(code, message string) string {
 	return ""
 }
 
-// MediaPolicyFailureFromResponse reads the two common JSON error envelopes.
-func MediaPolicyFailureFromResponse(body []byte) string {
-	type failure struct {
-		Code    string `json:"code"`
-		Message string `json:"message"`
+// UpstreamTaskError reads only error fields. Chained gateways sometimes wrap
+// the provider JSON in a fail_to_fetch_task message. Never unwrap arbitrary text.
+func UpstreamTaskError(body []byte) types.OpenAIError {
+	upstream := decodeTaskError(body)
+	for range 2 {
+		if upstream.Code != "fail_to_fetch_task" || !strings.HasPrefix(strings.TrimSpace(upstream.Message), "{") {
+			break
+		}
+		upstream = decodeTaskError([]byte(upstream.Message))
 	}
+	return upstream
+}
+
+// A provider may return just an error code, with no message, or a flat
+// error_code/error_message pair. Only inspect error fields, never echoed input.
+func decodeTaskError(body []byte) types.OpenAIError {
 	var response struct {
-		failure
-		Error failure `json:"error"`
+		dto.GeneralErrorResponse
+		Code         any    `json:"code"`
+		Type         string `json:"type"`
+		ErrorCode    any    `json:"error_code"`
+		Param        string `json:"param"`
+		ErrorType    string `json:"error_type"`
+		ErrorMessage string `json:"error_message"`
 	}
 	if Unmarshal(body, &response) != nil {
-		return ""
+		return types.OpenAIError{Message: string(body)}
 	}
-	if code := MediaPolicyFailureCode(response.Error.Code, response.Error.Message); code != "" {
-		return code
+	var upstream types.OpenAIError
+	if len(response.Error) > 0 && GetJsonType(response.Error) == "object" {
+		_ = Unmarshal(response.Error, &upstream)
 	}
-	return MediaPolicyFailureCode(response.Code, response.Message)
+	if upstream.Code == nil {
+		upstream.Code = cmp.Or(response.ErrorCode, response.Code)
+	}
+	upstream.Type = cmp.Or(upstream.Type, response.ErrorType, response.Type)
+	if upstream.Message == "" {
+		upstream.Message = cmp.Or(response.ErrorMessage, response.ToMessage())
+	}
+	// Only classify the error itself, never metadata appended by WithOpenAIError.
+	return types.OpenAIError{Code: upstream.Code, Type: upstream.Type, Message: upstream.Message, Param: cmp.Or(upstream.Param, response.Param)}
 }
 
 // MediaPolicyFailureMessage returns the safe English source text for a known code.

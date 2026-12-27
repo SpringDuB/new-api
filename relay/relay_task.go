@@ -23,7 +23,6 @@ import (
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	relayconstant "github.com/QuantumNous/new-api/relay/constant"
 	"github.com/QuantumNous/new-api/relay/helper"
-	relaydto "github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting/billing_setting"
 	"github.com/QuantumNous/new-api/types"
@@ -416,7 +415,11 @@ func RelayTaskSubmit(c *gin.Context, info *relaycommon.RelayInfo) (_ *TaskSubmit
 			}
 		}
 		responseBody, _ := io.ReadAll(resp.Body)
-		return nil, service.TaskErrorWrapper(fmt.Errorf("%s", string(responseBody)), "fail_to_fetch_task", resp.StatusCode, common.UpstreamAddresses(c)...)
+		failure := service.TaskErrorWrapper(fmt.Errorf("%s", string(responseBody)), "fail_to_fetch_task", resp.StatusCode, common.UpstreamAddresses(c)...)
+		if resp.StatusCode >= 400 && resp.StatusCode < 500 {
+			failure.MediaFailure = service.MediaFailureFromResponse(responseBody)
+		}
+		return nil, failure
 	}
 
 	// 10. Parse only. The controller presents the response after the durable
@@ -552,12 +555,7 @@ func videoFetchByIDRespBodyBuilder(c *gin.Context) (respBody []byte, taskResp *d
 		c.Header("Cache-Control", "private, no-store")
 		// Keep the vendor's result fields and URLs while making the platform own
 		// the public identity and status, including after an upstream replacement.
-		value := service.PublicUpstreamVideoTask(originTask, !isOpenAIVideoAPI)
-		if failure, ok := value["error"].(*relaydto.OpenAIVideoError); ok {
-			if localized := i18n.MediaPolicyMessage(c, failure.Code); localized != "" {
-				failure.Message = localized
-			}
-		}
+		value := service.UpstreamVideoReceipt(c, originTask, !isOpenAIVideoAPI)
 		respBody, err = common.Marshal(value)
 		if err != nil {
 			return nil, service.TaskErrorWrapperLocal(err, "marshal_response_failed", http.StatusInternalServerError)
@@ -568,16 +566,11 @@ func videoFetchByIDRespBodyBuilder(c *gin.Context) (respBody []byte, taskResp *d
 		if originTask.Status != model.TaskStatusSuccess && originTask.Status != model.TaskStatusFailure {
 			tryRealtimeFetch(originTask, true)
 		}
-		response, err := service.BuildPublicVideoTask(c.Request.Context(), originTask)
+		response, err := service.VideoTaskReceipt(c, originTask)
 		if err != nil {
 			// Keep the task terminal state visible. The content endpoint performs
 			// the guarded upstream proxy fallback if archival cannot serve the video.
 			logger.LogTaskArtifactFailure(c.Request.Context(), originTask.TaskID, "delivery_proxy_fallback", 0)
-		}
-		if response.Error != nil {
-			if localized := i18n.MediaPolicyMessage(c, response.Error.Code); localized != "" {
-				response.Error.Message = localized
-			}
 		}
 		c.Header("Cache-Control", "private, no-store")
 		if isOpenAIVideoAPI {
@@ -674,9 +667,7 @@ func tryRealtimeFetch(task *model.Task, isOpenAIVideoAPI bool) []byte {
 	if finished && snap.Status != model.TaskStatusSuccess && snap.Status != model.TaskStatusFailure {
 		// Finishing a task settles or refunds it. Let the poller record the
 		// final status, as it does for every other task, so that happens once.
-		upstreamID := task.GetUpstreamTaskID()
-		_ = service.UpdateVideoTasks(context.Background(), task.Platform,
-			map[int][]string{task.ChannelId: {upstreamID}}, map[string]*model.Task{upstreamID: task})
+		_ = service.PollMediaTask(context.Background(), task)
 	} else {
 		// 将上游最新状态更新到 task
 		if ti.Status != "" {

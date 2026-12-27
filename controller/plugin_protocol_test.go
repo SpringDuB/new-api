@@ -891,11 +891,13 @@ func TestServeTaskPluginProtocolStreamTaskFailureSuppressesPluginAndDatabaseDeta
 	}
 	deps.loadTask = func(context.Context, int, constant.TaskPlatform, string) (*model.Task, bool, error) {
 		task := &model.Task{
-			TaskID:     "task_stream_failed",
-			Platform:   constant.TaskPlatform(pinned.Plugin.Meta.Key),
-			UserId:     71,
-			Status:     model.TaskStatusFailure,
-			FailReason: "database-secret https://database.invalid/?token=hidden",
+			TaskID:      "task_stream_failed",
+			Platform:    constant.TaskPlatform(pinned.Plugin.Meta.Key),
+			UserId:      71,
+			Status:      model.TaskStatusFailure,
+			Action:      constant.TaskActionTextToVideo,
+			PrivateData: model.TaskPrivateData{MediaFailure: "reference_media_limit_exceeded"},
+			FailReason:  "database-secret https://database.invalid/?token=hidden",
 		}
 		task.SetData(map[string]any{"secret": "private-result"})
 		return task, true, nil
@@ -905,7 +907,9 @@ func TestServeTaskPluginProtocolStreamTaskFailureSuppressesPluginAndDatabaseDeta
 
 	assert.Equal(t, []string{"response.created", "response.failed"}, pluginProtocolTestSSEEventTypes(recorder.Body.String()))
 	assert.Contains(t, recorder.Body.String(), `"code":"server_error"`)
-	assert.Contains(t, recorder.Body.String(), `"message":"The task failed."`)
+	assert.Contains(t, recorder.Body.String(), `"media_error_code":"reference_media_limit_exceeded"`)
+	assert.Contains(t, recorder.Body.String(), `"media_error_action":"change_request"`)
+	assert.Contains(t, recorder.Body.String(), "reference videos")
 	assert.Contains(t, recorder.Body.String(), `"task_status":"failed"`)
 	assert.NotContains(t, recorder.Body.String(), "secret")
 	assert.NotContains(t, recorder.Body.String(), "invalid")
@@ -1015,6 +1019,42 @@ func TestServeTaskPluginProtocolBackgroundNonStreamReturnsPendingWithoutObservat
 	assert.Equal(t, "queued", metadata["task_status"])
 	assert.Equal(t, "/v1/responses/resp_background", metadata["retrieval_path"])
 	assert.NotEqual(t, "text/event-stream", recorder.Header().Get("Content-Type"))
+}
+
+func TestServeTaskPluginProtocolBackgroundImmediateMediaFailure(t *testing.T) {
+	pinned := compilePluginProtocolTestEndpoint(t, "background-failure", `
+		export const protocols = {openai_responses: {
+			renderEvents: function() { throw new Error("unexpected observation"); },
+			renderFinal: function() { throw new Error("unexpected render"); }
+		}};
+	`)
+	c, recorder := newPluginProtocolTestContext(false, false)
+	setProtocolRequestBackground(c, true)
+	c.Set(common.RequestIdKey, "request-background")
+	deps := pluginProtocolTestDeps()
+	deps.submit = func(_ *gin.Context, info *relaycommon.RelayInfo) (*taskSubmissionOutcome, *dto.TaskError) {
+		outcome := pluginProtocolTestOutcome(info, pinned.Plugin.Meta.Key, "task_background", nil)
+		outcome.Task.Status = model.TaskStatusFailure
+		outcome.Task.Action = constant.TaskActionTextToVideo
+		outcome.Task.PrivateData.MediaFailure = "invalid_seconds"
+		outcome.Task.FailReason = "private diagnostic"
+		return outcome, nil
+	}
+	serveTaskPluginProtocol(c, pinned, deps)
+	require.Equal(t, http.StatusOK, recorder.Code)
+	var response struct {
+		Status   string
+		Metadata map[string]any
+		Error    struct{ Code, Message string }
+	}
+	require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &response))
+	assert.Equal(t, "failed", response.Status)
+	assert.Equal(t, "server_error", response.Error.Code)
+	assert.NotEmpty(t, response.Error.Message)
+	assert.Equal(t, "invalid_duration", response.Metadata["media_error_code"])
+	assert.Equal(t, "seconds", response.Metadata["media_error_param"])
+	assert.Equal(t, "request-background", response.Metadata["request_id"])
+	assert.NotContains(t, recorder.Body.String(), "private")
 }
 
 func TestServeTaskPluginProtocolBackgroundStreamEntersObservation(t *testing.T) {
@@ -1779,6 +1819,12 @@ func TestServeTaskPluginImageProtocolWaitsForAsynchronousTask(t *testing.T) {
 			}
 			errorBody := response["error"].(map[string]any)
 			assert.Equal(t, tc.wantCode, errorBody["code"])
+			if tc.wantCode == "task_timeout" {
+				assert.Equal(t, "poll", errorBody["action"])
+				assert.Equal(t, "/v1/tasks/task_image", response["status_url"])
+				assert.Equal(t, "task_image", response["task_id"])
+				assert.Equal(t, "false", recorder.Header().Get("x-should-retry"))
+			}
 			assert.Contains(t, errorBody["message"], tc.wantMessage)
 			assert.NotContains(t, errorBody["message"], "private.example.com")
 		})
@@ -1798,9 +1844,11 @@ func TestServeTaskPluginImageProtocolSubmissionErrorUsesOpenAIEnvelope(t *testin
 	var response map[string]any
 	require.NoError(t, common.Unmarshal(recorder.Body.Bytes(), &response))
 	errorBody := response["error"].(map[string]any)
-	assert.Equal(t, "image_generation_failed", errorBody["code"])
+	assert.Equal(t, "invalid_image_count", errorBody["code"])
+	assert.Equal(t, "n", errorBody["param"])
+	assert.Equal(t, "change_request", errorBody["action"])
 	assert.Equal(t, "invalid_request_error", errorBody["type"])
-	assert.Contains(t, errorBody["message"], "Image generation failed")
+	assert.Contains(t, errorBody["message"], "Set n to 1")
 	assert.NotContains(t, errorBody["message"], "request_id")
 }
 

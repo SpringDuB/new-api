@@ -5,6 +5,7 @@ import (
 )
 
 type TaskError struct {
+	MediaFailure string `json:"-"`
 	// UpstreamSubmit distinguishes send/read/response failures from admission and pricing rejections.
 	UpstreamSubmit bool               `json:"-"`
 	UpstreamReply  *TaskUpstreamReply `json:"-"`

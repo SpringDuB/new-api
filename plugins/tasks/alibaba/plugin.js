@@ -222,7 +222,7 @@ export const meta = {
     en: "Alibaba Cloud Bailian image and video generation (Wan, Qwen-Image, Z-Image)",
     zh: "阿里云百炼图片与视频生成（万相、千问图像、Z-Image）",
   },
-  version: "1.5.0",
+  version: "1.5.1",
   author: { name: "QuantumNous" },
   channelTypes: [17],
   // Literal metadata also supports the dashboard's static script preview.
@@ -1170,7 +1170,7 @@ export function parseSubmitResponse(ctx, resp) {
     // thrown error keeps the reservation. Before any image DashScope made
     // nothing billable, so the task fails.
     if (body.code && interleaved && !images.length && taskId)
-      return { taskId: taskId, taskData: body, immediate: { status: "FAILURE", reason: body.code + ": " + (body.message || "") } };
+      return { taskId: taskId, taskData: body, immediate: { status: "FAILURE", errorCode: String(body.code), reason: body.code + ": " + (body.message || "") } };
     if (body.code) throw new Error(body.code + ": " + (body.message || ""));
     // An interleaved stream that DashScope closed before it finished still
     // delivered its images, which settle; one that broke off settles at the
@@ -1281,7 +1281,7 @@ export function parseTaskResult(ctx, body) {
     let reason = body.message || "";
     if (!reason && output.message) reason = "task failed, code: " + (output.code || "") + " , message: " + output.message;
     if (!reason) reason = "task failed";
-    return { status: "FAILURE", reason: reason };
+    return { status: "FAILURE", reason: reason, errorCode: String(output.code || body.code || "") };
   }
   return { status: "UNKNOWN", reason: "unrecognized status: " + String(output.task_status || "") };
 }

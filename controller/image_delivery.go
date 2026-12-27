@@ -76,6 +76,7 @@ func relayStoredImages(c *gin.Context, info *relaycommon.RelayInfo) *types.NewAP
 	store := service.GetTaskArtifactStore()
 	c.Set(privateImageRelayContextKey, true)
 	if !store.Enabled() {
+		c.Set(service.MediaFailureContextKey, "service_unavailable")
 		return types.NewOpenAIError(errImageDelivery, types.ErrorCodeBadResponse, http.StatusServiceUnavailable, types.ErrOptionWithSkipRetry())
 	}
 	writer := &imageDeliveryWriter{ResponseWriter: c.Writer, header: make(http.Header), status: http.StatusOK, size: -1}
@@ -105,6 +106,9 @@ func relayStoredImages(c *gin.Context, info *relaycommon.RelayInfo) *types.NewAP
 				if deliveryErr == nil {
 					return nil
 				}
+				c.Set(service.MediaFailureContextKey, "image_delivery_failed")
+			} else if c.GetString(service.MediaFailureContextKey) == "" {
+				c.Set(service.MediaFailureContextKey, "image_generation_failed")
 			}
 			return types.NewOpenAIError(errImageDelivery, types.ErrorCodeBadResponse, http.StatusBadGateway, types.ErrOptionWithSkipRetry())
 		})
@@ -117,9 +121,10 @@ func relayStoredImages(c *gin.Context, info *relaycommon.RelayInfo) *types.NewAP
 }
 
 type storedImageResponse struct {
-	Created int64            `json:"created"`
-	Data    []storedImage    `json:"data"`
-	Usage   map[string]int64 `json:"usage,omitempty"`
+	ImageErrors []service.ImageItemError `json:"image_errors,omitempty"`
+	Created     int64                    `json:"created"`
+	Data        []storedImage            `json:"data"`
+	Usage       map[string]int64         `json:"usage,omitempty"`
 }
 
 type storedImage struct {
@@ -154,7 +159,7 @@ func prepareStoredImages(c *gin.Context, task *model.Task, store service.TaskArt
 	}
 	defer release()
 
-	response := storedImageResponse{Created: time.Now().Unix()}
+	response := storedImageResponse{Created: time.Now().Unix(), ImageErrors: service.ImageItemErrors(c)}
 	archive := model.TaskArtifactArchive{Status: model.TaskArchiveCompleted, UpdatedAt: time.Now().Unix()}
 	var outputs []ojson.Result
 	if format.stream {
@@ -297,12 +302,17 @@ func (response storedImageResponse) write(c *gin.Context, stream bool) {
 	if strings.HasSuffix(c.Request.URL.Path, "/edits") {
 		eventType = "image_edit.completed"
 	}
-	for _, image := range response.Data {
+	for index, image := range response.Data {
+		var failures []service.ImageItemError
+		if index == 0 {
+			failures = response.ImageErrors
+		}
 		encoded, _ := common.Marshal(struct {
-			Type      string `json:"type"`
-			CreatedAt int64  `json:"created_at"`
+			ImageErrors []service.ImageItemError `json:"image_errors,omitempty"`
+			Type        string                   `json:"type"`
+			CreatedAt   int64                    `json:"created_at"`
 			storedImage
-		}{Type: eventType, CreatedAt: response.Created, storedImage: image})
+		}{Type: eventType, CreatedAt: response.Created, storedImage: image, ImageErrors: failures})
 		if err := helper.ResponseChunkData(c, dto.ResponsesStreamResponse{Type: eventType}, string(encoded)); err != nil {
 			return // The client disconnected after delivery was committed.
 		}

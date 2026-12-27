@@ -1190,15 +1190,15 @@ func TestDoubaoNativeOfficialBodies(t *testing.T) {
 		require.NoError(t, err)
 		ctx := map[string]any{"upstreamModel": lite, "publicTaskId": "task_public", "requestBody": streamed["requestBody"]}
 		for _, tc := range []struct {
-			name, wantReason string
-			body             map[string]any
+			name, wantCode, wantReason string
+			body                       map[string]any
 		}{
-			{"the request failed as a whole", "AuthenticationError: the API key is invalid", map[string]any{"data": []any{}, "error": map[string]any{"code": "AuthenticationError", "message": "the API key is invalid"}}},
-			{"completed without an image", "image generation returned no images", map[string]any{"data": []any{map[string]any{"image_index": 0, "error": map[string]any{"code": "OutputImageSensitiveContentDetected"}}}, "usage": map[string]any{"generated_images": 0}}},
+			{"the request failed as a whole", "AuthenticationError", "AuthenticationError: the API key is invalid", map[string]any{"data": []any{}, "error": map[string]any{"code": "AuthenticationError", "message": "the API key is invalid"}}},
+			{"completed without an image", "OutputImageSensitiveContentDetected", "image generation returned no images", map[string]any{"data": []any{map[string]any{"image_index": 0, "error": map[string]any{"code": "OutputImageSensitiveContentDetected"}}}, "usage": map[string]any{"generated_images": 0}}},
 		} {
 			parsed, err := call([]string{"parseSubmitResponse"}, ctx, map[string]any{"body": tc.body})
 			require.NoError(t, err, tc.name)
-			assert.Equal(t, map[string]any{"status": "FAILURE", "reason": tc.wantReason}, parsed["immediate"], tc.name)
+			assert.Equal(t, map[string]any{"status": "FAILURE", "reason": tc.wantReason, "errorCode": tc.wantCode}, parsed["immediate"], tc.name)
 		}
 		_, err = call([]string{"parseSubmitResponse"}, ctx, map[string]any{"body": map[string]any{"data": []any{}}})
 		require.ErrorContains(t, err, "image generation returned no images", "without Ark's verdict the outcome is unknown")

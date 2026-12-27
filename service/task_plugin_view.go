@@ -8,10 +8,9 @@ import (
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
-	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/model"
-	relaydto "github.com/QuantumNous/new-api/relaykit/dto"
+	"github.com/gin-gonic/gin"
 )
 
 // Ark's native query can finish before the poller. Project the provider
@@ -251,40 +250,18 @@ func BuildTaskPluginView(task *model.Task) (dto.TaskView, error) {
 	return view, nil
 }
 
-// TaskMediaPolicyFailureCode also recognizes existing Video Specials tasks
-// whose upstream snapshot predates normalized failure reasons.
-func TaskMediaPolicyFailureCode(task *model.Task) string {
-	if task.Status != model.TaskStatusFailure {
-		return ""
-	}
-	if code := common.StoredMediaPolicyFailureCode(task.FailReason); code != "" {
-		return code
-	}
-	if task.Platform == constant.TaskPlatformVideoSpecials {
-		var stored struct {
-			Status  string `json:"status"`
-			Code    string `json:"error_code"`
-			Message string `json:"error_message"`
-		}
-		if common.Unmarshal(task.Data, &stored) == nil && stored.Status == "failed" {
-			return common.MediaPolicyFailureCode(stored.Code, stored.Message)
-		}
-	}
-	return ""
-}
-
-func PublicVideoTaskError(task *model.Task) *relaydto.OpenAIVideoError {
-	if code := TaskMediaPolicyFailureCode(task); code != "" {
-		return &relaydto.OpenAIVideoError{Code: code, Message: common.MediaPolicyFailureMessage(code)}
-	}
-	return &relaydto.OpenAIVideoError{Code: "video_generation_failed", Message: "Video generation failed"}
-}
-
 // PublicUpstreamVideoTask preserves provider result URLs in upstream mode.
 // The gateway owns identity and lifecycle fields on every query.
 func PublicUpstreamVideoTask(task *model.Task, legacy bool) map[string]any {
-	view, _ := BuildTaskPluginView(task)
-	result, _ := view.Data.(map[string]any)
+	return UpstreamVideoReceipt(nil, task, legacy)
+}
+
+func UpstreamVideoReceipt(c *gin.Context, task *model.Task, legacy bool) map[string]any {
+	var result map[string]any
+	if task.Status != model.TaskStatusFailure {
+		view, _ := BuildTaskPluginView(task)
+		result, _ = view.Data.(map[string]any)
+	}
 	if result == nil {
 		result = make(map[string]any)
 	}
@@ -302,9 +279,11 @@ func PublicUpstreamVideoTask(task *model.Task, legacy bool) map[string]any {
 	if task.Status != model.TaskStatusFailure {
 		delete(result, "error")
 	} else {
-		delete(result, "error_code")
-		delete(result, "error_message")
-		result["error"] = PublicVideoTaskError(task)
+		failure, requestID := MediaReceiptError(c, task, "video_generation_failed")
+		result["error"] = failure
+		if requestID != "" {
+			result["request_id"] = requestID
+		}
 	}
 	return result
 }

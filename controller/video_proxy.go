@@ -22,6 +22,7 @@ import (
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/logger"
+	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/pkg/jsplugin"
 	relaychannel "github.com/QuantumNous/new-api/relay/channel"
@@ -83,13 +84,16 @@ func VideoProxy(c *gin.Context) {
 		videoProxyError(c, http.StatusNotFound, "invalid_request_error", "Task not found")
 		return
 	}
+	if writeFailedMediaTask(c, task, http.StatusBadRequest) {
+		return
+	}
 	if task.Status != model.TaskStatusSuccess {
 		videoProxyError(c, http.StatusBadRequest, "invalid_request_error",
 			fmt.Sprintf("Task is not completed yet, current status: %s", task.Status))
 		return
 	}
 	if service.TaskMediaExpired(task) {
-		videoProxyError(c, http.StatusGone, "artifact_expired", "Task media expired")
+		writeMediaError(c, http.StatusGone, "artifact_expired", nil)
 		return
 	}
 	if !service.TaskUsesStoredDelivery(task) {
@@ -810,6 +814,10 @@ func writeTaskMediaProxyError(c *gin.Context, err error) {
 		}
 	}
 	c.Header("Cache-Control", "private, no-store")
+	if proxyErr.status == http.StatusBadGateway && strings.HasPrefix(c.Request.URL.Path, "/v1/videos/") && !middleware.IsTaskArtifactAccess(c) {
+		writeMediaError(c, proxyErr.status, "video_download", nil)
+		return
+	}
 	writeTaskArtifactError(c, proxyErr.status, proxyErr.code, proxyErr.message)
 }
 
