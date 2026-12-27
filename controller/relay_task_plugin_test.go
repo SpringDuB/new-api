@@ -1252,6 +1252,7 @@ func TestMediaSubmissionErrors(t *testing.T) {
 		{"refusal", 400, "fail_to_fetch_task", `{"error":{"code":"upstream_policy_refusal_text","message":"private text"}}`, "content_policy_violation", "change_request", true},
 		{"provider pricing", 400, "fail_to_fetch_task", `{"error":{"code":"model_price_error","message":"missing private price configuration"}}`, "service_unavailable", "retry_later", true},
 		{"typed parameter", 422, "fail_to_fetch_task", `{"error":{"type":"invalid_request_error","code":"unsupported_value","param":"output_format","message":"private"}}`, "invalid_output_format", "change_request", true},
+		{"unsupported input mode", 400, "fail_to_fetch_task", `{"error":{"code":"native_compaction_disabled","message":"The request parameters are invalid. Please check the error code and parameter.","param":"input","type":"invalid_request_error"}}`, "unsupported_input", "change_request", true},
 		{"untrusted field", 400, "fail_to_fetch_task", `{"error":{"type":"invalid_request_error","param":"private-key","message":"private"}}`, "invalid_request", "change_request", true},
 		{"rate limit", 429, "fail_to_fetch_task", "private", "rate_limit_exceeded", "retry_later", true},
 		{"timeout", 502, "do_request_failed", "private route", "submission_status_unknown", "contact_support", true},

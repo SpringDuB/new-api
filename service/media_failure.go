@@ -62,6 +62,7 @@ var mediaErrors = map[string]relaydto.MediaError{
 	"reference_image_required":           {Message: i18n.MsgMediaReferenceImageRequired, Code: "reference_image_required", Action: "change_request"},
 	"reference_video_required":           {Message: i18n.MsgMediaReferenceVideoRequired, Code: "reference_video_required", Action: "change_request"},
 	"prompt_required":                    {Message: i18n.MsgMediaPromptRequired, Code: "prompt_required", Action: "change_request", Param: "prompt"},
+	"unsupported_input":                  {Message: i18n.MsgMediaUnsupportedInput, Code: "unsupported_input", Action: "change_request", Param: "input"},
 	"invalid_duration":                   {Message: i18n.MsgMediaInvalidDuration, Code: "invalid_duration", Action: "change_request"},
 	"invalid_seconds":                    {Message: i18n.MsgMediaInvalidSeconds, Code: "invalid_duration", Action: "change_request", Param: "seconds"},
 	"reference_media_limit_exceeded":     {Message: i18n.MsgMediaReferenceMediaLimitExceeded, Code: "reference_media_limit_exceeded", Action: "change_request"},
@@ -183,6 +184,8 @@ func upstreamMediaFailure(code, kind, message, param string) string {
 		return "invalid_quality"
 	case "prompt_required", "missing_prompt":
 		return "prompt_required"
+	case "native_compaction_disabled", "unsupported_input":
+		return "unsupported_input"
 	case "invalidparameter", "invalid_parameter", "invalid_request", "invalid_request_error", "invalid_value",
 		"unsupported_value", "unsupported_parameter", "missing_required_parameter":
 		return mediaParameterFailure(param, message)
@@ -222,6 +225,8 @@ func mediaParameterFailure(param, message string) string {
 		return "invalid_quality"
 	case "output_format":
 		return "invalid_output_format"
+	case "input":
+		return "unsupported_input"
 	}
 	return "invalid_request"
 }

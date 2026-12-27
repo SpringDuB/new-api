@@ -22,6 +22,7 @@ const (
 	MsgMediaReferenceImageRequired         = "media.reference_image_required"
 	MsgMediaReferenceVideoRequired         = "media.reference_video_required"
 	MsgMediaPromptRequired                 = "media.prompt_required"
+	MsgMediaUnsupportedInput               = "media.unsupported_input"
 	MsgMediaUnsupportedImageResolutionSize = "media.unsupported_image_resolution_size"
 	MsgMediaInvalidDuration                = "media.invalid_duration"
 	MsgMediaInvalidSeconds                 = "media.invalid_seconds"

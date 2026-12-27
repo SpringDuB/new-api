@@ -111,6 +111,7 @@ media.invalid_quality: "請將 quality 設為目前模型支援的品質等級�
 media.reference_image_required: "請上傳要編輯或作為參考的圖片後重試。"
 media.reference_video_required: "影片延長或編輯模式僅接受 1 部參考影片，請移除圖片與音訊輸入。"
 media.prompt_required: "請在 prompt 中填寫要生成的內容。"
+media.unsupported_input: "目前的模型不支援所要求的輸入模式，請調整 input 內容後重試。"
 media.unsupported_image_resolution_size: "目前的模型不支援 {{.Size}} 解析度，請更換圖片尺寸後重試。"
 media.invalid_duration: "請選擇目前模型支援的影片長度。"
 media.invalid_seconds: "請將 seconds 設為目前影片模型支援的長度。"
