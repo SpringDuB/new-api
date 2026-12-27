@@ -187,23 +187,29 @@ func upstreamMediaFailure(code, kind, message, param string) string {
 	case "native_compaction_disabled", "unsupported_input":
 		return "unsupported_input"
 	case "bad_request":
-		// Some image providers return 422 with only a field-prefixed message,
-		// such as `output_format: Input should be a valid string`. Recover only
-		// the allowlisted field name. Never copy the provider's detail publicly.
-		if param == "" {
-			field, _, found := strings.Cut(message, ":")
-			if !found {
-				return ""
-			}
-			param = strings.TrimSpace(field)
+		if param != "" {
+			return mediaParameterFailure(param, message)
 		}
-		return mediaParameterFailure(param, message)
 	case "invalidparameter", "invalid_parameter", "invalid_request", "invalid_request_error", "invalid_value",
 		"unsupported_value", "unsupported_parameter", "missing_required_parameter":
 		return mediaParameterFailure(param, message)
 	}
 	if kind == "invalid_request_error" && param != "" {
 		return mediaParameterFailure(param, message)
+	}
+	// Some image providers return 422 with a field-prefixed message and no
+	// structured code or parameter, such as `output_format: Input should be a
+	// valid string`. Recover only an allowlisted field name. Never copy the
+	// provider's detail publicly.
+	if param == "" {
+		field, _, found := strings.Cut(message, ":")
+		if found {
+			field = strings.TrimSpace(field)
+			switch field {
+			case "n", "size", "seconds", "duration", "resolution", "aspect_ratio", "quality", "output_format", "input":
+				return mediaParameterFailure(field, message)
+			}
+		}
 	}
 	return ""
 }

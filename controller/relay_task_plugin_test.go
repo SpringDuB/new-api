@@ -1206,7 +1206,7 @@ func TestMediaImageUpstreamParametersRejected(t *testing.T) {
 		{"client size only", "1024x2048", "", "", "en", rejection, "unsupported_image_resolution", "This model does not support the requested resolution (1024x2048). Choose a different image size.", "size"},
 		{"no client size", "", "", "", "zh-TW", rejection, "unsupported_image_resolution", "目前的模型不支援所要求的解析度，請更換圖片尺寸後重試。", "size"},
 		{"untrusted field", "3456x4608 private", "", "", "en", rejection, "unsupported_image_resolution", "This model does not support the requested resolution. Choose a different image size.", "size"},
-		{"upstream output format type", "1x1024", "output_format", "{}", "zh-CN", `{"error":{"code":"bad_request","type":"invalid_request_error","message":"output_format: Input should be a valid string"}}`, "invalid_output_format", "请将 output_format 设为当前模型支持的输出格式。", "output_format"},
+		{"upstream output format type", "1x1024", "output_format", "{}", "zh-CN", `{"detail":"output_format: Input should be a valid string"}`, "invalid_output_format", "请将 output_format 设为当前模型支持的输出格式。", "output_format"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var form strings.Builder
