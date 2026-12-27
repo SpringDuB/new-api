@@ -27,6 +27,7 @@ import (
 	pluginadaptor "github.com/QuantumNous/new-api/relay/channel/task/jsplugin"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	relayconstant "github.com/QuantumNous/new-api/relay/constant"
+	relaytypes "github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/QuantumNous/new-api/setting/system_setting"
 	"github.com/QuantumNous/new-api/types"
@@ -1230,6 +1231,7 @@ func TestMediaImageUpstreamParametersRejected(t *testing.T) {
 			}
 			apiErr := service.ImageRelayErrorHandler(c, &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(tc.rejection))})
 			require.NotNil(t, apiErr)
+			assert.True(t, relaytypes.IsSkipRetryError(apiErr))
 			writeMediaError(c, apiErr.StatusCode, c.GetString(service.MediaFailureContextKey), nil)
 			require.Equal(t, status, rec.Code)
 			assert.Equal(t, "false", rec.Header().Get("X-Should-Retry"))

@@ -101,8 +101,13 @@ func relayErrorHandler(ctx context.Context, resp *http.Response, showBodyWhenFai
 		return
 	}
 	CloseResponseBodyGracefully(resp)
+	var responseOptions []types.NewAPIErrorOptions
 	if image != nil {
-		image.Set(MediaFailureContextKey, rejectedMediaFailure(resp.StatusCode, responseBody, "image_generation_failed"))
+		reason := rejectedMediaFailure(resp.StatusCode, responseBody, "image_generation_failed")
+		image.Set(MediaFailureContextKey, reason)
+		if failure, known := mediaErrors[reason]; known && failure.Action == "change_request" {
+			responseOptions = append(responseOptions, types.ErrOptionWithSkipRetry())
+		}
 	}
 	var errResponse dto.GeneralErrorResponse
 	responseBodyText := string(responseBody)
@@ -129,7 +134,7 @@ func relayErrorHandler(ctx context.Context, resp *http.Response, showBodyWhenFai
 		// General format error (OpenAI, Anthropic, Gemini, etc.)
 		oaiError := errResponse.TryToOpenAIError()
 		if oaiError != nil {
-			newApiErr = types.WithOpenAIError(*oaiError, resp.StatusCode)
+			newApiErr = types.WithOpenAIError(*oaiError, resp.StatusCode, responseOptions...)
 			if showBodyWhenFail {
 				newApiErr.Err = buildErrWithBody(newApiErr.Error())
 			}
@@ -142,7 +147,7 @@ func relayErrorHandler(ctx context.Context, resp *http.Response, showBodyWhenFai
 		// raw body so the upstream failure remains diagnosable.
 		logger.LogError(ctx, common.LogText("bad response status code %d with empty error message, body: %s", resp.StatusCode, responseBodyPreview))
 	}
-	newApiErr = types.NewOpenAIError(errors.New(message), types.ErrorCodeBadResponseStatusCode, resp.StatusCode)
+	newApiErr = types.NewOpenAIError(errors.New(message), types.ErrorCodeBadResponseStatusCode, resp.StatusCode, responseOptions...)
 	if showBodyWhenFail {
 		newApiErr.Err = buildErrWithBody(newApiErr.Error())
 	}
