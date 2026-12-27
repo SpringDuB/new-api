@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -1128,7 +1129,11 @@ func TestTaskSubmissionLogLifecycle(t *testing.T) {
 				assert.Equal(t, tc.wantHTTP, rows[0].PrivateData.SubmissionResponse.StatusCode)
 				assert.False(t, slices.ContainsFunc(model.GetAllUnFinishSyncTasks(10), func(row *model.Task) bool { return row.TaskID == pendingID }))
 				view := tasksToDto(rows, false, common.RoleCommonUser)
-				assert.Equal(t, "Task submission failed", view[0].FailReason)
+				if tc.name == "upstream rejects" {
+					assert.Equal(t, "Choose a resolution supported by this model and generation mode.", view[0].FailReason)
+				} else {
+					assert.Equal(t, "Task submission failed", view[0].FailReason)
+				}
 			} else {
 				assert.Equal(t, "provider-job", rows[0].GetUpstreamTaskID())
 				assert.True(t, rows[0].ResultRetrievable())
@@ -1192,6 +1197,39 @@ func TestTaskSubmissionLogLifecycle(t *testing.T) {
 	})
 }
 
+func TestMediaImageResolutionRejected(t *testing.T) {
+	const rejection = `{"error":{"code":"model_price_error","type":"new_api_error","message":"unsupported image resolution for user quality pricing: model=private-channel size=3456x4608 (request id: private-id)"}}`
+	for _, tc := range []struct {
+		name, size, language, want string
+	}{
+		{"edit", "3456x4608", "zh-CN", "当前模型不支持 3456x4608 分辨率，请更换图片尺寸后重试。"},
+		{"client size only", "1024x2048", "en", "This model does not support the requested resolution (1024x2048). Choose a different image size."},
+		{"no client size", "", "zh-TW", "目前的模型不支援所要求的解析度，請更換圖片尺寸後重試。"},
+		{"untrusted field", "3456x4608 private", "en", "This model does not support the requested resolution. Choose a different image size."},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var form strings.Builder
+			writer := multipart.NewWriter(&form)
+			require.NoError(t, writer.WriteField("size", tc.size))
+			require.NoError(t, writer.WriteField("prompt", "private-text"))
+			require.NoError(t, writer.Close())
+			rec := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(rec)
+			c.Request = httptest.NewRequest(http.MethodPost, "/v1/images/edits", strings.NewReader(form.String()))
+			c.Request.Header.Set("Content-Type", writer.FormDataContentType())
+			c.Request.Header.Set("Accept-Language", tc.language)
+			c.Set(common.RequestIdKey, "req_local")
+			service.CaptureTaskClientRequest(c, nil, nil)
+			apiErr := service.ImageRelayErrorHandler(c, &http.Response{StatusCode: 400, Body: io.NopCloser(strings.NewReader(rejection))})
+			require.NotNil(t, apiErr)
+			writeMediaError(c, apiErr.StatusCode, c.GetString(service.MediaFailureContextKey), nil)
+			require.Equal(t, 400, rec.Code)
+			assert.Equal(t, "false", rec.Header().Get("X-Should-Retry"))
+			assert.JSONEq(t, fmt.Sprintf(`{"error":{"code":"unsupported_image_resolution","type":"invalid_request_error","action":"change_request","param":"size","message":%q},"request_id":"req_local"}`, tc.want), rec.Body.String())
+		})
+	}
+}
+
 func TestMediaSubmissionErrors(t *testing.T) {
 	previous := constant.ErrorLogEnabled
 	constant.ErrorLogEnabled = false
@@ -1208,6 +1246,13 @@ func TestMediaSubmissionErrors(t *testing.T) {
 		{"flat", 400, "fail_to_fetch_task", `{"error_code":"DataInspectionFailed","error_message":"private route"}`, "content_policy_violation", "change_request", true},
 		{"chained", 400, "fail_to_fetch_task", `{"error":{"code":"fail_to_fetch_task","message":"{\"code\":\"fail_to_fetch_task\",\"message\":\"{\\\"error_code\\\":\\\"VIDEO_CANVAS_MEDIA_COUNT_LIMIT\\\"}\"}"}}`, "reference_media_limit_exceeded", "change_request", true},
 		{"invalid field", 422, "fail_to_fetch_task", `{"error":{"code":"invalid_value","param":"seconds","metadata":{"cost":88}}}`, "invalid_duration", "change_request", true},
+		{"rejected resolution", 400, "fail_to_fetch_task", `{"code":"invalid_request","message":"{\"code\":\"fail_to_fetch_task\",\"message\":\"{\\\"error\\\":{\\\"code\\\":\\\"invalid_resolution\\\",\\\"message\\\":\\\"private model\\\"}}\"}"}`, "invalid_resolution", "change_request", true},
+		{"reference video", 400, "fail_to_fetch_task", `{"code":"invalid_request","message":"extend and edit modes require exactly 1 reference video and no image or audio inputs","diagnostic":{"route":"private"}}`, "reference_video_required", "change_request", true},
+		{"missing reference", 400, "fail_to_fetch_task", `{"error":{"code":"upstream_missing_image_target","message":"private text"}}`, "reference_image_required", "change_request", true},
+		{"refusal", 400, "fail_to_fetch_task", `{"error":{"code":"upstream_policy_refusal_text","message":"private text"}}`, "content_policy_violation", "change_request", true},
+		{"provider pricing", 400, "fail_to_fetch_task", `{"error":{"code":"model_price_error","message":"missing private price configuration"}}`, "service_unavailable", "retry_later", true},
+		{"typed parameter", 422, "fail_to_fetch_task", `{"error":{"type":"invalid_request_error","code":"unsupported_value","param":"output_format","message":"private"}}`, "invalid_output_format", "change_request", true},
+		{"untrusted field", 400, "fail_to_fetch_task", `{"error":{"type":"invalid_request_error","param":"private-key","message":"private"}}`, "invalid_request", "change_request", true},
 		{"rate limit", 429, "fail_to_fetch_task", "private", "rate_limit_exceeded", "retry_later", true},
 		{"timeout", 502, "do_request_failed", "private route", "submission_status_unknown", "contact_support", true},
 		{"no acknowledgement", 502, "plugin_submit_response_invalid", "private route", "submission_status_unknown", "contact_support", true},

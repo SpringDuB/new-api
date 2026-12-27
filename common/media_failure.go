@@ -36,15 +36,22 @@ func MediaPolicyFailureCode(code, message string) string {
 	return ""
 }
 
-// UpstreamTaskError reads only error fields. Chained gateways sometimes wrap
-// the provider JSON in a fail_to_fetch_task message. Never unwrap arbitrary text.
+// UpstreamTaskError reads only error fields. A gateway may also wrap a
+// fail_to_fetch_task response in invalid_request. Never unwrap arbitrary text.
 func UpstreamTaskError(body []byte) types.OpenAIError {
 	upstream := decodeTaskError(body)
 	for range 2 {
-		if upstream.Code != "fail_to_fetch_task" || !strings.HasPrefix(strings.TrimSpace(upstream.Message), "{") {
+		if upstream.Code != "fail_to_fetch_task" && upstream.Code != "invalid_request" {
 			break
 		}
-		upstream = decodeTaskError([]byte(upstream.Message))
+		if !strings.HasPrefix(strings.TrimSpace(upstream.Message), "{") {
+			break
+		}
+		next := decodeTaskError([]byte(upstream.Message))
+		if upstream.Code == "invalid_request" && next.Code != "fail_to_fetch_task" {
+			break
+		}
+		upstream = next
 	}
 	return upstream
 }

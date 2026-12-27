@@ -440,11 +440,13 @@ func TestAsyncImageTaskPreservesSafeFailure(t *testing.T) {
 		{"content similarity", "invalid_request", "400 非常抱歉，生成的图片可能违反了关于与第三方内容相似性的防护限制。如果你认为此判断有误，请重试或修改提示语。", "content_similarity_blocked", "The generated image was blocked because it may resemble third-party content. Change the prompt and try again."},
 		{"rate limit", "rate_limit_exceeded", "private", "rate_limit_exceeded", "Too many requests. Wait before submitting again."},
 		{"internal failure", "server_error", "route-canary purchase_cost=19.27", "image_generation_failed", "Image generation failed"},
+		{"resolution", "model_price_error", "unsupported image resolution for user quality pricing: model=private-channel size=3456x4608", "unsupported_image_resolution", "This model does not support the requested resolution (3456x4608). Choose a different image size."},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			task := &model.Task{TaskID: model.GenerateTaskID(), UserId: token.UserId, Platform: constant.TaskPlatformAsyncImage, Action: asyncImageAction, Status: model.TaskStatusInProgress, Properties: model.Properties{OriginModelName: modelName}}
 			task.PrivateData.TokenId = token.Id
-			task.SetData(map[string]any{"model": modelName, "prompt": "a cat"})
+			task.SetData(map[string]any{"model": modelName, "prompt": "a cat", "size": "3456x4608"})
+			task.PrivateData.ClientRequest = &model.TaskClientRequestSnapshot{BodyKind: "json", Body: task.Data}
 			require.NoError(t, db.Create(task).Error)
 			body, err := common.Marshal(map[string]any{"error": map[string]string{"code": tc.code, "message": tc.message}})
 			require.NoError(t, err)

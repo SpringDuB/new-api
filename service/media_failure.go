@@ -3,6 +3,7 @@ package service
 import (
 	"fmt"
 	"net/http"
+	"regexp"
 	"strings"
 
 	"github.com/QuantumNous/new-api/common"
@@ -14,6 +15,7 @@ import (
 	relaydto "github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/gin-gonic/gin"
+	"github.com/tidwall/gjson"
 )
 
 const MediaFailureContextKey = "media_failure"
@@ -52,6 +54,14 @@ var mediaErrors = map[string]relaydto.MediaError{
 	"invalid_image_count":                {Message: i18n.MsgMediaInvalidImageCount, Code: "invalid_image_count", Action: "change_request", Param: "n"},
 	"image_size_separator":               {Message: i18n.MsgMediaImageSizeSeparator, Code: "invalid_image_size", Action: "change_request", Param: "size"},
 	"invalid_image_size":                 {Message: i18n.MsgMediaInvalidImageSize, Code: "invalid_image_size", Action: "change_request", Param: "size"},
+	"unsupported_image_resolution":       {Message: i18n.MsgMediaUnsupportedImageResolution, Code: "unsupported_image_resolution", Action: "change_request", Param: "size"},
+	"invalid_resolution":                 {Message: i18n.MsgMediaInvalidResolution, Code: "invalid_resolution", Action: "change_request", Param: "resolution"},
+	"invalid_aspect_ratio":               {Message: i18n.MsgMediaInvalidAspectRatio, Code: "invalid_aspect_ratio", Action: "change_request", Param: "aspect_ratio"},
+	"invalid_output_format":              {Message: i18n.MsgMediaInvalidOutputFormat, Code: "invalid_output_format", Action: "change_request", Param: "output_format"},
+	"invalid_quality":                    {Message: i18n.MsgMediaInvalidQuality, Code: "invalid_quality", Action: "change_request", Param: "quality"},
+	"reference_image_required":           {Message: i18n.MsgMediaReferenceImageRequired, Code: "reference_image_required", Action: "change_request"},
+	"reference_video_required":           {Message: i18n.MsgMediaReferenceVideoRequired, Code: "reference_video_required", Action: "change_request"},
+	"prompt_required":                    {Message: i18n.MsgMediaPromptRequired, Code: "prompt_required", Action: "change_request", Param: "prompt"},
 	"invalid_duration":                   {Message: i18n.MsgMediaInvalidDuration, Code: "invalid_duration", Action: "change_request"},
 	"invalid_seconds":                    {Message: i18n.MsgMediaInvalidSeconds, Code: "invalid_duration", Action: "change_request", Param: "seconds"},
 	"reference_media_limit_exceeded":     {Message: i18n.MsgMediaReferenceMediaLimitExceeded, Code: "reference_media_limit_exceeded", Action: "change_request"},
@@ -77,6 +87,17 @@ var mediaErrors = map[string]relaydto.MediaError{
 // PublicMediaError renders a fresh response for the current reader. The console
 // translates English source strings, so callers without a request use English.
 func PublicMediaError(c *gin.Context, reason string) *relaydto.MediaError {
+	var snapshot *model.TaskClientRequestSnapshot
+	if c != nil && reason == "unsupported_image_resolution" {
+		raw, _ := c.Get(TaskClientRequestContextKey)
+		snapshot, _ = raw.(*model.TaskClientRequestSnapshot)
+	}
+	return localizedMediaError(c, reason, snapshot)
+}
+
+var imageDimensions = regexp.MustCompile(`^[1-9][0-9]{0,4}x[1-9][0-9]{0,4}$`)
+
+func localizedMediaError(c *gin.Context, reason string, snapshot *model.TaskClientRequestSnapshot) *relaydto.MediaError {
 	failure, ok := mediaErrors[reason]
 	if !ok {
 		reason = "media_generation_failed"
@@ -88,6 +109,19 @@ func PublicMediaError(c *gin.Context, reason string) *relaydto.MediaError {
 	}
 	// Workers and offline receipt builders can run before HTTP startup.
 	_ = i18n.Init()
+	// Only echo dimensions from the bounded client snapshot, never a model
+	// alias, substituted value or diagnostic returned by the provider.
+	if reason == "unsupported_image_resolution" && snapshot != nil && len(snapshot.Body) <= MaxTaskClientRequestSnapshotBytes {
+		path := "size"
+		if snapshot.BodyKind == "multipart" || snapshot.BodyKind == "form" {
+			path = "fields.size.0"
+		}
+		size := gjson.GetBytes(snapshot.Body, path).Str
+		if imageDimensions.MatchString(size) {
+			failure.Message = i18n.Translate(lang, i18n.MsgMediaUnsupportedImageResolutionSize, map[string]any{"Size": size})
+			return &failure
+		}
+	}
 	failure.Message = i18n.Translate(lang, failure.Message)
 	return &failure
 }
@@ -101,13 +135,21 @@ func upstreamMediaFailure(code, kind, message, param string) string {
 	if policy := common.MediaPolicyFailureCode(kind, ""); policy != "" {
 		return policy
 	}
+	code = strings.ToLower(strings.TrimSpace(code))
+	kind = strings.ToLower(strings.TrimSpace(kind))
 	if code == "" || code == "unknown_error" {
 		code = kind
 	}
-	switch strings.ToLower(strings.TrimSpace(code)) {
+	message = strings.TrimSpace(message)
+	// Pricing/configuration details can contain the provider's model alias,
+	// identifiers and balances. Only this explicit constraint is actionable.
+	if (code == "model_price_error" || code == "invalid_request") && strings.HasPrefix(message, "unsupported image resolution for user quality pricing:") {
+		return "unsupported_image_resolution"
+	}
+	switch code {
 	case "datainspectionfailed", "inputtextsensitivecontentdetected", "inputimagesensitivecontentdetected",
 		"outputvideosensitivecontentdetected", "outputimagesensitivecontentdetected", "inputvideosensitivecontentdetected",
-		"inputaudiosensitivecontentdetected", "content_policy_violation", "content_filter", "moderation_blocked":
+		"inputaudiosensitivecontentdetected", "content_policy_violation", "content_filter", "moderation_blocked", "upstream_policy_refusal_text":
 		return common.MediaContentPolicyViolation
 	case "video_canvas_media_count_limit", "reference_media_limit_exceeded":
 		return "reference_media_limit_exceeded"
@@ -123,22 +165,65 @@ func upstreamMediaFailure(code, kind, message, param string) string {
 		return "invalid_image_size"
 	case "invalid_image_count", "invalidparameter.n":
 		return "invalid_image_count"
-	case "invalidparameter", "invalid_parameter", "invalid_request", "invalid_request_error", "invalid_value":
-		if strings.TrimSuffix(strings.TrimSpace(message), ".") == "n must be 1" {
-			return "image_count_one"
-		}
-		switch param {
-		case "n":
-			return "invalid_image_count"
-		case "size":
-			return "invalid_image_size"
-		case "seconds":
-			return "invalid_seconds"
-		case "duration":
-			return "invalid_duration"
-		}
+	case "upstream_missing_image_target", "reference_image_required":
+		return "reference_image_required"
+	case "reference_video_required":
+		return "reference_video_required"
+	case "model_price_error":
+		return "service_unavailable"
+	case "unsupported_image_resolution", "unsupported_image_size":
+		return "unsupported_image_resolution"
+	case "invalid_resolution", "unsupported_resolution", "invalidparameter.resolution":
+		return "invalid_resolution"
+	case "invalid_aspect_ratio", "unsupported_aspect_ratio", "invalidparameter.aspectratio":
+		return "invalid_aspect_ratio"
+	case "invalid_output_format", "unsupported_output_format":
+		return "invalid_output_format"
+	case "invalid_quality", "unsupported_quality":
+		return "invalid_quality"
+	case "prompt_required", "missing_prompt":
+		return "prompt_required"
+	case "invalidparameter", "invalid_parameter", "invalid_request", "invalid_request_error", "invalid_value",
+		"unsupported_value", "unsupported_parameter", "missing_required_parameter":
+		return mediaParameterFailure(param, message)
+	}
+	if kind == "invalid_request_error" && param != "" {
+		return mediaParameterFailure(param, message)
 	}
 	return ""
+}
+
+// Only translate allowlisted public parameters. A field name, like a
+// provider message, can contain an arbitrary string or a private alias.
+func mediaParameterFailure(param, message string) string {
+	switch strings.TrimSuffix(message, ".") {
+	case "n must be 1":
+		return "image_count_one"
+	case "extend and edit modes require exactly 1 reference video and no image or audio inputs":
+		return "reference_video_required"
+	}
+	if strings.HasPrefix(message, "非常抱歉，生成的图片可能违反了我们的内容政策") {
+		return common.MediaContentPolicyViolation
+	}
+	switch param {
+	case "n":
+		return "invalid_image_count"
+	case "size":
+		return "invalid_image_size"
+	case "seconds":
+		return "invalid_seconds"
+	case "duration":
+		return "invalid_duration"
+	case "resolution":
+		return "invalid_resolution"
+	case "aspect_ratio":
+		return "invalid_aspect_ratio"
+	case "quality":
+		return "invalid_quality"
+	case "output_format":
+		return "invalid_output_format"
+	}
+	return "invalid_request"
 }
 
 // MediaFailureFromResponse handles both rejected submissions and in-band
@@ -167,8 +252,15 @@ func MediaValidationFailure(message string) string {
 		"reference files exceed the model's supported types or counts", "uploaded files cannot be combined with JSON references":
 		return "unsupported_reference_type"
 	case "size must contain positive pixel dimensions", "size must be a string", "size must be a resolution preset or width x height pixels",
-		"size is outside the model's pixel and aspect-ratio limits":
+		"size is outside the model's pixel and aspect-ratio limits", "Unsupported image size", "size must contain positive safe integer pixel dimensions",
+		"size must contain pixel dimensions, a supported aspect ratio or a resolution":
 		return "invalid_image_size"
+	case "Unsupported image aspect ratio":
+		return "invalid_aspect_ratio"
+	case "prompt is required", "field prompt is required":
+		return "prompt_required"
+	case "image is required":
+		return "reference_image_required"
 	case "model is required", "field model is required":
 		return "missing_model"
 	case "size an unexpected error occurred in the parameter, please use 'x' instead of the multiplication sign '×'":
@@ -181,10 +273,11 @@ func MediaValidationFailure(message string) string {
 		return "invalid_seconds"
 	case strings.HasPrefix(message, "duration must be "):
 		return "invalid_duration"
-	case strings.HasPrefix(message, "size must be one of "):
-		return "invalid_image_size"
 	}
-	return "invalid_request"
+	if field, _, found := strings.Cut(message, " must be one of "); found {
+		return mediaParameterFailure(field, message)
+	}
+	return mediaParameterFailure("", message)
 }
 
 func rejectedMediaFailure(status int, body []byte, fallback string) string {
@@ -335,5 +428,5 @@ func MediaReceiptError(c *gin.Context, task *model.Task, fallback string) (*rela
 	if c != nil {
 		id = c.GetString(common.RequestIdKey)
 	}
-	return PublicMediaError(c, reason), id
+	return localizedMediaError(c, reason, task.PrivateData.ClientRequest), id
 }

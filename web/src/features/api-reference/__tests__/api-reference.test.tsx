@@ -577,6 +577,24 @@ it('copies the matching image edit payload for masks, multiple files, and image 
   expect(remote).not.toContain('--form')
 })
 
+it('pairs an unsupported image edit size with an actionable error', async () => {
+  const user = userEvent.setup()
+  await renderReference('/docs?endpoint=image-edit')
+  await user.click(screen.getByRole('tab', { name: 'Invalid parameters' }))
+  await user.click(screen.getByRole('button', { name: 'Copy request' }))
+  expect(await navigator.clipboard.readText()).toContain('size=3456x4608')
+  await user.click(screen.getByRole('tab', { name: 'Response' }))
+  await user.click(screen.getByRole('button', { name: 'Copy response' }))
+  expect(JSON.parse(await navigator.clipboard.readText())).toMatchObject({
+    error: {
+      code: 'unsupported_image_resolution',
+      param: 'size',
+      action: 'change_request',
+      message: expect.stringContaining('3456x4608'),
+    },
+  })
+})
+
 it('copies only the selected card’s fields and respects its required reference combination', async () => {
   const user = userEvent.setup()
   const router = await renderReference(

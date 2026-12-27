@@ -343,6 +343,34 @@ export function getMediaReferenceSections(
               },
               response: imageStreamResponse('edit'),
             },
+            {
+              id: 'unsupported-resolution',
+              title: t('Invalid parameters'),
+              description: t(
+                'HTTP 400. Correct the field named by error.param before sending another request.'
+              ),
+              request: {
+                payload: {
+                  form: [
+                    'model=gpt-image-2.6-sunburst',
+                    'image=@source.png',
+                    `prompt=${editPrompt}`,
+                    'size=3456x4608',
+                  ],
+                },
+              },
+              response: {
+                error: {
+                  type: 'invalid_request_error',
+                  code: 'unsupported_image_resolution',
+                  param: 'size',
+                  action: 'change_request',
+                  message:
+                    'This model does not support the requested resolution (3456x4608). Choose a different image size.',
+                },
+                request_id: 'req_edit_example',
+              },
+            },
           ],
         },
         {
