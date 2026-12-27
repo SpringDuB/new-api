@@ -443,7 +443,7 @@ export const meta = {
     en: "Volcengine Doubao Seedance video generation and Seedream image generation",
     zh: "火山引擎豆包 Seedance 视频生成与 Seedream 图片生成",
   },
-  version: modelConfigBook.version || "1.7.0",
+  version: modelConfigBook.version || "1.7.1",
   author: { name: "QuantumNous" },
   channelTypes: [54, 45], // VolcEngine-type channels serve Ark video models with the same wire format
   models: Object.keys(VIDEO_MODELS).filter(model => !VIDEO_MODELS[model].retired).concat(Object.keys(IMAGE_MODELS).filter(model => !IMAGE_MODELS[model].retired)),
@@ -1091,8 +1091,13 @@ export function parseSubmitResponse(ctx, resp) {
       // A streamed request's events have reached the client, where a thrown
       // error keeps the reservation. Ark's error event, or its completion
       // event without an image, says nothing billable was made.
-      if (taskId && (ctx.requestBody || {}).stream === true && (body.error || body.usage))
-        return { taskId: taskId, taskData: body, immediate: { status: "FAILURE", reason: failure } };
+      if (taskId && (ctx.requestBody || {}).stream === true && (body.error || body.usage)) {
+        const immediate = { status: "FAILURE", reason: failure };
+        const error = body.error || (Array.isArray(body.data) && body.data.find((item) => item?.error)?.error);
+        if (typeof error?.code === "string") immediate.errorCode = error.code;
+        if (typeof error?.type === "string") immediate.errorType = error.type;
+        return { taskId: taskId, taskData: body, immediate };
+      }
       throw new Error(failure);
     }
     if (!taskId) throw new Error("missing gateway task id");
@@ -1189,7 +1194,7 @@ export function parseTaskResult(ctx, body) {
   }
   if (body.status === "failed" || body.status === "expired" || body.status === "cancelled") {
     const reason = body.error && body.error.message ? body.error.message : body.status;
-    return { status: "FAILURE", progress: "100%", reason: reason };
+    return { status: "FAILURE", progress: "100%", reason: reason, errorCode: trimmed(body.error?.code), errorType: trimmed(body.error?.type) };
   }
   return { status: "UNKNOWN", reason: "unrecognized status: " + String(body.status || "") };
 }

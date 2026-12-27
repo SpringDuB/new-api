@@ -7,7 +7,7 @@ export const meta = {
     en: "OpenAI Sora video generation (text-to-video, image-to-video, and remix)",
     zh: "OpenAI Sora 视频生成（文生视频、图生视频、remix）",
   },
-  version: "1.1.0",
+  version: "1.1.1",
   channelTypes: [55, 1], // OpenAI-type channels natively serve sora with the same wire format
   author: { name: "QuantumNous" },
   models: ["sora-2", "sora-2-pro"],
@@ -159,7 +159,11 @@ export function parseTaskResult(ctx, body) {
   const result = { status: mapped || "UNKNOWN" };
   if (!mapped) result.reason = "unrecognized status: " + String(body.status || "");
   if (body.progress > 0 && body.progress < 100) result.progress = body.progress + "%";
-  if (result.status === "FAILURE") result.reason = body.error && body.error.message ? body.error.message : "task failed";
+  if (result.status === "FAILURE") {
+    result.reason = body.error?.message || "task failed";
+    if (typeof body.error?.code === "string") result.errorCode = body.error.code;
+    if (typeof body.error?.type === "string") result.errorType = body.error.type;
+  }
   return result;
 }
 

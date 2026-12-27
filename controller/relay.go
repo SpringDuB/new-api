@@ -98,24 +98,15 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 		if newAPIError != nil {
 			service.RecordRequestPolicyTermination(c, newAPIError)
 			logger.LogError(c, common.LogText("relay error: %s", common.LocalLogPreview(newAPIError.Error())))
-			privateImage := c.GetBool(privateImageRelayContextKey)
-			imageRelay := relayFormat == types.RelayFormatOpenAIImage || privateImage
-			var policyCode string
-			if imageRelay && newAPIError.StatusCode >= 400 && newAPIError.StatusCode < 500 {
-				policyCode = common.MediaPolicyFailureCode(string(newAPIError.GetErrorCode()), newAPIError.Error())
+			if relayFormat == types.RelayFormatOpenAIImage || c.GetBool(privateImageRelayContextKey) {
+				reason := c.GetString(service.MediaFailureContextKey)
+				if reason == "" {
+					reason = service.ImageRelayFailure(newAPIError)
+				}
+				writeMediaError(c, newAPIError.StatusCode, reason, nil)
+				return
 			}
-			if policyCode != "" {
-				message := common.MessageWithRequestId(i18n.MediaPolicyMessage(c, policyCode), requestId)
-				newAPIError = types.WithOpenAIError(types.OpenAIError{Code: policyCode, Type: "invalid_request_error", Message: message}, newAPIError.StatusCode)
-			} else if privateImage {
-				newAPIError = types.NewOpenAIError(errImageDelivery, types.ErrorCodeBadResponse, newAPIError.StatusCode)
-			}
-			if privateImage {
-				c.Header("Cache-Control", "private, no-store")
-			}
-			if policyCode == "" {
-				newAPIError.SetMessage(common.MessageWithRequestId(newAPIError.Error(), requestId))
-			}
+			newAPIError.SetMessage(common.MessageWithRequestId(newAPIError.Error(), requestId))
 			upstreamURLs := common.UpstreamAddresses(c)
 			if relayFormat != types.RelayFormatOpenAIRealtime && c.Writer.Written() &&
 				strings.HasPrefix(c.Writer.Header().Get("Content-Type"), "text/event-stream") {
@@ -198,6 +189,10 @@ func Relay(c *gin.Context, relayFormat types.RelayFormat) {
 	relayInfo.LastError = nil
 
 	for ; retryParam.GetRetry() <= common.RetryTimes; retryParam.IncreaseRetry() {
+		if relayFormat == types.RelayFormatOpenAIImage {
+			c.Set(service.MediaFailureContextKey, "")
+			c.Set(service.ImageItemErrorsContextKey, nil)
+		}
 		relayInfo.StreamStatus = nil
 		relayInfo.PerformanceBusinessRejection = false
 		relayInfo.PerformanceOutputTokens = 0
@@ -744,6 +739,7 @@ func executeTaskSubmissionWith(
 		}
 		if immediate.Status == model.TaskStatusFailure {
 			task.FailReason = immediate.Reason
+			service.RecordTaskMediaFailure(task, immediate)
 		}
 		if immediate.Url != "" {
 			task.PrivateData.ResultURL = immediate.Url
@@ -870,22 +866,19 @@ func presentTaskSubmission(c *gin.Context, outcome *taskSubmissionOutcome) {
 		if !openAIVideoCreate {
 			response.TaskID = response.ID
 		}
-		if response.Error != nil {
-			if localized := i18n.MediaPolicyMessage(c, response.Error.Code); localized != "" {
-				response.Error.Message = localized
-			}
-		}
+		response.Error, response.RequestID = service.MediaReceiptError(c, outcome.Task, "video_generation_failed")
 		c.Header("Cache-Control", "private, no-store")
 		c.JSON(http.StatusOK, response)
 		return
 	}
 	if (c.GetBool(pluginruntime.ContextKeyPrivateSubmitStream) || service.TaskArtifactStorageRequired()) && model.IsImageTaskAction(outcome.Task.Action) {
 		response, err := service.BuildPublicImageTask(c.Request.Context(), outcome.Task)
+		response.Error, response.RequestID = service.MediaReceiptError(c, outcome.Task, "image_generation_failed")
 		if archive := outcome.Task.PrivateData.ArtifactArchive; outcome.Task.PrivateData.ResultDiscarded && archive != nil {
 			c.Set(imageDeliveryManifestContextKey, imageDeliveryManifest{taskID: outcome.Task.TaskID, archive: *archive})
 		}
 		if err != nil {
-			respondPluginProtocolError(c, http.StatusBadGateway, "image_delivery_failed", "Image delivery failed")
+			writeMediaError(c, http.StatusBadGateway, "image_delivery_failed", outcome.Task)
 			return
 		}
 		c.Header("Cache-Control", "private, no-store")
@@ -924,12 +917,7 @@ func presentTaskSubmission(c *gin.Context, outcome *taskSubmissionOutcome) {
 	}
 	if openAIVideoCreate {
 		response := outcome.Task.ToOpenAIVideo()
-		if outcome.Task.Status == model.TaskStatusFailure {
-			response.Error = service.PublicVideoTaskError(outcome.Task)
-			if localized := i18n.MediaPolicyMessage(c, response.Error.Code); localized != "" {
-				response.Error.Message = localized
-			}
-		}
+		response.Error, response.RequestID = service.MediaReceiptError(c, outcome.Task, "video_generation_failed")
 		c.JSON(http.StatusOK, response)
 		return
 	}
@@ -967,11 +955,7 @@ func respondTaskSubmissionError(c *gin.Context, taskErr *taskdto.TaskError) {
 		if status < 400 || status > 599 {
 			status = http.StatusBadGateway
 		}
-		code, message := "media_generation_failed", "Media generation failed"
-		if policyCode := taskSubmissionMediaPolicyCode(taskErr); policyCode != "" {
-			code, message = policyCode, i18n.MediaPolicyMessage(c, policyCode)
-		}
-		respondPluginProtocolError(c, status, code, message)
+		writeMediaError(c, status, service.SubmissionMediaFailure(taskErr, "media_generation_failed"), nil)
 		return
 	}
 	if middleware.RespondTaskPluginError(c, taskErr) {
@@ -986,20 +970,6 @@ func respondTaskError(c *gin.Context, taskErr *taskdto.TaskError) {
 		taskErr.Message = i18n.T(c, i18n.MsgRelayGroupUpstreamSaturated)
 	}
 	c.JSON(taskErr.StatusCode, taskErr)
-}
-
-// taskSubmissionMediaPolicyCode extracts a known policy signal from task errors.
-func taskSubmissionMediaPolicyCode(taskErr *taskdto.TaskError) string {
-	if taskErr.StatusCode < 400 || taskErr.StatusCode >= 500 {
-		return ""
-	}
-	if code := common.MediaPolicyFailureCode(taskErr.Code, taskErr.Message); code != "" {
-		return code
-	}
-	if taskErr.Code == "fail_to_fetch_task" {
-		return common.MediaPolicyFailureFromResponse([]byte(taskErr.Message))
-	}
-	return ""
 }
 
 // taskSubmissionAPIError adapts a task error for the shared relay error paths.

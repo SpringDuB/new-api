@@ -7,7 +7,7 @@ export const meta = {
     en: "Google Veo and Gemini Omni Flash video generation on Vertex AI (text-to-video and image-to-video)",
     zh: "Google Veo 与 Gemini Omni Flash 视频生成（文生视频、图生视频），Vertex AI 版本",
   },
-  version: "1.2.0",
+  version: "1.2.1",
   channelTypes: [41],
   author: { name: "QuantumNous" },
   models: [
@@ -194,7 +194,12 @@ function omniVideo(body) {
 }
 function omniTaskResult(body) {
   body = plainObject(body) || {};
-  if (plainObject(body.error) && body.error.message) return { status: "FAILURE", progress: "100%", reason: body.error.message };
+  if (plainObject(body.error) && body.error.message) {
+    const failure = { status: "FAILURE", progress: "100%", reason: body.error.message };
+    if (typeof body.error.code === "string") failure.errorCode = body.error.code;
+    if (typeof body.error.status === "string") failure.errorType = body.error.status;
+    return failure;
+  }
   const status = trimmed(body.status).toLowerCase();
   if (status === "in_progress" || status === "queued") return { status: "IN_PROGRESS", progress: "50%" };
   if (["failed", "cancelled", "canceled", "expired", "incomplete"].includes(status)) return { status: "FAILURE", progress: "100%", reason: status };
@@ -437,7 +442,12 @@ export function buildQueryRequest(ctx) {
 }
 export function parseTaskResult(ctx, body) {
   if (omniModel(ctx)) return omniTaskResult(body);
-  if (body.error && body.error.message) return { status: "FAILURE", progress: "100%", reason: body.error.message };
+  if (body.error && body.error.message) {
+    const failure = { status: "FAILURE", progress: "100%", reason: body.error.message };
+    if (typeof body.error.code === "string") failure.errorCode = body.error.code;
+    if (typeof body.error.status === "string") failure.errorType = body.error.status;
+    return failure;
+  }
   // Google long-running operations omit `done` (proto3 default) while still
   // running, so a missing key means in-progress; only a non-operation shape is
   // unrecognized.

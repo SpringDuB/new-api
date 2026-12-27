@@ -12,7 +12,6 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/dto"
-	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
@@ -52,30 +51,30 @@ func GetTask(c *gin.Context) {
 	if createdAt == 0 {
 		createdAt = task.SubmitTime
 	}
-	failReason := task.FailReason
-	platform := task.Platform
+	publicID := task.TaskID
+	task, err = imageTaskForReceipt(task)
+	if err != nil {
+		videoProxyError(c, http.StatusInternalServerError, "server_error", "Failed to query task")
+		return
+	}
+	response := gin.H{
+		"task_id": publicID, "platform": task.Platform, "status": task.Status,
+		"progress": task.Progress, "fail_reason": task.FailReason,
+		"created_at": createdAt, "finished_at": task.FinishTime,
+	}
 	if service.IsGeneratedMediaTask(task.Action) {
-		platform = "media"
-		failReason = ""
+		response["platform"], response["fail_reason"] = "media", ""
 		if task.Status == model.TaskStatusFailure {
-			failReason = "Media generation failed"
-			if code := service.TaskMediaPolicyFailureCode(task); code != "" {
-				failReason = i18n.MediaPolicyMessage(c, code)
+			failure, id := service.MediaReceiptError(c, task, mediaTaskFallback(task))
+			response["error"], response["fail_reason"] = failure, failure.Message
+			if id != "" {
+				response["request_id"] = id
 			}
 		}
+	} else if task.Status == model.TaskStatusSuccess && taskFailReasonIsLegacyResultURL(task.FailReason) {
+		response["fail_reason"] = ""
 	}
-	if task.Status == model.TaskStatusSuccess && taskFailReasonIsLegacyResultURL(task.FailReason) {
-		failReason = ""
-	}
-	c.JSON(http.StatusOK, gin.H{
-		"task_id":     task.TaskID,
-		"platform":    platform,
-		"status":      task.Status,
-		"progress":    task.Progress,
-		"fail_reason": failReason,
-		"created_at":  createdAt,
-		"finished_at": task.FinishTime,
-	})
+	c.JSON(http.StatusOK, response)
 }
 
 func GetTaskArtifacts(c *gin.Context) {
@@ -88,7 +87,9 @@ func GetTaskArtifacts(c *gin.Context) {
 		writeTaskArtifactError(c, http.StatusNotFound, "artifact_not_found", "Task or artifact not found")
 		return
 	}
-	writeTaskArtifacts(c, task, false)
+	if !writeFailedMediaTask(c, task) {
+		writeTaskArtifacts(c, task, false)
+	}
 }
 
 func GetDashboardTaskArtifacts(c *gin.Context) {
@@ -444,6 +445,10 @@ func writeTaskArtifactError(c *gin.Context, status int, code, message string) {
 		code = "artifact_not_found"
 		message = "Task or artifact not found"
 	}
+	if code == "artifact_expired" && strings.HasPrefix(c.Request.URL.Path, "/v1/") {
+		writeMediaError(c, status, "artifact_expired", nil)
+		return
+	}
 	if strings.HasPrefix(c.Request.URL.Path, "/api/") {
 		c.JSON(status, gin.H{"success": false, "code": code, "message": message})
 		return
@@ -465,6 +470,9 @@ func TaskArtifactContent(c *gin.Context) {
 	}
 	if !exists || task == nil {
 		writeTaskArtifactError(c, http.StatusNotFound, "artifact_not_found", "Task or artifact not found")
+		return
+	}
+	if writeFailedMediaTask(c, task) {
 		return
 	}
 	artifactKey := strings.TrimSpace(c.Param("artifact_key"))
@@ -737,9 +745,9 @@ func tasksToDto(tasks []*model.Task, fillUser bool, viewerRole int) []*dto.TaskD
 		if task.Status == model.TaskStatusSubmitFailed && viewerRole < common.RoleAdminUser {
 			item.FailReason = taskSubmissionFailedMessage
 		}
-		if mediaTask {
-			if code := service.TaskMediaPolicyFailureCode(task); code != "" {
-				item.FailReason = common.MediaPolicyFailureMessage(code)
+		if viewerRole < common.RoleAdminUser && (mediaTask || task.IsSubmissionLog()) {
+			if reason := service.TaskMediaFailure(task); reason != "" {
+				item.FailReason = service.PublicMediaError(nil, reason).Message
 			}
 		}
 		if viewerRole >= common.RoleAdminUser {

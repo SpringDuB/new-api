@@ -981,6 +981,19 @@ func PrepareTaskPluginEndpoint() gin.HandlerFunc {
 			}
 		}
 		if len(accepted) == 0 {
+			if pinned.Protocol == pluginruntime.ProtocolOpenAIImage || pinned.Protocol == "openai_video" {
+				// Candidates may name private models or return different limits.
+				// Only provide a specific correction when their rules agree.
+				reason := "invalid_request"
+				if len(failures) == 1 {
+					reason = service.MediaValidationFailure(failures[0])
+				}
+				c.Set(service.MediaFailureContextKey, reason)
+				failure := service.PublicMediaError(c, reason)
+				failure.Type = "invalid_request_error"
+				c.AbortWithStatusJSON(http.StatusBadRequest, gin.H{"error": failure, "request_id": c.GetString(common.RequestIdKey)})
+				return
+			}
 			if len(candidates) > 1 {
 				for index, detail := range failures {
 					failures[index] = strings.Join(rejectedPlugins[detail], ", ") + ": " + detail

@@ -542,6 +542,14 @@ it('uses the selected image card for minimal, configured and reference-image req
   await user.click(screen.getByRole('tab', { name: 'Reference images' }))
   await user.click(screen.getByRole('button', { name: 'Copy request' }))
   expect(await navigator.clipboard.readText()).toContain('"images": [')
+  await user.click(screen.getByRole('tab', { name: 'Wait timeout' }))
+  await user.click(screen.getByRole('tab', { name: 'Response' }))
+  await user.click(screen.getByRole('button', { name: 'Copy response' }))
+  expect(JSON.parse(await navigator.clipboard.readText())).toMatchObject({
+    task_id: 'task_example',
+    status_url: '/v1/tasks/task_example',
+    error: { code: 'task_timeout', action: 'poll' },
+  })
 })
 
 it('copies the matching image edit payload for masks, multiple files, and image URLs', async () => {
@@ -754,7 +762,8 @@ it('shows progress and failures for the same video status request', async () => 
   expect(JSON.parse(await navigator.clipboard.readText())).toMatchObject({
     id: 'task_example',
     status: 'failed',
-    error: { code: 'video_generation_failed' },
+    request_id: 'req_query_example',
+    error: { code: 'reference_media_limit_exceeded', action: 'change_request' },
   })
 })
 
@@ -793,6 +802,14 @@ it('links asynchronous image submission to polling and an artifact URL response'
     object: 'image.task',
     status: 'completed',
     data: [{ url: expect.any(String) }],
+  })
+  await user.click(screen.getByRole('tab', { name: 'Failed' }))
+  await user.click(screen.getByRole('button', { name: 'Copy response' }))
+  expect(JSON.parse(await navigator.clipboard.readText())).toMatchObject({
+    id: 'task_example',
+    status: 'failed',
+    request_id: 'req_query_example',
+    error: { code: 'submission_status_unknown', action: 'contact_support' },
   })
 })
 

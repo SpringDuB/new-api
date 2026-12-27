@@ -14,13 +14,13 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
-	"github.com/QuantumNous/new-api/i18n"
 	"github.com/QuantumNous/new-api/logger"
 	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
 	relayconstant "github.com/QuantumNous/new-api/relay/constant"
 	"github.com/QuantumNous/new-api/relay/helper"
+	relaydto "github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/service"
 	"github.com/gin-gonic/gin"
@@ -37,9 +37,10 @@ type asyncImageTaskContextKey struct{}
 type asyncImageResultContextKey struct{}
 
 type asyncImageRunResult struct {
-	ChannelID int
-	Model     string
-	Quota     int
+	MediaFailure string
+	ChannelID    int
+	Model        string
+	Quota        int
 }
 
 type asyncImageTaskResponse struct {
@@ -48,13 +49,9 @@ type asyncImageTaskResponse struct {
 	Status    string               `json:"status"`
 	CreatedAt int64                `json:"created_at"`
 	Progress  string               `json:"progress,omitempty"`
-	Error     *asyncImageTaskError `json:"error,omitempty"`
+	RequestID string               `json:"request_id,omitempty"`
+	Error     *relaydto.MediaError `json:"error,omitempty"`
 	Data      []asyncImageTaskData `json:"data,omitempty"`
-}
-
-type asyncImageTaskError struct {
-	Code    string `json:"code"`
-	Message string `json:"message"`
 }
 
 type asyncImageTaskData struct {
@@ -95,7 +92,7 @@ func CreateAsyncImageTask(c *gin.Context) {
 	service.CaptureTaskClientRequest(c, nil, nil)
 	request, err := helper.GetAndValidOpenAIImageRequest(c, relayconstant.RelayModeImagesGenerations)
 	if err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "invalid_request", "message": "Invalid image generation request"}})
+		writeMediaError(c, http.StatusBadRequest, service.MediaValidationFailure(err.Error()), nil)
 		return
 	}
 	if request.Stream != nil && *request.Stream {
@@ -122,7 +119,7 @@ func CreateAsyncImageTask(c *gin.Context) {
 		return
 	}
 	if _, err := request.ImageCount(false); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": gin.H{"code": "invalid_request", "message": "Invalid image count"}})
+		writeMediaError(c, http.StatusBadRequest, "invalid_image_count", nil)
 		return
 	}
 	userID := c.GetInt("id")
@@ -174,6 +171,20 @@ func CreateAsyncImageTask(c *gin.Context) {
 	})
 }
 
+// Follow generation on the durable source, but never turn a failed outer
+// delivery into a successful receipt with no artifacts.
+func imageTaskForReceipt(task *model.Task) (*model.Task, error) {
+	if task.PrivateData.AsyncImageSourceTaskID == "" || task.Status == model.TaskStatusSuccess && len(hostImageTaskArtifacts(task)) > 0 ||
+		task.PrivateData.MediaFailure == "image_delivery_failed" {
+		return task, nil
+	}
+	source, exists, err := model.GetByTaskId(task.UserId, task.PrivateData.AsyncImageSourceTaskID)
+	if err != nil || !exists {
+		return task, err
+	}
+	return source, nil
+}
+
 func GetAsyncImageTask(c *gin.Context) {
 	c.Header("Cache-Control", "private, no-store")
 	task, exists, err := model.GetByTaskId(c.GetInt("id"), c.Param("task_id"))
@@ -185,16 +196,10 @@ func GetAsyncImageTask(c *gin.Context) {
 		c.JSON(http.StatusNotFound, gin.H{"error": gin.H{"code": "task_not_found", "message": "Image task not found"}})
 		return
 	}
-	responseTask := task
-	if task.PrivateData.AsyncImageSourceTaskID != "" && (task.Status != model.TaskStatusSuccess || len(hostImageTaskArtifacts(task)) == 0) {
-		sourceTask, sourceExists, sourceErr := model.GetByTaskId(task.UserId, task.PrivateData.AsyncImageSourceTaskID)
-		if sourceErr != nil {
-			c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{"code": "task_query_failed", "message": "Failed to query image task"}})
-			return
-		}
-		if sourceExists {
-			responseTask = sourceTask
-		}
+	responseTask, err := imageTaskForReceipt(task)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{"code": "task_query_failed", "message": "Failed to query image task"}})
+		return
 	}
 	response := asyncImageTaskResponse{
 		ID:        task.TaskID,
@@ -203,12 +208,7 @@ func GetAsyncImageTask(c *gin.Context) {
 		CreatedAt: task.CreatedAt,
 		Progress:  responseTask.Progress,
 	}
-	if responseTask.Status == model.TaskStatusFailure {
-		response.Error = &asyncImageTaskError{Code: "image_generation_failed", Message: "Image generation failed"}
-		if code := common.StoredMediaPolicyFailureCode(responseTask.FailReason); code != "" {
-			response.Error = &asyncImageTaskError{Code: code, Message: i18n.MediaPolicyMessage(c, code)}
-		}
-	}
+	response.Error, response.RequestID = service.MediaReceiptError(c, responseTask, "image_generation_failed")
 	if responseTask.Status == model.TaskStatusSuccess {
 		if service.TaskMediaExpired(responseTask) {
 			writeTaskArtifactError(c, http.StatusGone, "artifact_expired", "Task media expired")
@@ -240,21 +240,21 @@ func GetAsyncImageTask(c *gin.Context) {
 			}
 			if err != nil {
 				logger.LogTaskArtifactFailure(c.Request.Context(), task.TaskID, "artifact_url", 0)
-				c.JSON(http.StatusInternalServerError, gin.H{"error": gin.H{"code": "image_delivery_failed", "message": "Image delivery failed"}})
+				writeMediaError(c, http.StatusInternalServerError, "image_delivery_failed", task)
 				return
 			}
 			response.Data = append(response.Data, asyncImageTaskData{URL: contentURL})
 		}
 		if len(response.Data) == 0 {
 			if useR2 && len(artifacts) > 0 {
-				writeTaskArtifactError(c, http.StatusBadGateway, "image_delivery_failed", "Image delivery failed")
+				writeMediaError(c, http.StatusBadGateway, "image_delivery_failed", task)
 				return
 			}
 			if responseTask != task && task.Status == model.TaskStatusInProgress {
 				response.Status = asyncImageStatus(task.Status)
 				response.Progress = task.Progress
 			} else {
-				c.JSON(http.StatusBadGateway, gin.H{"error": gin.H{"code": "image_delivery_failed", "message": "Image delivery failed"}})
+				writeMediaError(c, http.StatusBadGateway, "image_delivery_failed", nil)
 				return
 			}
 		}
@@ -344,12 +344,15 @@ func processAsyncImageTaskWithHandler(ctx context.Context, task *model.Task, han
 	if ctx.Err() != nil {
 		return
 	}
-	if recorder.Code < http.StatusOK || recorder.Code >= http.StatusMultipleChoices {
+	if result.MediaFailure != "" || recorder.Code < http.StatusOK || recorder.Code >= http.StatusMultipleChoices {
 		logger.LogWarn(ctx, common.LogText("async image task relay failed task_id=%s status=%d", task.TaskID, recorder.Code))
-		var reason string
-		if recorder.Code >= http.StatusBadRequest && recorder.Code < http.StatusInternalServerError {
-			code := common.MediaPolicyFailureFromResponse(recorder.Body.Bytes())
-			reason = common.MediaPolicyFailureMessage(code)
+		// Middleware can reject the request before the image handler runs.
+		reason := result.MediaFailure
+		if reason == "" && recorder.Code >= 400 && recorder.Code < 500 {
+			reason = service.MediaFailureFromResponse(recorder.Body.Bytes())
+			if reason == "" && recorder.Code == http.StatusTooManyRequests {
+				reason = "rate_limit_exceeded"
+			}
 		}
 		failAsyncImageTask(task, model.TaskStatusInProgress, reason)
 		return
@@ -363,12 +366,12 @@ func processAsyncImageTaskWithHandler(ctx context.Context, task *model.Task, han
 	if !archived {
 		artifacts = service.ExtractImageResponseArtifacts(recorder.Body.Bytes(), true)
 		if len(artifacts) == 0 {
-			failAsyncImageTask(task, model.TaskStatusInProgress, "")
+			failAsyncImageTask(task, model.TaskStatusInProgress, service.MediaFailureFromResponse(recorder.Body.Bytes()))
 			return
 		}
 		if err := archiveAsyncImageArtifacts(ctx, task, artifacts); err != nil {
 			logger.LogWarn(ctx, common.LogText("async image task artifact persistence failed task_id=%s: %v", task.TaskID, err))
-			failAsyncImageTask(task, model.TaskStatusInProgress, "")
+			failAsyncImageTask(task, model.TaskStatusInProgress, "image_delivery_failed")
 			return
 		}
 		task.PrivateData.ImageArtifacts = artifacts
@@ -468,9 +471,10 @@ func failAsyncImageTask(task *model.Task, fromStatus model.TaskStatus, reason st
 	task.FinishTime = time.Now().Unix()
 	task.UpdatedAt = task.FinishTime
 	if reason == "" {
-		reason = "Image generation failed"
+		reason = "image_generation_failed"
 	}
-	task.FailReason = reason
+	task.PrivateData.MediaFailure = reason
+	task.FailReason = service.PublicMediaError(nil, reason).Message
 	updated, err := task.UpdateWithStatus(fromStatus)
 	if err != nil || !updated {
 		logger.LogWarn(context.Background(), common.LogText("async image task failure update failed task_id=%s", task.TaskID))
@@ -492,6 +496,12 @@ func asyncImageRelayHandler() http.Handler {
 		engine.ForwardedByClientIP = false
 		engine.POST("/v1/images/generations",
 			middleware.BodyStorageCleanup(),
+			func(c *gin.Context) {
+				c.Next()
+				if result, ok := c.Request.Context().Value(asyncImageResultContextKey{}).(*asyncImageRunResult); ok {
+					result.MediaFailure = c.GetString(service.MediaFailureContextKey)
+				}
+			},
 			middleware.RouteTag("relay"),
 			middleware.TokenAuth(),
 			middleware.RouteTaskPluginEndpoint(),

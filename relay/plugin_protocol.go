@@ -14,6 +14,7 @@ import (
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/dto"
 	pluginruntime "github.com/QuantumNous/new-api/pkg/jsplugin"
+	relaydto "github.com/QuantumNous/new-api/relaykit/dto"
 )
 
 const (
@@ -359,32 +360,34 @@ func isJSONNull(raw json.RawMessage) bool {
 // PluginResponsesMachine owns the Responses wire state for one durable task.
 // It contains no IO and is intentionally independent of plugin runtimes.
 type PluginResponsesMachine struct {
-	taskID           string
-	responseID       string
-	model            string
-	createdAt        int64
-	limits           PluginProtocolLimits
-	nextSequence     int
-	started          bool
-	terminal         bool
-	status           string
-	metadata         map[string]string
-	outputs          []dto.PluginResponsesOutput
-	totalOutputBytes int
-	usage            *dto.PluginResponsesUsage
-	background       bool
+	taskFailureMessage string
+	taskID             string
+	responseID         string
+	model              string
+	createdAt          int64
+	limits             PluginProtocolLimits
+	nextSequence       int
+	started            bool
+	terminal           bool
+	status             string
+	metadata           map[string]string
+	outputs            []dto.PluginResponsesOutput
+	totalOutputBytes   int
+	usage              *dto.PluginResponsesUsage
+	background         bool
 }
 
 func NewPluginResponsesMachine(taskID, model string, createdAt int64, limits PluginProtocolLimits) *PluginResponsesMachine {
 	taskID = strings.TrimSpace(taskID)
 	responseID := "resp_" + strings.TrimPrefix(taskID, "task_")
 	return &PluginResponsesMachine{
-		taskID:     taskID,
-		responseID: responseID,
-		model:      model,
-		createdAt:  createdAt,
-		limits:     limits.withDefaults(),
-		status:     pluginResponseStatusInProgress,
+		taskID:             taskID,
+		taskFailureMessage: "The task failed.",
+		responseID:         responseID,
+		model:              model,
+		createdAt:          createdAt,
+		limits:             limits.withDefaults(),
+		status:             pluginResponseStatusInProgress,
 		metadata: map[string]string{
 			"task_id":        taskID,
 			"task_status":    pluginResponseStatusQueued,
@@ -437,6 +440,20 @@ func (m *PluginResponsesMachine) CreatedEvent() (dto.PluginResponsesStreamEvent,
 	return m.responseEvent("response.created"), nil
 }
 
+// SetMediaFailure keeps the Responses error enum intact. Only the host can
+// supply the normalized message and the machine-readable recovery metadata.
+func (m *PluginResponsesMachine) SetMediaFailure(failure *relaydto.MediaError, requestID string) {
+	m.taskFailureMessage = failure.Message
+	m.metadata["media_error_code"] = failure.Code
+	m.metadata["media_error_action"] = failure.Action
+	if failure.Param != "" {
+		m.metadata["media_error_param"] = failure.Param
+	}
+	if requestID != "" {
+		m.metadata["request_id"] = requestID
+	}
+}
+
 // ApplyTick maps bounded plugin semantics onto host-owned Responses events.
 // taskStatus is the current durable DB status (for example, IN_PROGRESS,
 // SUCCESS, or FAILURE).
@@ -449,7 +466,7 @@ func (m *PluginResponsesMachine) ApplyTick(result ProtocolEventResult, taskStatu
 	}
 	if strings.EqualFold(strings.TrimSpace(taskStatus), "FAILURE") {
 		m.metadata["task_status"] = pluginResponseStatusFailed
-		return []dto.PluginResponsesStreamEvent{m.fail("server_error", "The task failed.")}, nil
+		return []dto.PluginResponsesStreamEvent{m.fail("server_error", m.taskFailureMessage)}, nil
 	}
 
 	outputTexts := make(map[int]string)
@@ -521,7 +538,7 @@ func (m *PluginResponsesMachine) ApplyTick(result ProtocolEventResult, taskStatu
 	case "SUCCESS":
 		events = append(events, m.complete())
 	case "FAILURE":
-		events = append(events, m.fail("server_error", "The task failed."))
+		events = append(events, m.fail("server_error", m.taskFailureMessage))
 	default:
 		if result.Done {
 			events = append(events, m.incomplete())
@@ -592,7 +609,7 @@ func (m *PluginResponsesMachine) FinalResponse(payload any, taskStatus string) (
 	m.terminal = true
 	response, err := pluginResponseMap(m.responseSnapshot(&dto.PluginResponsesError{
 		Code:    "server_error",
-		Message: "The task failed.",
+		Message: m.taskFailureMessage,
 	}))
 	if err != nil {
 		return nil, err

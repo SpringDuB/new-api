@@ -17,7 +17,6 @@ import (
 	"github.com/QuantumNous/new-api/model"
 	"github.com/QuantumNous/new-api/pkg/lecapirouting"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
-	"github.com/QuantumNous/new-api/relaykit/dto"
 	"github.com/QuantumNous/new-api/relaykit/types"
 	"github.com/QuantumNous/new-api/setting/perf_metrics_setting"
 
@@ -162,48 +161,11 @@ func RecordTaskSubmissionFailure(ctx context.Context, info *relaycommon.RelayInf
 			if failure.UpstreamReply != nil && len(failure.UpstreamReply.Body) > 0 {
 				body = failure.UpstreamReply.Body
 			}
-			upstream = taskSubmissionError(body)
-			// Chained gateways can wrap the vendor JSON as an error message.
-			// Only unwrap known envelopes, with a fixed depth limit.
-			for range 2 {
-				if upstream.Code != "fail_to_fetch_task" || !strings.HasPrefix(strings.TrimSpace(upstream.Message), "{") {
-					break
-				}
-				upstream = taskSubmissionError([]byte(upstream.Message))
-			}
+			upstream = common.UpstreamTaskError(body)
 		}
 		apiErr = types.WithOpenAIError(upstream, failure.StatusCode)
 	}
 	RecordRelayResult(ctx, info, apiErr)
-}
-
-// A provider may return just an error code, with no message, or a flat
-// error_code/error_message pair. Only inspect error fields, never echoed input.
-func taskSubmissionError(body []byte) types.OpenAIError {
-	var response struct {
-		dto.GeneralErrorResponse
-		Code         any    `json:"code"`
-		Type         string `json:"type"`
-		ErrorCode    any    `json:"error_code"`
-		ErrorType    string `json:"error_type"`
-		ErrorMessage string `json:"error_message"`
-	}
-	if common.Unmarshal(body, &response) != nil {
-		return types.OpenAIError{Message: string(body)}
-	}
-	var upstream types.OpenAIError
-	if len(response.Error) > 0 && common.GetJsonType(response.Error) == "object" {
-		_ = common.Unmarshal(response.Error, &upstream)
-	}
-	if upstream.Code == nil {
-		upstream.Code = cmp.Or(response.ErrorCode, response.Code)
-	}
-	upstream.Type = cmp.Or(upstream.Type, response.ErrorType, response.Type)
-	if upstream.Message == "" {
-		upstream.Message = cmp.Or(response.ErrorMessage, response.ToMessage())
-	}
-	// Only classify the error itself, never metadata appended by WithOpenAIError.
-	return types.OpenAIError{Code: upstream.Code, Type: upstream.Type, Message: upstream.Message}
 }
 
 // A durable immediate result will not be polled. A receipt without a terminal
