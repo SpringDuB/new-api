@@ -186,6 +186,18 @@ func upstreamMediaFailure(code, kind, message, param string) string {
 		return "prompt_required"
 	case "native_compaction_disabled", "unsupported_input":
 		return "unsupported_input"
+	case "bad_request":
+		// Some image providers return 422 with only a field-prefixed message,
+		// such as `output_format: Input should be a valid string`. Recover only
+		// the allowlisted field name. Never copy the provider's detail publicly.
+		if param == "" {
+			field, _, found := strings.Cut(message, ":")
+			if !found {
+				return ""
+			}
+			param = strings.TrimSpace(field)
+		}
+		return mediaParameterFailure(param, message)
 	case "invalidparameter", "invalid_parameter", "invalid_request", "invalid_request_error", "invalid_value",
 		"unsupported_value", "unsupported_parameter", "missing_required_parameter":
 		return mediaParameterFailure(param, message)

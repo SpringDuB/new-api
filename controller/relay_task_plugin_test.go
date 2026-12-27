@@ -1197,20 +1197,24 @@ func TestTaskSubmissionLogLifecycle(t *testing.T) {
 	})
 }
 
-func TestMediaImageResolutionRejected(t *testing.T) {
+func TestMediaImageUpstreamParametersRejected(t *testing.T) {
 	const rejection = `{"error":{"code":"model_price_error","type":"new_api_error","message":"unsupported image resolution for user quality pricing: model=private-channel size=3456x4608 (request id: private-id)"}}`
 	for _, tc := range []struct {
-		name, size, language, want string
+		name, size, extraField, extraValue, language, rejection, wantCode, want, param string
 	}{
-		{"edit", "3456x4608", "zh-CN", "当前模型不支持 3456x4608 分辨率，请更换图片尺寸后重试。"},
-		{"client size only", "1024x2048", "en", "This model does not support the requested resolution (1024x2048). Choose a different image size."},
-		{"no client size", "", "zh-TW", "目前的模型不支援所要求的解析度，請更換圖片尺寸後重試。"},
-		{"untrusted field", "3456x4608 private", "en", "This model does not support the requested resolution. Choose a different image size."},
+		{"edit", "3456x4608", "", "", "zh-CN", rejection, "unsupported_image_resolution", "当前模型不支持 3456x4608 分辨率，请更换图片尺寸后重试。", "size"},
+		{"client size only", "1024x2048", "", "", "en", rejection, "unsupported_image_resolution", "This model does not support the requested resolution (1024x2048). Choose a different image size.", "size"},
+		{"no client size", "", "", "", "zh-TW", rejection, "unsupported_image_resolution", "目前的模型不支援所要求的解析度，請更換圖片尺寸後重試。", "size"},
+		{"untrusted field", "3456x4608 private", "", "", "en", rejection, "unsupported_image_resolution", "This model does not support the requested resolution. Choose a different image size.", "size"},
+		{"upstream output format type", "1x1024", "output_format", "{}", "zh-CN", `{"error":{"code":"bad_request","type":"invalid_request_error","message":"output_format: Input should be a valid string"}}`, "invalid_output_format", "请将 output_format 设为当前模型支持的输出格式。", "output_format"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var form strings.Builder
 			writer := multipart.NewWriter(&form)
 			require.NoError(t, writer.WriteField("size", tc.size))
+			if tc.extraField != "" {
+				require.NoError(t, writer.WriteField(tc.extraField, tc.extraValue))
+			}
 			require.NoError(t, writer.WriteField("prompt", "private-text"))
 			require.NoError(t, writer.Close())
 			rec := httptest.NewRecorder()
@@ -1220,12 +1224,16 @@ func TestMediaImageResolutionRejected(t *testing.T) {
 			c.Request.Header.Set("Accept-Language", tc.language)
 			c.Set(common.RequestIdKey, "req_local")
 			service.CaptureTaskClientRequest(c, nil, nil)
-			apiErr := service.ImageRelayErrorHandler(c, &http.Response{StatusCode: 400, Body: io.NopCloser(strings.NewReader(rejection))})
+			status := http.StatusBadRequest
+			if tc.extraField != "" {
+				status = http.StatusUnprocessableEntity
+			}
+			apiErr := service.ImageRelayErrorHandler(c, &http.Response{StatusCode: status, Body: io.NopCloser(strings.NewReader(tc.rejection))})
 			require.NotNil(t, apiErr)
 			writeMediaError(c, apiErr.StatusCode, c.GetString(service.MediaFailureContextKey), nil)
-			require.Equal(t, 400, rec.Code)
+			require.Equal(t, status, rec.Code)
 			assert.Equal(t, "false", rec.Header().Get("X-Should-Retry"))
-			assert.JSONEq(t, fmt.Sprintf(`{"error":{"code":"unsupported_image_resolution","type":"invalid_request_error","action":"change_request","param":"size","message":%q},"request_id":"req_local"}`, tc.want), rec.Body.String())
+			assert.JSONEq(t, fmt.Sprintf(`{"error":{"code":%q,"type":"invalid_request_error","action":"change_request","param":%q,"message":%q},"request_id":"req_local"}`, tc.wantCode, tc.param, tc.want), rec.Body.String())
 		})
 	}
 }
