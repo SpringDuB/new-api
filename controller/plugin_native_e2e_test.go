@@ -667,7 +667,8 @@ func TestDoubaoNativeVideoUpstreamResponse(t *testing.T) {
 			require.NotNil(t, taskErr)
 			respondTaskSubmissionError(failedSubmit, taskErr)
 			assert.Equal(t, http.StatusUnprocessableEntity, failedSubmitReply.Code)
-			assert.Equal(t, upstreamError, failedSubmitReply.Body.String())
+			assert.JSONEq(t, `{"error":{"action":"change_request","type":"invalid_request_error","message":"Check the request format and the parameters supported by this model.","code":"invalid_request"}}`, failedSubmitReply.Body.String())
+			assert.NotContains(t, failedSubmitReply.Body.String(), "provider detail")
 
 			// A draft reference uses the upstream ID returned to the client,
 			// while origin affinity still pins the owner task's channel.
