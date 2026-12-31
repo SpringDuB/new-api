@@ -47,6 +47,7 @@ import { useSystemConfigStore } from '@/stores/system-config-store'
 import { defaultTopNavLinks } from '../config/top-nav.config'
 import type { TopNavLink } from '../types'
 import { ModelLibraryNavigation } from './model-library-navigation'
+import { NavLinkItem } from './nav-link-item'
 import { StolasNavigationIcon } from './stolas-navigation-icon'
 import { SystemBrand } from './system-brand'
 
@@ -130,51 +131,64 @@ export function AppHeader({
   const links = (dynamicLinks.length > 0 ? dynamicLinks : navLinks).filter(
     (link) => link.module !== 'canvas' || showCanvas
   )
-  const canvas = links.find(
-    (link) => link.module === 'canvas' && !link.disabled
-  )
-  const library = links.find(
-    (link) => link.href === '/pricing' && !link.disabled
-  )
   const compactLinks = useMediaQuery('(max-width: 1151px)')
 
   // Notifications hook
   const notifications = useNotifications()
 
   return (
-    <header className='stolas-masthead shrink-0'>
+    <header className='stolas-masthead @container/masthead shrink-0'>
       <div className='stolas-masthead-inner'>
-        <div className='min-w-0'>
+        <div className='min-w-0 flex-1 @min-[45rem]/masthead:min-w-32'>
           {leftContent ?? <SystemBrand variant='inline' />}
         </div>
 
+        {rightContent == null && showTopNav && links.length > 0 && (
+          <nav
+            aria-label={t('Header navigation')}
+            data-compact={compactLinks || undefined}
+            className='stolas-masthead-nav text-muted-foreground min-w-0 text-center text-balance'
+          >
+            {links.map((link) => {
+              if (
+                link.href === '/pricing' &&
+                !link.external &&
+                !link.disabled
+              ) {
+                return (
+                  <ModelLibraryNavigation
+                    key={link.href}
+                    title={link.title}
+                    className='stolas-library-trigger'
+                    compact={compactLinks}
+                    directLink
+                  />
+                )
+              }
+              return (
+                <NavLinkItem
+                  key={`${link.title}-${link.href}`}
+                  link={link}
+                  title={compactLinks ? link.title : undefined}
+                  className={buttonVariants({
+                    variant: 'ghost',
+                    size: compactLinks ? 'icon' : 'default',
+                  })}
+                >
+                  <StolasNavigationIcon
+                    destination={link.module ?? link.href}
+                  />
+                  <span className={compactLinks ? 'sr-only' : undefined}>
+                    {link.title}
+                  </span>
+                </NavLinkItem>
+              )
+            })}
+          </nav>
+        )}
+
         {rightContent ?? (
           <div className='stolas-masthead-tools flex shrink-0 items-center gap-1'>
-            {showTopNav && canvas && (
-              <a
-                href={canvas.href}
-                target='_blank'
-                rel='noopener noreferrer'
-                title={compactLinks ? canvas.title : undefined}
-                className={buttonVariants({
-                  variant: 'ghost',
-                  size: compactLinks ? 'icon' : 'default',
-                })}
-              >
-                <StolasNavigationIcon destination='canvas' />
-                <span className={compactLinks ? 'sr-only' : undefined}>
-                  {canvas.title}
-                </span>
-              </a>
-            )}
-            {showTopNav && library && (
-              <ModelLibraryNavigation
-                title={library.title}
-                className='stolas-library-trigger'
-                compact={compactLinks}
-                directLink
-              />
-            )}
             <WorkspaceBalance />
             {showTopNav && (
               <DropdownMenu>

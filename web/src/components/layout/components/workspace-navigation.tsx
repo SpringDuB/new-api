@@ -45,14 +45,14 @@ export function WorkspaceNavigation({ children }: { children: ReactNode }) {
         <AppHeader
           showSearch={false}
           leftContent={
-            <div className='flex min-w-0 items-center gap-2.5 text-sm'>
+            <div className='@container flex min-w-0 items-center gap-2.5 text-sm'>
               <SidebarTrigger />
               <span
                 aria-hidden='true'
                 className='bg-border h-4 w-px shrink-0'
               />
               {group && current && (
-                <span className='text-muted-foreground hidden shrink-0 items-center gap-2.5 lg:flex'>
+                <span className='text-muted-foreground hidden shrink-0 items-center gap-2.5 lg:@min-[14rem]:flex'>
                   {group.title}
                   <span aria-hidden='true'>/</span>
                 </span>

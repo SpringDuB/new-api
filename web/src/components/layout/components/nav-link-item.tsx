@@ -25,36 +25,45 @@ import type { TopNavLink } from '../types'
 interface NavLinkItemProps {
   link: TopNavLink
   className?: string
+  title?: string
+  children?: React.ReactNode
 }
 
 /**
  * Renders a single navigation link (internal or external)
  * Handles routing and proper link attributes
  */
-export function NavLinkItem({ link, className }: NavLinkItemProps) {
+export function NavLinkItem(props: NavLinkItemProps) {
+  const { link } = props
   const linkClassName = cn(
     'text-muted-foreground hover:text-foreground transition-colors',
     link.disabled && 'pointer-events-none opacity-50',
-    className
+    props.className
   )
 
   if (link.external) {
     return (
       <a
-        href={link.href}
+        href={link.disabled ? undefined : link.href}
+        title={props.title}
         target='_blank'
         rel='noopener noreferrer'
         className={linkClassName}
         aria-disabled={link.disabled}
       >
-        {link.title}
+        {props.children ?? link.title}
       </a>
     )
   }
 
   return (
-    <Link to={link.href} className={linkClassName} disabled={link.disabled}>
-      {link.title}
+    <Link
+      to={link.href}
+      title={props.title}
+      className={linkClassName}
+      disabled={link.disabled}
+    >
+      {props.children ?? link.title}
     </Link>
   )
 }
@@ -76,9 +85,9 @@ export function NavLinkList({
 }: NavLinkListProps) {
   return (
     <>
-      {links.map((link, index) => (
+      {links.map((link) => (
         <NavLinkItem
-          key={index}
+          key={`${link.title}-${link.href}`}
           link={link}
           className={cn(className, itemClassName)}
         />

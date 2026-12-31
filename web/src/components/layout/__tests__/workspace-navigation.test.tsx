@@ -71,6 +71,8 @@ async function renderWorkspace(
     role?: number
     adminModules?: object
     userModules?: object
+    headerModules?: object
+    docsLink?: string
     canvasEnabled?: boolean
     walletQuota?: number
   } = {}
@@ -89,6 +91,8 @@ async function renderWorkspace(
     system_name: 'New API',
     canvas_enabled: options.canvasEnabled ?? true,
     canvas_url: 'https://canvas.example.test',
+    docs_link: options.docsLink,
+    HeaderNavModules: JSON.stringify(options.headerModules ?? {}),
     chats: [{ Studio: 'https://chat.example.test' }],
     SidebarModulesAdmin: options.adminModules
       ? JSON.stringify(options.adminModules)
@@ -126,40 +130,72 @@ async function renderWorkspace(
 }
 
 describe('Stolas workspace navigation', () => {
+  it.each([390, 1024, 1440])(
+    'keeps the page title and all top links in public navigation order at %ipx',
+    async (width) => {
+      vi.stubGlobal('innerWidth', width)
+      const matchMedia = window.matchMedia
+      const compact = width <= 1151
+      vi.stubGlobal('matchMedia', (query: string) => ({
+        ...matchMedia(query),
+        matches: query === '(max-width: 1151px)' && compact,
+      }))
+      await renderWorkspace('/keys')
+      const header = within(screen.getByRole('banner'))
+      expect(header.getByText('API Keys')).toBeVisible()
+      const navigation = header.getByRole('navigation', {
+        name: 'Header navigation',
+      })
+      const links = within(navigation).getAllByRole('link')
+      const destinations = [
+        ['Home', '/'],
+        [
+          'Infinite Canvas',
+          'https://canvas.example.test/api/auth/stolas/start',
+        ],
+        ['Console', '/dashboard'],
+        ['Model library', '/pricing'],
+        ['TypeTale plugins', '/typetale'],
+        ['Docs', '/docs'],
+      ]
+      expect(links).toHaveLength(destinations.length)
+      for (const [index, [name, href]] of destinations.entries()) {
+        const link = links[index]
+        expect(link).toBeVisible()
+        expect(link).toHaveAccessibleName(name)
+        expect(link).toHaveAttribute('href', href)
+        const label = within(link).getByText(name)
+        if (compact) {
+          expect(link).toHaveAttribute('title', name)
+          expect(label).toHaveClass('sr-only')
+        } else {
+          expect(label).not.toHaveClass('sr-only')
+        }
+      }
+      const canvas = header.getByRole('link', { name: 'Infinite Canvas' })
+      expect(canvas).toHaveAttribute('target', '_blank')
+      expect(canvas).toHaveAttribute('rel', 'noopener noreferrer')
+    }
+  )
+
   it.each([390, 1440])(
-    'places the model library between the canvas shortcut and wallet balance at %ipx',
+    'keeps the loaded balance between navigation and the explore menu at %ipx',
     async (width) => {
       vi.stubGlobal('innerWidth', width)
       await renderWorkspace('/keys', { walletQuota: 1250000 })
-      const header = screen.getByRole('banner')
-      const balance = await within(header).findByRole('group', {
+      const header = within(screen.getByRole('banner'))
+      const navigation = header.getByRole('navigation', {
+        name: 'Header navigation',
+      })
+      const balance = await header.findByRole('group', {
         name: 'Current Balance',
       })
-      const library = within(header).getByRole('link', {
-        name: 'Model library',
-      })
-      expect(library).toHaveAttribute('href', '/pricing')
-      const canvas = within(header).getByRole('link', {
-        name: 'Infinite Canvas',
-      })
-      expect(canvas).toHaveAttribute(
-        'href',
-        'https://canvas.example.test/api/auth/stolas/start'
-      )
-      expect(canvas).toHaveAttribute('target', '_blank')
-      expect(canvas).toHaveAttribute('rel', 'noopener noreferrer')
-      expect(
-        canvas.compareDocumentPosition(library) &
-          Node.DOCUMENT_POSITION_FOLLOWING
-      ).toBeTruthy()
-      expect(
-        library.compareDocumentPosition(balance) &
-          Node.DOCUMENT_POSITION_FOLLOWING
-      ).toBeTruthy()
+      const explore = header.getByRole('button', { name: 'Explore Stolas' })
       expect(await within(balance).findByText('$2.5')).toBeVisible()
-      const explore = within(header).getByRole('button', {
-        name: 'Explore Stolas',
-      })
+      expect(
+        navigation.compareDocumentPosition(balance) &
+          Node.DOCUMENT_POSITION_FOLLOWING
+      ).toBeTruthy()
       expect(
         balance.compareDocumentPosition(explore) &
           Node.DOCUMENT_POSITION_FOLLOWING
@@ -167,21 +203,57 @@ describe('Stolas workspace navigation', () => {
     }
   )
 
-  it('keeps the page title and both shortcut names available with a tablet-width header', async () => {
-    const matchMedia = window.matchMedia
-    vi.stubGlobal('matchMedia', (query: string) => ({
-      ...matchMedia(query),
-      matches: query === '(max-width: 1151px)',
-    }))
-    vi.stubGlobal('innerWidth', 1024)
-    await renderWorkspace('/dashboard/overview')
+  it('links directly to external documentation when all other modules are off', async () => {
+    await renderWorkspace('/keys', {
+      canvasEnabled: false,
+      headerModules: {
+        home: false,
+        console: false,
+        pricing: false,
+        typetale: false,
+      },
+      docsLink: 'https://guide.example.test',
+    })
     const header = within(screen.getByRole('banner'))
-    expect(header.getByText('Console')).toBeVisible()
-    for (const name of ['Infinite Canvas', 'Model library']) {
-      const link = header.getByRole('link', { name })
-      expect(link).toHaveAttribute('title', name)
-      expect(within(link).getByText(name)).toHaveClass('sr-only')
-    }
+    const docs = header.getByRole('link', { name: 'Docs' })
+    expect(header.getAllByRole('link')).toHaveLength(1)
+    expect(docs).toHaveAttribute('href', 'https://guide.example.test')
+    expect(docs).toHaveAttribute('target', '_blank')
+    expect(docs).toHaveAttribute('rel', 'noopener noreferrer')
+    expect(
+      header.queryByRole('button', { name: 'Model categories' })
+    ).toBeNull()
+  })
+
+  it('omits the navigation row when every top link is disabled', async () => {
+    await renderWorkspace('/keys', {
+      canvasEnabled: false,
+      headerModules: {
+        home: false,
+        console: false,
+        pricing: false,
+        typetale: false,
+        docs: false,
+      },
+    })
+    const header = within(screen.getByRole('banner'))
+    expect(header.queryByRole('navigation')).not.toBeInTheDocument()
+    expect(header.getByText('API Keys')).toBeVisible()
+  })
+
+  it('marks the console on dashboard pages and opens the plugin page by keyboard', async () => {
+    const router = await renderWorkspace('/dashboard/overview')
+    const header = within(screen.getByRole('banner'))
+    expect(header.getByRole('link', { name: 'Console' })).toHaveAttribute(
+      'aria-current',
+      'page'
+    )
+    expect(header.getByRole('link', { name: 'Home' })).not.toHaveAttribute(
+      'aria-current'
+    )
+    header.getByRole('link', { name: 'TypeTale plugins' }).focus()
+    await userEvent.setup().keyboard('{Enter}')
+    await waitFor(() => expect(router.state.location.href).toBe('/typetale'))
   })
 
   it('previews on hover and navigates directly when the model library label is clicked', async () => {
