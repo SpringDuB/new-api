@@ -437,7 +437,8 @@ func (state *lecAPIMonitor) apply(ctx context.Context, channel *model.Channel, c
 		switch driver {
 		case "88e8065e7e79729a9c1a64a34ee8608d9975cfa88b2c34eec1462b4bad90411c", // 1.34.2
 			"7d101ce556919adff26dfc96a2ff45ff255cb70fc0537c22f7df111e592fc27a", // 1.35.0
-			"e276900c0f6e0e90fac89b5c6b4022df532936f22b5724fc4e245f32ec30dad1": // 1.35.1
+			"e276900c0f6e0e90fac89b5c6b4022df532936f22b5724fc4e245f32ec30dad1", // 1.35.1
+			"5c5bc27a29b2cbbe0bcfbd889cc9147fbfda0005391f136941c1dc76cbe5743c": // 1.35.4
 			// Carry the saved model book forward so a skipped quote or a
 			// historical task keeps its last verified profile on upgrade.
 			_, rest, _ := strings.Cut(current.Source, modelConfigStart)

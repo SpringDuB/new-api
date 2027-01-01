@@ -21,7 +21,7 @@ func MediaPolicyFailureCode(code, message string) string {
 	switch strings.ToLower(strings.TrimSpace(code)) {
 	case MediaContentSimilarityBlocked:
 		return MediaContentSimilarityBlocked
-	case MediaContentPolicyViolation, "content_filter", "moderation_blocked", "safety_violations", "safety", "prompt_blocked", "sensitive_words_detected":
+	case MediaContentPolicyViolation, "content_filter", "moderation_blocked", "safety_violations", "safety", "prompt_blocked", "sensitive_words_detected", "media_content_rejected":
 		return MediaContentPolicyViolation
 	case "invalid_request":
 		message, _ = strings.CutPrefix(strings.TrimSpace(message), "400 ")

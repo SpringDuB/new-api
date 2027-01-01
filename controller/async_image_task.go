@@ -37,6 +37,7 @@ type asyncImageTaskContextKey struct{}
 type asyncImageResultContextKey struct{}
 
 type asyncImageRunResult struct {
+	LecAPIMessage     string
 	ImageItemFailures []model.ImageItemFailure
 	MediaFailure      string
 	ChannelID         int
@@ -358,6 +359,7 @@ func processAsyncImageTaskWithHandler(ctx context.Context, task *model.Task, han
 				reason = "rate_limit_exceeded"
 			}
 		}
+		task.PrivateData.LecAPIMessage = result.LecAPIMessage
 		failAsyncImageTask(task, model.TaskStatusInProgress, reason)
 		return
 	}
@@ -505,6 +507,7 @@ func asyncImageRelayHandler() http.Handler {
 				c.Next()
 				if result, ok := c.Request.Context().Value(asyncImageResultContextKey{}).(*asyncImageRunResult); ok {
 					result.MediaFailure = c.GetString(service.MediaFailureContextKey)
+					result.LecAPIMessage = c.GetString(lecAPIMessageKey)
 					items, _ := c.Get(service.ImageItemErrorsContextKey)
 					result.ImageItemFailures, _ = items.([]model.ImageItemFailure)
 				}

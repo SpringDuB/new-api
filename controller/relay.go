@@ -957,12 +957,15 @@ func respondTaskSubmissionError(c *gin.Context, taskErr *taskdto.TaskError) {
 		return
 	}
 	generatedMedia := service.IsGeneratedMediaTask(c.GetString("task_action"))
-	if c.GetBool(pluginruntime.ContextKeyPrivateSubmitStream) || generatedMedia || taskErr.MediaFailure != "" {
-		status := taskErr.StatusCode
-		if status < 400 || status > 599 {
-			status = http.StatusBadGateway
-		}
-		writeMediaError(c, status, service.SubmissionMediaFailure(taskErr, "media_generation_failed"), nil)
+	// Video decoders may omit action. A quota rejection happens before the
+	// driver builds the request, so there is no action to identify it yet.
+	if taskErr.LocalError && taskErr.Code == string(types.ErrorCodeInsufficientUserQuota) {
+		value, _ := c.Get(pluginruntime.ContextKeyPinnedEndpoint)
+		endpoint, _ := value.(pluginruntime.PinnedEndpoint)
+		generatedMedia = generatedMedia || endpoint.Protocol == "openai_video"
+	}
+	if c.GetBool(pluginruntime.ContextKeyPrivateSubmitStream) || generatedMedia || taskErr.MediaFailure != "" || taskErr.UpstreamSubmit && c.GetString("task_plugin_key") == "lecapi" {
+		writeMediaSubmissionError(c, taskErr, "media_generation_failed")
 		return
 	}
 	if middleware.RespondTaskPluginError(c, taskErr) {

@@ -111,6 +111,7 @@ func withTaskSubmissionLog(c *gin.Context, next gin.HandlerFunc) {
 			status = http.StatusInternalServerError
 		}
 		task.FailReason = service.TaskSubmissionLogFailure(c, code, message)
+		task.PrivateData.LecAPIMessage = c.GetString(lecAPIMessageKey)
 		if reason := c.GetString(service.MediaFailureContextKey); reason != "media_generation_failed" && reason != "image_generation_failed" {
 			task.PrivateData.MediaFailure = reason
 		}

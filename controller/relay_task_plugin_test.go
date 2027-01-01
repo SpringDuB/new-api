@@ -1044,6 +1044,7 @@ func TestTaskSubmissionLogLifecycle(t *testing.T) {
 		wantHTTP   int
 	}{
 		{"accepted after retry", "NOT_START", http.StatusOK},
+		{"lecapi rejects", "SUBMIT_FAILED", http.StatusBadRequest},
 		{"upstream rejects", "SUBMIT_FAILED", http.StatusBadRequest},
 		{"validation rejects", "SUBMIT_FAILED", http.StatusBadRequest},
 		{"disconnected", "SUBMIT_FAILED", http.StatusRequestTimeout},
@@ -1078,6 +1079,10 @@ func TestTaskSubmissionLogLifecycle(t *testing.T) {
 				outcome, taskErr := executeTaskSubmissionWith(c, info, func(*gin.Context, *relaycommon.RelayInfo) (*relay.TaskSubmitResult, *dto.TaskError) {
 					attempts++
 					switch tc.name {
+					case "lecapi rejects":
+						c.Set("task_plugin_key", "lecapi")
+						c.Set(pluginruntime.ContextKeyPinnedPlugin, pluginruntime.PinnedPlugin{Plugin: &pluginruntime.LoadedPlugin{Meta: pluginruntime.Meta{Key: "lecapi"}}})
+						return nil, &dto.TaskError{Code: "fail_to_fetch_task", Message: `{"message":"请更换第 3 张图片","diagnostic":{"message":"private"}}`, StatusCode: http.StatusBadRequest, UpstreamSubmit: true}
 					case "accepted after retry":
 						if attempts == 1 {
 							return nil, &dto.TaskError{Code: "rate_limit", StatusCode: http.StatusTooManyRequests, LocalError: true}
@@ -1132,6 +1137,8 @@ func TestTaskSubmissionLogLifecycle(t *testing.T) {
 				view := tasksToDto(rows, false, common.RoleCommonUser)
 				if tc.name == "upstream rejects" {
 					assert.Equal(t, "Choose a resolution supported by this model and generation mode.", view[0].FailReason)
+				} else if tc.name == "lecapi rejects" {
+					assert.Equal(t, "请更换第 3 张图片", view[0].FailReason)
 				} else {
 					assert.Equal(t, "Task submission failed", view[0].FailReason)
 				}
@@ -1327,6 +1334,95 @@ func TestKnownMediaFailureUsesMediaResponseWithoutTaskAction(t *testing.T) {
 	require.Equal(t, http.StatusBadRequest, rec.Code)
 	assert.JSONEq(t, `{"error":{"code":"reference_unavailable","type":"invalid_request_error","action":"change_request","message":"无法读取参考文件，请重新上传或提供可访问的链接。"},"request_id":"req_local"}`, rec.Body.String())
 	assert.NotContains(t, rec.Body.String(), "provider detail")
+}
+
+func TestLecAPIMessagesSurviveSubmissionAndPolling(t *testing.T) {
+	const detail = "参考图片未通过内容审核：请更换第 4 张图片。"
+	const messages = detail + "\n请检查其他参考素材。"
+	body := `{"code":"media_content_rejected","message":"` + detail + `","messages":[{"message":"` + detail + `"},"请检查其他参考素材。"],"diagnostic":{"message":"private diagnostic"}}`
+	wrapped, err := common.Marshal(gin.H{"code": "fail_to_fetch_task", "message": body})
+	require.NoError(t, err)
+	for _, tc := range []struct{ plugin, raw, want string }{
+		{"lecapi", body, messages},
+		{"lecapi", string(wrapped), messages},
+		{"lecapi", `{"error":{"code":"invalid_request","message":"图像尺寸需要调整。\n请先裁剪图片。"}}`, "图像尺寸需要调整。\n请先裁剪图片。"},
+		{"lecapi", `{"message":"Bearer private-key","messages":["http://private.host/secret","API_KEY=private"]}`, ""},
+		{"lecapi", `{"diagnostic":{"message":"private diagnostic"},"data":{"message":"private input"}}`, ""},
+		{"lecapi", `{"code":"invalid_request","message":"请检查图片","data":{"status":"completed","message":"private content"}}`, "请检查图片"},
+		{"other", body, ""},
+	} {
+		for _, path := range []string{"/v1/videos", "/v1/images/generations"} {
+			rec := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(rec)
+			c.Request = httptest.NewRequest(http.MethodPost, path, nil)
+			c.Set("task_plugin_key", tc.plugin)
+			c.Set(common.RequestIdKey, "req_local")
+			taskErr := &dto.TaskError{Code: "fail_to_fetch_task", StatusCode: 400, UpstreamSubmit: true, Message: tc.raw, MediaFailure: service.MediaFailureFromResponse([]byte(tc.raw))}
+			if path == "/v1/videos" {
+				respondTaskSubmissionError(c, taskErr)
+			} else {
+				respondTaskPluginImageError(c, taskErr)
+			}
+			require.Equal(t, 400, rec.Code)
+			var result struct {
+				Error struct{ Code, Message, Action string }
+			}
+			require.NoError(t, common.Unmarshal(rec.Body.Bytes(), &result))
+			if tc.want != "" {
+				assert.Equal(t, tc.want, result.Error.Message)
+				assert.Equal(t, "change_request", result.Error.Action)
+			} else {
+				assert.NotContains(t, rec.Body.String(), detail)
+			}
+			assert.NotContains(t, rec.Body.String(), "private")
+		}
+	}
+	task := &model.Task{Platform: "lecapi", Action: "generate", Status: model.TaskStatusFailure, FailReason: "private log"}
+	task.Data = []byte(`{"object":"lecapi.task","status":"failed","output":` + body + `}`)
+	failure, _ := service.MediaReceiptError(nil, task, "video_generation_failed")
+	require.NotNil(t, failure)
+	assert.Equal(t, messages, failure.Message)
+	task.Data = []byte(`{"object":"video","status":"failed","error":{"code":"PROVIDER_REJECTED","message":"参考图片未通过官方内容审核"}}`)
+	video := service.PublicUpstreamVideoTask(task, false)
+	receipt, err := common.Marshal(video)
+	require.NoError(t, err)
+	var got struct{ Error struct{ Message string } }
+	require.NoError(t, common.Unmarshal(receipt, &got))
+	assert.Equal(t, "参考图片未通过官方内容审核", got.Error.Message)
+	assert.NotContains(t, string(receipt), "private")
+	task.Data = []byte(`{"message":"success","data":{"status":"failed","error":{"message":"task_mode 必须为 edit 或 extend"}}}`)
+	failure, _ = service.MediaReceiptError(nil, task, "video_generation_failed")
+	assert.Equal(t, "task_mode 必须为 edit 或 extend", failure.Message)
+	task.Data = []byte(`{"status":"processing","message":"private stale progress"}`)
+	failure, _ = service.MediaReceiptError(nil, task, "video_generation_failed")
+	assert.NotContains(t, failure.Message, "private")
+	task.Data = []byte(`{"object":"lecapi.task","status":"failed","output":"private content","error":{"message":"请重新选择素材"}}`)
+	failure, _ = service.MediaReceiptError(nil, task, "video_generation_failed")
+	assert.Equal(t, "请重新选择素材", failure.Message)
+	task.Action = constant.TaskActionAudioGeneration
+	task.Data = []byte(`{"object":"audio","status":"failed","error":{"messages":["请检查音频","请检查音色","prompt=private"]}}`)
+	view, err := service.BuildTaskPluginView(task)
+	require.NoError(t, err)
+	assert.Equal(t, "请检查音频\n请检查音色", view.FailReason)
+	list := tasksToDto([]*model.Task{task}, false, common.RoleCommonUser)
+	require.Len(t, list, 1)
+	assert.Equal(t, view.FailReason, list[0].FailReason)
+	assert.Empty(t, list[0].Data)
+}
+
+func TestVideoQuotaRejectionStopsBeforeChannelRetry(t *testing.T) {
+	rec := httptest.NewRecorder()
+	c, _ := gin.CreateTestContext(rec)
+	c.Request = httptest.NewRequest(http.MethodPost, "/v1/videos", nil)
+	c.Set(pluginruntime.ContextKeyPinnedEndpoint, pluginruntime.PinnedEndpoint{Protocol: "openai_video"})
+	apiErr := relaytypes.NewErrorWithStatusCode(errors.New("private balance"), relaytypes.ErrorCodeInsufficientUserQuota, http.StatusForbidden, relaytypes.ErrOptionWithSkipRetry())
+	taskErr := service.TaskErrorFromAPIError(apiErr)
+	assert.Equal(t, "stop", decideTaskRetry(c, taskErr, 3).Action)
+	respondTaskSubmissionError(c, taskErr)
+	require.Equal(t, http.StatusForbidden, rec.Code)
+	assert.Contains(t, rec.Body.String(), "insufficient_user_quota")
+	assert.Contains(t, rec.Body.String(), "check_account")
+	assert.NotContains(t, rec.Body.String(), "private balance")
 }
 
 func TestTaskRetryStopsOnClassifiedMediaRequestFailure(t *testing.T) {

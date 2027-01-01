@@ -86,6 +86,51 @@ func TestLecAPIDirectCatalogAndHistoricalTasks(t *testing.T) {
 	}
 }
 
+func TestLecAPISyncedVideoModesRequireExplicitSelection(t *testing.T) {
+	plugin := loadLecAPIPlugin(t)
+	const wire = "lec-ll-qn-2-0-fast"
+	params := []gin.H{
+		{"name": "prompt", "type": "string", "required": true},
+		{"name": "duration", "type": "integer", "min": 4, "max": 15, "default": 5},
+		{"name": "task_mode", "type": "enum", "values": []string{"extend", "edit"}, "default": "extend"},
+		{"name": "images", "type": "array", "constraints": gin.H{"max_items": 9}},
+		{"name": "videos", "type": "array", "constraints": gin.H{"max_items": 3}},
+	}
+	operation := gin.H{"endpoint": "/v1/videos", "parameters": params, "fixed_capabilities": gin.H{"billing_unit": "second", "resolution": "720p"}}
+	media := []gin.H{{"id": wire, "kind": "video", "status": "supported", "availability": gin.H{"routable": true}, "operations": []gin.H{operation}}}
+	var plan struct{ Rows map[string]common.RawMessage }
+	require.NoError(t, plugin.Engine.CallInto(t.Context(), &plan, "planLecAPISync", media, []gin.H{{"model_name": wire, "model_price": 0.17}}, []string{wire}))
+	require.Contains(t, plan.Rows, wire)
+	var saved gin.H
+	require.NoError(t, common.Unmarshal(plan.Rows[wire], &saved))
+	// A previously synced row can survive an upgrade if pricing is skipped.
+	mode := saved["parameters"].(map[string]any)["task_mode"].(map[string]any)
+	assert.NotContains(t, mode, "default")
+	mode["default"] = "extend"
+	book, err := common.Marshal(gin.H{"version": "", "tables": gin.H{"models": gin.H{wire: saved}}})
+	require.NoError(t, err)
+	source, err := builtinplugins.Source("lecapi")
+	require.NoError(t, err)
+	source = strings.Replace(source, `/*@model-config*/{"version":"","tables":{}}`, "/*@model-config*/"+string(book), 1)
+	synced, err := jsplugin.NewRegistry().RegisterFactory(source, jsplugin.Options{Key: "lecapi"})
+	require.NoError(t, err)
+	const public = "ll-seedance-2-0-fast"
+	image := []any{"https://media.example/ref.png"}
+	video := []any{"https://media.example/ref.mp4"}
+	for _, body := range []map[string]any{{"prompt": "boat"}, {"prompt": "boat", "images": image}, {"prompt": "boat", "videos": video}} {
+		request := lecAPIHook(t, synced, "buildSubmitRequest", lecAPIContext(public, body))
+		assert.NotContains(t, request["body"], "task_mode")
+	}
+	for _, mode := range []string{"edit", "extend"} {
+		input := map[string]any{"prompt": "boat", "task_mode": mode, "videos": video}
+		request := lecAPIHook(t, synced, "buildSubmitRequest", lecAPIContext(public, input))
+		assert.Equal(t, mode, request["body"].(map[string]any)["task_mode"])
+		input["metadata"] = map[string]any{"images": image}
+		_, err := synced.Engine.Call(t.Context(), "extractUsage", lecAPIContext(public, input))
+		require.ErrorContains(t, err, "exactly 1 reference video")
+	}
+}
+
 func TestLecAPICurrentVideoModelsExposePricingAndRequestContracts(t *testing.T) {
 	plugin := loadLecAPIPlugin(t)
 	for _, tc := range []struct {
@@ -320,7 +365,7 @@ func TestLecAPIOpenAIVideoFrameRoles(t *testing.T) {
 
 func TestLecAPICostPlusPricingUsesFixedFees(t *testing.T) {
 	plugin := loadLecAPIPlugin(t)
-	assert.Equal(t, "1.35.4", plugin.Meta.Version)
+	assert.Equal(t, "1.35.5", plugin.Meta.Version)
 	for _, tc := range []struct {
 		model string
 		body  map[string]any
@@ -829,6 +874,16 @@ func TestLecAPIEnforcesModelSpecificMaterialsAndOptions(t *testing.T) {
 
 func TestLecAPIVideoReferenceLimitsMatchTheCatalog(t *testing.T) {
 	plugin := loadLecAPIPlugin(t)
+	const noVideo = "gt-seedance-2-5-full-sdj"
+	specs := plugin.Meta.ModelDefaults[noVideo].VideoSpecs
+	require.NotEmpty(t, specs)
+	for _, spec := range specs {
+		for _, combination := range spec.Combinations {
+			assert.Zero(t, combination.Maxima[1], spec.Resolution)
+		}
+	}
+	_, err := plugin.Engine.Call(t.Context(), "buildSubmitRequest", lecAPIContext(noVideo, map[string]any{"prompt": "boat", "video_url": "https://media.example/ref.mp4"}))
+	require.ErrorContains(t, err, "not supported")
 	for _, tc := range []struct {
 		model                  string
 		images, videos, audios int

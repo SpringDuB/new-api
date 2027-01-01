@@ -6,6 +6,7 @@ import (
 
 	"github.com/QuantumNous/new-api/common"
 	"github.com/QuantumNous/new-api/constant"
+	"github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/middleware"
 	"github.com/QuantumNous/new-api/model"
 	relaycommon "github.com/QuantumNous/new-api/relay/common"
@@ -13,6 +14,8 @@ import (
 	"github.com/QuantumNous/new-api/service"
 	"github.com/gin-gonic/gin"
 )
+
+const lecAPIMessageKey = "lecapi_error_message"
 
 func mediaTaskFallback(task *model.Task) string {
 	if model.IsImageTaskAction(task.Action) {
@@ -30,8 +33,23 @@ func writeFailedMediaTask(c *gin.Context, task *model.Task, status int) bool {
 	if reason == "" {
 		reason = mediaTaskFallback(task)
 	}
+	c.Set(lecAPIMessageKey, service.LecAPITaskMessage(c, task))
 	writeMediaError(c, status, reason, nil)
 	return true
+}
+
+func writeMediaSubmissionError(c *gin.Context, taskErr *dto.TaskError, fallback string) {
+	status := taskErr.StatusCode
+	if status < 400 || status > 599 {
+		status = http.StatusBadGateway
+		if fallback == "image_generation_failed" {
+			status = http.StatusInternalServerError
+		}
+	}
+	if taskErr.UpstreamSubmit && taskErr.Code == "fail_to_fetch_task" && c.GetString("task_plugin_key") == "lecapi" {
+		c.Set(lecAPIMessageKey, service.LecAPIErrorMessage(c, []byte(taskErr.Message), nil))
+	}
+	writeMediaError(c, status, service.SubmissionMediaFailure(taskErr, fallback), nil)
 }
 
 // Only advertise recovery when there is an accepted, retrievable task. A
@@ -54,6 +72,9 @@ func writeMediaError(c *gin.Context, status int, reason string, task *model.Task
 	c.Set(service.MediaFailureContextKey, reason)
 
 	failure := service.PublicMediaError(c, reason)
+	if message := c.GetString(lecAPIMessageKey); message != "" {
+		failure.Message = message
+	}
 	failure.Type = "new_api_error"
 	if status >= 400 && status < 500 || failure.Action == "change_request" {
 		failure.Type = "invalid_request_error"

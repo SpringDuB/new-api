@@ -437,6 +437,7 @@ func TestAsyncImageTaskPreservesSafeFailure(t *testing.T) {
 	token := &model.Token{UserId: 7, Key: "async-image-failure-test", Status: common.TokenStatusEnabled, ExpiredTime: -1}
 	require.NoError(t, db.Create(token).Error)
 	for _, tc := range []struct{ name, code, message, wantCode, wantMessage string }{
+		{"lecapi", "media_content_rejected", "第 2 张图片未通过审核。\n请更换后再试。", "content_policy_violation", "第 2 张图片未通过审核。\n请更换后再试。"},
 		{"content similarity", "invalid_request", "400 非常抱歉，生成的图片可能违反了关于与第三方内容相似性的防护限制。如果你认为此判断有误，请重试或修改提示语。", "content_similarity_blocked", "The generated image was blocked because it may resemble third-party content. Change the prompt and try again."},
 		{"rate limit", "rate_limit_exceeded", "private", "rate_limit_exceeded", "Too many requests. Wait before submitting again."},
 		{"internal failure", "server_error", "route-canary purchase_cost=19.27", "image_generation_failed", "Image generation failed"},
@@ -450,7 +451,11 @@ func TestAsyncImageTaskPreservesSafeFailure(t *testing.T) {
 			require.NoError(t, db.Create(task).Error)
 			body, err := common.Marshal(map[string]any{"error": map[string]string{"code": tc.code, "message": tc.message}})
 			require.NoError(t, err)
-			processAsyncImageTaskWithHandler(t.Context(), task, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			processAsyncImageTaskWithHandler(t.Context(), task, http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+				if tc.name == "lecapi" {
+					result := req.Context().Value(asyncImageResultContextKey{}).(*asyncImageRunResult)
+					result.LecAPIMessage = service.LecAPIErrorMessage(nil, body, nil)
+				}
 				if tc.name == "rate limit" {
 					w.WriteHeader(http.StatusTooManyRequests)
 				} else {

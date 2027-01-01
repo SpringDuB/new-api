@@ -121,6 +121,7 @@ func serveTaskPluginImageProtocol(c *gin.Context, pinned pluginruntime.PinnedEnd
 		if reason == "" {
 			reason = "image_generation_failed"
 		}
+		c.Set(lecAPIMessageKey, service.LecAPITaskMessage(c, task))
 		writeMediaError(c, http.StatusBadRequest, reason, nil)
 		return
 	}
@@ -212,12 +213,8 @@ func waitTaskPluginImageTask(c *gin.Context, task *model.Task, deps pluginProtoc
 	}
 }
 
-// respondTaskPluginImageError never serializes upstream error details.
+// respondTaskPluginImageError uses the same public failure as video submission.
 func respondTaskPluginImageError(c *gin.Context, taskErr *dto.TaskError) {
 	service.RecordRequestPolicyTermination(c, taskSubmissionAPIError(taskErr))
-	status := http.StatusInternalServerError
-	if taskErr.StatusCode >= 400 && taskErr.StatusCode <= 599 {
-		status = taskErr.StatusCode
-	}
-	writeMediaError(c, status, service.SubmissionMediaFailure(taskErr, "image_generation_failed"), nil)
+	writeMediaSubmissionError(c, taskErr, "image_generation_failed")
 }

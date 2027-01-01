@@ -462,5 +462,9 @@ func MediaReceiptError(c *gin.Context, task *model.Task, fallback string) (*rela
 	if c != nil {
 		id = c.GetString(common.RequestIdKey)
 	}
-	return localizedMediaError(c, reason, task.PrivateData.ClientRequest), id
+	failure := localizedMediaError(c, reason, task.PrivateData.ClientRequest)
+	if message := LecAPITaskMessage(c, task); message != "" {
+		failure.Message = message
+	}
+	return failure, id
 }

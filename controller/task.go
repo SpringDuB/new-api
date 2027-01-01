@@ -71,6 +71,9 @@ func GetTask(c *gin.Context) {
 				response["request_id"] = id
 			}
 		}
+	} else if task.Platform == "lecapi" && task.Action == constant.TaskActionAudioGeneration && task.Status == model.TaskStatusFailure {
+		failure, _ := service.MediaReceiptError(c, task, "media_generation_failed")
+		response["fail_reason"] = failure.Message
 	} else if task.Status == model.TaskStatusSuccess && taskFailReasonIsLegacyResultURL(task.FailReason) {
 		response["fail_reason"] = ""
 	}
@@ -752,7 +755,8 @@ func tasksToDto(tasks []*model.Task, fillUser bool, viewerRole int) []*dto.TaskD
 				item.FailReason = ""
 			}
 		}
-		mediaTask := service.IsGeneratedMediaTask(task.Action)
+		failedAudio := task.Platform == "lecapi" && task.Action == constant.TaskActionAudioGeneration && task.Status == model.TaskStatusFailure
+		mediaTask := service.IsGeneratedMediaTask(task.Action) || failedAudio
 		if viewerRole < common.RoleAdminUser && (mediaTask || task.IsSubmissionLog()) {
 			item.Platform = "media"
 			properties := task.Properties
@@ -769,7 +773,9 @@ func tasksToDto(tasks []*model.Task, fillUser bool, viewerRole int) []*dto.TaskD
 			item.FailReason = taskSubmissionFailedMessage
 		}
 		if viewerRole < common.RoleAdminUser && (mediaTask || task.IsSubmissionLog()) {
-			if reason := service.TaskMediaFailure(task); reason != "" {
+			if message := service.LecAPITaskMessage(nil, task); message != "" {
+				item.FailReason = message
+			} else if reason := service.TaskMediaFailure(task); reason != "" {
 				item.FailReason = service.PublicMediaError(nil, reason).Message
 			}
 		}

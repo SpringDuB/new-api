@@ -120,7 +120,9 @@ type ImageItemFailure struct {
 type TaskPrivateData struct {
 	ImageItemFailures []ImageItemFailure `json:"image_item_failures,omitempty"`
 	// MediaFailure is a gateway-owned message key, never a provider diagnostic.
-	MediaFailure   string `json:"media_failure,omitempty"`
+	MediaFailure string `json:"media_failure,omitempty"`
+	// Submission logs and async image wrappers do not retain the upstream error body.
+	LecAPIMessage  string `json:"lecapi_message,omitempty"`
 	Key            string `json:"key,omitempty"`
 	UpstreamTaskID string `json:"upstream_task_id,omitempty"` // 上游真实 task ID
 	// ArkVideoID is the ID sent back on a built-in Ark native video submission.
@@ -337,7 +339,7 @@ func (p *TaskPrivateData) Scan(val any) error {
 }
 
 func (p TaskPrivateData) Value() (driver.Value, error) {
-	if len(p.ImageItemFailures) == 0 && p.MediaFailure == "" && p.Key == "" && p.UpstreamTaskID == "" && p.ArkVideoID == "" && p.ResultURL == "" && p.AsyncImageSourceTaskID == "" && p.AsyncImageClientIP == "" &&
+	if len(p.ImageItemFailures) == 0 && p.MediaFailure == "" && p.LecAPIMessage == "" && p.Key == "" && p.UpstreamTaskID == "" && p.ArkVideoID == "" && p.ResultURL == "" && p.AsyncImageSourceTaskID == "" && p.AsyncImageClientIP == "" &&
 		p.Execution == nil && p.ClientRequest == nil && p.Response == nil && p.ImageRequestMode == "" && len(p.ImageArtifacts) == 0 && p.ArtifactArchive == nil && p.BillingSource == "" && p.SubscriptionId == 0 &&
 		p.TokenId == 0 && p.NodeName == "" && p.BillingContext == nil &&
 		!p.ResponsesBackground && len(p.PluginState) == 0 && p.PollFailures == 0 &&

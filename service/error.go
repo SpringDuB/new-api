@@ -235,12 +235,14 @@ func TaskErrorWrapper(err error, code string, statusCode int, upstreamURLs ...st
 	return taskError
 }
 
-// TaskErrorFromAPIError 将 PreConsumeBilling 返回的 NewAPIError 转换为 TaskError。
+// TaskErrorFromAPIError handles local budget and pre-charge checks before submission.
+// A rejected reservation is not a channel failure.
 func TaskErrorFromAPIError(apiErr *types.NewAPIError) *taskdto.TaskError {
 	if apiErr == nil {
 		return nil
 	}
 	return &taskdto.TaskError{
+		LocalError: true,
 		Code:       string(apiErr.GetErrorCode()),
 		Message:    apiErr.Err.Error(),
 		StatusCode: apiErr.StatusCode,

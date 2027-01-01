@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/QuantumNous/new-api/common"
+	"github.com/QuantumNous/new-api/constant"
 	"github.com/QuantumNous/new-api/dto"
 	"github.com/QuantumNous/new-api/model"
 	"github.com/gin-gonic/gin"
@@ -240,6 +241,11 @@ func BuildTaskPluginView(task *model.Task) (dto.TaskView, error) {
 		CreatedAt:  createdAt,
 		UpdatedAt:  task.UpdatedAt,
 		FinishedAt: task.FinishTime,
+	}
+	// The native audio receipt uses fail_reason directly.
+	if task.Platform == "lecapi" && task.Action == constant.TaskActionAudioGeneration && task.Status == model.TaskStatusFailure {
+		failure, _ := MediaReceiptError(nil, task, "media_generation_failed")
+		view.FailReason = failure.Message
 	}
 	if len(task.Data) > 0 {
 		if err := common.Unmarshal(task.Data, &view.Data); err != nil {
